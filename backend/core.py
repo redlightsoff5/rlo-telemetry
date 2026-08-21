@@ -1,0 +1,404 @@
+"""Shared infrastructure for RLO·TELEMETRY.
+
+Everything that more than one endpoint needs lives here: session loading with an
+in-process cache, JSON-safe conversion of pandas/numpy values, the canonical
+compound / team colour tables and the user-facing error messages.
+
+The cache is the important bit. FastF1 caches the raw HTTP payloads on disk, but
+re-parsing a session into DataFrames still costs seconds — and the redesigned UI
+asks several analyses of the same session. So a small LRU of *loaded Session
+objects* is kept in memory: one download+parse, many analyses.
+"""
+
+from __future__ import annotations
+
+import datetime as _dt
+import logging
+import os
+import threading
+import time
+from collections import OrderedDict
+from pathlib import Path
+
+# Use the operating system's certificate store for TLS. On machines where an
+# antivirus / corporate proxy intercepts HTTPS, the intercepting root CA lives
+# in the Windows store but not in Python's bundled certifi, which otherwise
+# breaks FastF1's data downloads ("unable to get local issuer certificate").
+try:
+    import truststore
+
+    truststore.inject_into_ssl()
+except Exception:  # noqa: BLE001 - fall back to default certifi behaviour
+    pass
+
+import fastf1
+import fastf1.exceptions
+import fastf1.plotting
+import numpy as np
+import pandas as pd
+from flask import jsonify
+
+# --------------------------------------------------------------------------- #
+# Paths & cache
+# --------------------------------------------------------------------------- #
+ROOT = Path(__file__).resolve().parent.parent
+FRONTEND_DIR = ROOT / "frontend"
+# Cache location is overridable so the container can point it at a writable dir.
+CACHE_DIR = Path(os.environ.get("F1IH_CACHE", str(ROOT / "cache")))
+CACHE_DIR.mkdir(parents=True, exist_ok=True)
+
+fastf1.Cache.enable_cache(str(CACHE_DIR))
+
+log = logging.getLogger("rlo")
+
+# Session codes the UI offers, in running order.
+SESSION_CODES = ["FP1", "FP2", "FP3", "SQ", "S", "Q", "R"]
+SESSION_LABELS = {
+    "FP1": "Practice 1",
+    "FP2": "Practice 2",
+    "FP3": "Practice 3",
+    "SQ": "Sprint Qualifying",
+    "S": "Sprint",
+    "Q": "Qualifying",
+    "R": "Race",
+}
+SESSION_ES = {
+    "FP1": "Libres 1", "FP2": "Libres 2", "FP3": "Libres 3",
+    "SQ": "Clasificación Sprint", "S": "Sprint", "Q": "Clasificación", "R": "Carrera",
+}
+
+# Which broad family a session belongs to. Several metrics are session-aware:
+# a practice session mixes fuel loads, a qualifying is nearly all push laps and
+# a race is dominated by fuel burn and tyre degradation.
+PRACTICE_CODES = {"FP1", "FP2", "FP3"}
+QUALI_CODES = {"Q", "SQ"}
+RACE_CODES = {"R", "S"}
+
+
+def session_kind(code: str) -> str:
+    """'practice' | 'quali' | 'race' for a session code."""
+    c = (code or "").upper()
+    if c in RACE_CODES:
+        return "race"
+    if c in QUALI_CODES:
+        return "quali"
+    return "practice"
+
+
+# --------------------------------------------------------------------------- #
+# User-facing errors
+# --------------------------------------------------------------------------- #
+NO_SESSION_DATA_MSG = (
+    "Aún no hay datos de vueltas / telemetría para esta sesión. Parece que la "
+    "sesión es futura o acaba de terminar — F1 publica la telemetría detallada un "
+    "rato después de que se dispute la sesión, así que inténtalo más tarde."
+)
+
+CDN_OR_CONNECTION_MSG = (
+    "No se pudieron obtener los datos de vueltas / telemetría de los servidores de "
+    "F1 para esta sesión. Suele ser temporal — espera un momento y pulsa el botón "
+    "otra vez. Si sigue fallando, puede que el CDN de F1 esté bloqueando tu "
+    "conexión: desconecta cualquier VPN y usa una red normal de casa/oficina. (Los "
+    "resultados y la clasificación siguen funcionando — vienen de otra fuente.)"
+)
+
+
+def api_error(message: str, status: int = 400):
+    return jsonify({"error": message}), status
+
+
+def laps_unavailable_error(session):
+    """Pick the right message when lap/telemetry data fails to load.
+
+    If the session hasn't run yet (date in the future / within the last few
+    hours), it's simply 'no data yet'. Otherwise a past session that won't load
+    points at a connectivity / CDN issue.
+    """
+    sdate = getattr(session, "date", None)
+    try:
+        if sdate is not None and pd.notna(sdate):
+            if pd.Timestamp(sdate) > pd.Timestamp.now() - pd.Timedelta(hours=6):
+                return api_error(NO_SESSION_DATA_MSG, 503)
+    except Exception:  # noqa: BLE001 - if the date is unusable, fall through
+        pass
+    return api_error(CDN_OR_CONNECTION_MSG, 503)
+
+
+# --------------------------------------------------------------------------- #
+# JSON-safe conversion
+# --------------------------------------------------------------------------- #
+def td_to_str(td) -> str | None:
+    """Format a pandas Timedelta as a lap/sector time string, e.g. 1:23.456."""
+    if td is None or pd.isna(td):
+        return None
+    total = td.total_seconds()
+    if total < 0:
+        return None
+    hours, rem = divmod(total, 3600)
+    minutes, seconds = divmod(rem, 60)
+    if hours >= 1:
+        return f"{int(hours)}:{int(minutes):02d}:{seconds:06.3f}"
+    if minutes >= 1:
+        return f"{int(minutes)}:{seconds:06.3f}"
+    return f"{seconds:.3f}"
+
+
+def td_to_seconds(td) -> float | None:
+    if td is None or pd.isna(td):
+        return None
+    return round(float(td.total_seconds()), 3)
+
+
+def secs_to_str(s) -> str | None:
+    """Seconds -> 1:23.456. None stays None so the UI can render an em dash."""
+    if s is None:
+        return None
+    try:
+        s = float(s)
+    except (TypeError, ValueError):
+        return None
+    if not np.isfinite(s):
+        return None
+    m, rem = divmod(s, 60)
+    return f"{int(m)}:{rem:06.3f}" if m >= 1 else f"{rem:.3f}"
+
+
+def clean(value):
+    """Make a single pandas/numpy value JSON-safe.
+
+    Missing stays missing: this NEVER turns a null into 0. A driver with no
+    speed-trap reading must reach the UI as null so it can render "—" instead of
+    an invented "0 km/h".
+    """
+    # pd.NaT subclasses datetime, so it must be caught BEFORE the isoformat
+    # branch below — otherwise it leaks into the JSON as the string "NaT".
+    try:
+        if value is None or pd.isna(value):
+            return None
+    except (TypeError, ValueError):
+        pass  # arrays/lists: fall through
+    if np.isscalar(value) and pd.isna(value):
+        return None
+    if isinstance(value, (np.integer,)):
+        return int(value)
+    if isinstance(value, (np.floating,)):
+        return None if np.isnan(value) else float(value)
+    if isinstance(value, (pd.Timedelta,)):
+        return td_to_str(value)
+    if isinstance(value, (pd.Timestamp, _dt.datetime, _dt.date)):
+        return value.isoformat()
+    return value
+
+
+def num(value, digits: int | None = None):
+    """Float or None — never a NaN, never a silent zero."""
+    if value is None:
+        return None
+    try:
+        v = float(value)
+    except (TypeError, ValueError):
+        return None
+    if not np.isfinite(v):
+        return None
+    return round(v, digits) if digits is not None else v
+
+
+# --------------------------------------------------------------------------- #
+# Colours
+# --------------------------------------------------------------------------- #
+# Semantic compound colours. Fixed app-wide: a compound must never change colour
+# from one chart to another.
+COMPOUND_COLORS = {
+    "SOFT": "#e8302a", "MEDIUM": "#f5c518", "HARD": "#e8e8ee",
+    "INTERMEDIATE": "#3fbf4f", "WET": "#2b7fd4",
+    "SUPERSOFT": "#e8302a", "ULTRASOFT": "#b24ba7", "HYPERSOFT": "#feb4c3",
+    "UNKNOWN": "#7a7a86", "TEST_UNKNOWN": "#7a7a86",
+}
+COMPOUND_SHORT = {
+    "SOFT": "S", "MEDIUM": "M", "HARD": "H", "INTERMEDIATE": "I", "WET": "W",
+}
+
+# Constructor colours, used for season-wide charts where no single session is
+# loaded to pull FastF1's per-driver colours from.
+TEAM_COLORS = {
+    "mercedes": "#27F4D2",
+    "red bull": "#3671C6", "red bull racing": "#3671C6",
+    "ferrari": "#E8002D", "scuderia ferrari": "#E8002D",
+    "mclaren": "#FF8000",
+    "aston martin": "#229971", "aston martin aramco": "#229971",
+    "alpine": "#0093CC", "alpine f1 team": "#0093CC", "bwt alpine f1 team": "#0093CC",
+    "williams": "#64C4FF",
+    "rb": "#6692FF", "rb f1 team": "#6692FF", "racing bulls": "#6692FF",
+    "alphatauri": "#6692FF", "scuderia alphatauri": "#6692FF", "visa cash app rb": "#6692FF",
+    "haas": "#B6BABD", "haas f1 team": "#B6BABD",
+    "sauber": "#52E252", "kick sauber": "#52E252", "stake f1 team kick sauber": "#52E252",
+    "alfa romeo": "#C92D4B", "alfa romeo f1 team": "#C92D4B",
+    "audi": "#00505C", "cadillac": "#B59410",
+}
+
+
+def team_color(name) -> str:
+    if not isinstance(name, str):
+        return "#9aa0a6"
+    return TEAM_COLORS.get(name.strip().lower(), "#9aa0a6")
+
+
+def compound_color(compound, session=None) -> str:
+    """Compound colour, preferring FastF1's own table when a session is given."""
+    if not isinstance(compound, str):
+        return COMPOUND_COLORS["UNKNOWN"]
+    key = compound.upper()
+    if key in COMPOUND_COLORS:
+        return COMPOUND_COLORS[key]
+    if session is not None:
+        try:
+            c = fastf1.plotting.get_compound_color(compound, session=session)
+            if c:
+                return c
+        except Exception:  # noqa: BLE001
+            pass
+    return COMPOUND_COLORS["UNKNOWN"]
+
+
+def driver_color(abbr, session) -> str | None:
+    try:
+        return fastf1.plotting.get_driver_color(abbr, session=session)
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def driver_colors(abbrs, session) -> dict:
+    """Colour per driver, with team-mates disambiguated by a style index.
+
+    FastF1 gives both cars of a team the same colour, so every chart also needs
+    to know *which* of the two a driver is: the frontend turns that index into a
+    dashed line / different marker shape, so the pair stays distinguishable
+    without relying on colour alone (accessibility).
+    """
+    out, seen = {}, {}
+    for abbr in abbrs:
+        c = driver_color(abbr, session) or "#9aa0a6"
+        idx = seen.get(c, 0)
+        seen[c] = idx + 1
+        out[abbr] = {"color": c, "styleIndex": idx}
+    return out
+
+
+# --------------------------------------------------------------------------- #
+# Session loading + in-process cache
+# --------------------------------------------------------------------------- #
+# Loading a session from FastF1 is expensive; serialize heavy work so two
+# concurrent requests don't both download/parse the same session.
+_session_lock = threading.Lock()
+
+# LRU of loaded Session objects. Telemetry-loaded sessions are heavy (hundreds of
+# MB), so the cap is deliberately small — the disk cache still makes a re-load
+# fast, this only avoids re-parsing within a browsing burst.
+_SESSION_CACHE: "OrderedDict[str, dict]" = OrderedDict()
+_SESSION_CACHE_MAX = int(os.environ.get("F1IH_SESSION_CACHE", "3"))
+
+# Small cache of computed JSON payloads, keyed by endpoint + query. Analyses are
+# pure functions of a finished session, so re-computing them is pure waste.
+_PAYLOAD_CACHE: "OrderedDict[str, tuple]" = OrderedDict()
+_PAYLOAD_CACHE_MAX = 96
+_PAYLOAD_TTL = 30 * 60
+
+
+def _cache_key(year, rnd, code) -> str:
+    return f"{year}|{rnd}|{str(code).upper()}"
+
+
+def load_session(year: int, rnd: int, code: str, *, laps=True, telemetry=False,
+                 weather=False, messages=False):
+    """Load (and memoise) a FastF1 session.
+
+    Re-uses an already-loaded session when it holds at least as much data as the
+    caller needs, otherwise loads the missing parts. Returns the Session object.
+    """
+    key = _cache_key(year, rnd, code)
+    with _session_lock:
+        hit = _SESSION_CACHE.get(key)
+        if hit is not None:
+            have = hit["loaded"]
+            need = {"laps": laps, "telemetry": telemetry, "weather": weather, "messages": messages}
+            if all(have.get(k) or not v for k, v in need.items()):
+                _SESSION_CACHE.move_to_end(key)
+                return hit["session"]
+            # Need more than we have: load the union so we never downgrade.
+            laps = laps or have.get("laps", False)
+            telemetry = telemetry or have.get("telemetry", False)
+            weather = weather or have.get("weather", False)
+            messages = messages or have.get("messages", False)
+            session = hit["session"]
+        else:
+            session = fastf1.get_session(year, rnd, code)
+
+        session.load(laps=laps or telemetry, telemetry=telemetry,
+                     weather=weather, messages=messages)
+        _SESSION_CACHE[key] = {
+            "session": session,
+            "loaded": {"laps": laps or telemetry, "telemetry": telemetry,
+                       "weather": weather, "messages": messages},
+            "ts": time.time(),
+        }
+        _SESSION_CACHE.move_to_end(key)
+        while len(_SESSION_CACHE) > _SESSION_CACHE_MAX:
+            _SESSION_CACHE.popitem(last=False)
+        return session
+
+
+def payload_cache_get(key: str):
+    hit = _PAYLOAD_CACHE.get(key)
+    if not hit:
+        return None
+    ts, payload = hit
+    if time.time() - ts > _PAYLOAD_TTL:
+        _PAYLOAD_CACHE.pop(key, None)
+        return None
+    _PAYLOAD_CACHE.move_to_end(key)
+    return payload
+
+
+def payload_cache_put(key: str, payload):
+    _PAYLOAD_CACHE[key] = (time.time(), payload)
+    _PAYLOAD_CACHE.move_to_end(key)
+    while len(_PAYLOAD_CACHE) > _PAYLOAD_CACHE_MAX:
+        _PAYLOAD_CACHE.popitem(last=False)
+    return payload
+
+
+def session_is_provisional(session) -> bool:
+    """True while a session may still gain data (running or just finished)."""
+    try:
+        sdate = getattr(session, "date", None)
+        if sdate is None or pd.isna(sdate):
+            return False
+        return pd.Timestamp(sdate) > pd.Timestamp.now() - pd.Timedelta(hours=6)
+    except Exception:  # noqa: BLE001
+        return False
+
+
+def event_meta(session, year, rnd, code) -> dict:
+    """Context header data: event name, circuit, date, session label."""
+    ev = getattr(session, "event", None)
+    meta = {
+        "year": year, "round": rnd, "session": str(code).upper(),
+        "sessionName": SESSION_LABELS.get(str(code).upper(), getattr(session, "name", code)),
+        "sessionLabel": SESSION_ES.get(str(code).upper(), getattr(session, "name", code)),
+        "kind": session_kind(code),
+        "event": None, "location": None, "country": None, "date": None,
+    }
+    if ev is not None:
+        try:
+            meta["event"] = ev.get("EventName")
+            meta["location"] = ev.get("Location")
+            meta["country"] = ev.get("Country")
+        except Exception:  # noqa: BLE001
+            pass
+    try:
+        sdate = getattr(session, "date", None)
+        if sdate is not None and pd.notna(sdate):
+            meta["date"] = pd.Timestamp(sdate).isoformat()
+    except Exception:  # noqa: BLE001
+        pass
+    return meta

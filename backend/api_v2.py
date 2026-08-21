@@ -1,0 +1,1380 @@
+"""Session-analysis API for the redesigned RLO·TELEMETRY.
+
+One session load feeds many analyses. Each endpoint returns a *complete* dataset
+for a section of the UI — so switching a filter, re-sorting a table or toggling
+drivers is pure client work and never another FastF1 round-trip.
+
+Every payload carries a ``methodology`` block: source, filtering, calculation,
+assumptions and limitations. That block is what the ⓘ buttons in the UI show.
+"""
+
+from __future__ import annotations
+
+import numpy as np
+import pandas as pd
+from flask import Blueprint, jsonify, request
+
+import fastf1.exceptions
+
+from core import (
+    COMPOUND_SHORT,
+    api_error,
+    clean,
+    compound_color,
+    driver_colors,
+    event_meta,
+    laps_unavailable_error,
+    load_session,
+    num,
+    payload_cache_get,
+    payload_cache_put,
+    secs_to_str,
+    session_is_provisional,
+    session_kind,
+    td_to_seconds,
+)
+from metrics import (
+    FULL_THROTTLE_PCT,
+    MIN_LAPS_DISTRIBUTION,
+    MIN_LONG_RUN_LAPS,
+    PACE_THRESHOLD,
+    clean_laps,
+    detect_stints,
+    dist_stats,
+    fuel_coefficient,
+    fuel_correct_stint,
+    full_throttle_share,
+    ideal_lap,
+    kde,
+    lap_frame,
+    lap_payload,
+    mini_sector_dominance,
+    order_by_results,
+    team_aggregate,
+)
+
+bp = Blueprint("v2", __name__, url_prefix="/api/v2")
+
+
+# --------------------------------------------------------------------------- #
+# Request plumbing
+# --------------------------------------------------------------------------- #
+def _args():
+    year = request.args.get("year", type=int)
+    rnd = request.args.get("round", type=int)
+    code = (request.args.get("session") or "R").upper()
+    return year, rnd, code
+
+
+def _cache_key(name: str) -> str:
+    extra = "&".join(f"{k}={v}" for k, v in sorted(request.args.items()))
+    return f"{name}?{extra}"
+
+
+def _prepare(code_default=None, *, telemetry=False, weather=False):
+    """Load the session and build the normalised lap frame.
+
+    Returns ``(ctx, error_response)`` — exactly one of the two is None.
+    """
+    year, rnd, code = _args()
+    if not (year and rnd):
+        return None, api_error("Faltan los parámetros ?year y ?round")
+    session = None
+    try:
+        session = load_session(year, rnd, code, laps=True, telemetry=telemetry, weather=weather)
+    except fastf1.exceptions.DataNotLoadedError:
+        return None, laps_unavailable_error(session)
+    except Exception as exc:  # noqa: BLE001
+        return None, api_error(f"No se pudo cargar la sesión: {exc}", 502)
+    try:
+        df = lap_frame(session)
+    except Exception as exc:  # noqa: BLE001
+        return None, api_error(f"No se pudieron procesar las vueltas: {exc}", 502)
+    if df.empty:
+        return None, laps_unavailable_error(session)
+    kind = session_kind(code)
+    colors = driver_colors(sorted(df["Driver"].dropna().unique()), session)
+    ctx = {
+        "session": session, "df": df, "kind": kind, "year": year, "round": rnd,
+        "code": code, "colors": colors,
+        "meta": event_meta(session, year, rnd, code),
+    }
+    return ctx, None
+
+
+def _cached(name, builder):
+    """Serve a computed payload from cache unless the session may still change."""
+    key = _cache_key(name)
+    hit = payload_cache_get(key)
+    if hit is not None:
+        return jsonify(hit)
+    ctx, err = builder()
+    if err is not None:
+        return err
+    payload, session = ctx
+    if not session_is_provisional(session):
+        payload_cache_put(key, payload)
+    return jsonify(payload)
+
+
+def _driver_meta(ctx, abbr, grp):
+    info = ctx["colors"].get(abbr, {})
+    return {
+        "driver": abbr,
+        "team": grp.iloc[0].get("Team"),
+        "color": info.get("color"),
+        "styleIndex": info.get("styleIndex", 0),
+    }
+
+
+# --------------------------------------------------------------------------- #
+# 1. Session overview — KPIs, insights, snapshot
+# --------------------------------------------------------------------------- #
+@bp.route("/overview")
+def overview():
+    def build():
+        ctx, err = _prepare(weather=True)
+        if err:
+            return None, err
+        session, df, kind = ctx["session"], ctx["df"], ctx["kind"]
+        cleaned, report = clean_laps(df, kind)
+
+        # ---- KPI: fastest lap (observed) --------------------------------- #
+        kpis = []
+        timed = df[df["secs"].notna() & ~df["isDeleted"]]
+        fastest_row = timed.loc[timed["secs"].idxmin()] if not timed.empty else None
+        session_best = num(fastest_row["secs"], 3) if fastest_row is not None else None
+        if fastest_row is not None:
+            kpis.append({
+                "id": "fastestLap", "label": "Vuelta rápida",
+                "value": secs_to_str(session_best), "unit": None,
+                "driver": fastest_row["Driver"], "team": fastest_row.get("Team"),
+                "color": ctx["colors"].get(fastest_row["Driver"], {}).get("color"),
+                "note": f"V{int(fastest_row['LapNumber'])}" if pd.notna(fastest_row.get("LapNumber")) else None,
+                "kind": "observed",
+            })
+
+        # ---- KPI: best median pace, by team (pooled laps) ----------------- #
+        driver_samples = []
+        for abbr, grp in cleaned.groupby("Driver"):
+            driver_samples.append({
+                "driver": abbr, "team": grp.iloc[0].get("Team"),
+                "color": ctx["colors"].get(abbr, {}).get("color"),
+                "laps": grp["secs"].tolist(),
+            })
+        teams = team_aggregate(driver_samples)
+        if teams:
+            best_team = teams[0]
+            kpis.append({
+                "id": "medianPace", "label": "Mejor ritmo mediano",
+                "value": secs_to_str(best_team["stats"]["median"]), "unit": None,
+                "driver": best_team["team"], "team": best_team["team"],
+                "color": best_team["color"],
+                "note": f"{best_team['stats']['n']} vueltas · {' / '.join(best_team['drivers'])}",
+                "kind": "derived",
+            })
+
+        # ---- KPI: speed trap (observed, may genuinely be absent) ---------- #
+        st = df[df["SpeedST"].notna()] if "SpeedST" in df else df.iloc[0:0]
+        if not st.empty:
+            top = st.loc[st["SpeedST"].idxmax()]
+            kpis.append({
+                "id": "topSpeed", "label": "Speed trap",
+                "value": num(top["SpeedST"], 0), "unit": "km/h",
+                "driver": top["Driver"], "team": top.get("Team"),
+                "color": ctx["colors"].get(top["Driver"], {}).get("color"),
+                "note": "Medición en el trazado (SpeedST)", "kind": "observed",
+            })
+        else:
+            kpis.append({
+                "id": "topSpeed", "label": "Speed trap", "value": None, "unit": "km/h",
+                "driver": None, "team": None, "color": None,
+                "note": "Sin medición de speed trap en esta sesión", "kind": "observed",
+            })
+
+        # ---- KPI: most laps ---------------------------------------------- #
+        counts = df.groupby("Driver").size().sort_values(ascending=False)
+        if not counts.empty:
+            abbr = counts.index[0]
+            kpis.append({
+                "id": "mostLaps", "label": "Más vueltas",
+                "value": int(counts.iloc[0]), "unit": "vueltas",
+                "driver": abbr, "team": df[df["Driver"] == abbr].iloc[0].get("Team"),
+                "color": ctx["colors"].get(abbr, {}).get("color"),
+                "note": None, "kind": "observed",
+            })
+
+        # ---- KPI: conditions --------------------------------------------- #
+        conditions = _conditions(session)
+        if conditions.get("trackTemp") is not None:
+            kpis.append({"id": "trackTemp", "label": "Temp. pista",
+                         "value": conditions["trackTemp"], "unit": "°C",
+                         "driver": None, "team": None, "color": None,
+                         "note": conditions.get("trackTempRange"), "kind": "observed"})
+        if conditions.get("airTemp") is not None:
+            kpis.append({"id": "airTemp", "label": "Temp. aire",
+                         "value": conditions["airTemp"], "unit": "°C",
+                         "driver": None, "team": None, "color": None,
+                         "note": "Lluvia registrada" if conditions.get("rain") else None,
+                         "kind": "observed"})
+
+        payload = {
+            **ctx["meta"],
+            "kpis": kpis,
+            "conditions": conditions,
+            "insights": _insights(ctx, cleaned, teams, session_best),
+            "snapshot": _snapshot(ctx, cleaned, teams, session_best),
+            "filtering": report,
+            "counts": {
+                "drivers": int(df["Driver"].nunique()),
+                "laps": int(len(df)),
+                "cleanLaps": int(report["kept"]),
+                "compounds": sorted({str(c) for c in df["Compound"].dropna().unique()}),
+            },
+            "provisional": session_is_provisional(session),
+            "methodology": _methodology_overview(ctx, report),
+        }
+        return (payload, session), None
+
+    return _cached("overview", build)
+
+
+def _conditions(session) -> dict:
+    """Weather summary. Absent readings stay absent."""
+    out = {"airTemp": None, "trackTemp": None, "humidity": None, "wind": None,
+           "rain": None, "trackTempRange": None}
+    wx = getattr(session, "weather_data", None)
+    if wx is None or getattr(wx, "empty", True):
+        return out
+    try:
+        out["airTemp"] = num(wx["AirTemp"].mean(), 1)
+        out["trackTemp"] = num(wx["TrackTemp"].mean(), 1)
+        out["humidity"] = num(wx["Humidity"].mean(), 0)
+        out["wind"] = num(wx["WindSpeed"].max(), 1)
+        out["rain"] = bool(wx["Rainfall"].any())
+        lo, hi = num(wx["TrackTemp"].min(), 1), num(wx["TrackTemp"].max(), 1)
+        if lo is not None and hi is not None:
+            out["trackTempRange"] = f"{lo:.1f} → {hi:.1f} °C"
+    except Exception:  # noqa: BLE001
+        pass
+    return out
+
+
+def _track_evolution(df: pd.DataFrame, kind: str) -> dict | None:
+    """How the achievable pace moves as the session runs.
+
+    Windows of equal wall-clock length; each reports the best and median clean
+    lap set inside it. Reported only when there is enough spread to mean
+    anything — a five-lap qualifying run is not an evolution curve.
+    """
+    cleaned, _ = clean_laps(df, kind)
+    if cleaned.empty or "LapStartTime" not in cleaned:
+        return None
+    d = cleaned.dropna(subset=["LapStartTime"]).copy()
+    if len(d) < 12:
+        return None
+    d["minute"] = d["LapStartTime"].dt.total_seconds() / 60
+    t0, t1 = float(d["minute"].min()), float(d["minute"].max())
+    if t1 - t0 < 10:
+        return None
+    n = 10
+    edges = np.linspace(t0, t1, n + 1)
+    windows = []
+    for i in range(n):
+        last = i == n - 1
+        w = d[(d["minute"] >= edges[i]) & ((d["minute"] <= edges[i + 1]) if last else (d["minute"] < edges[i + 1]))]
+        if w.empty:
+            continue
+        best = w.loc[w["secs"].idxmin()]
+        windows.append({
+            "minute": num((edges[i] + edges[i + 1]) / 2, 1),
+            "best": num(best["secs"], 3),
+            "median": num(w["secs"].median(), 3),
+            "driver": best["Driver"],
+            "n": int(len(w)),
+        })
+    if len(windows) < 3:
+        return None
+    first, best_overall = windows[0]["best"], min(w["best"] for w in windows)
+    return {
+        "windows": windows,
+        "improvementSec": num(first - best_overall, 3),
+        "improvementPct": num((first - best_overall) / first * 100, 2),
+    }
+
+
+def _insights(ctx, cleaned, teams, session_best) -> list[dict]:
+    """Deterministic, rule-based conclusions. No claim without a number behind it."""
+    out = []
+    df = ctx["df"]
+
+    if len(teams) >= 2:
+        best, second = teams[0], teams[1]
+        gap = num(second["stats"]["median"] - best["stats"]["median"], 3)
+        out.append({
+            "id": "bestMedian",
+            "text": f"{best['team']} marca la mejor mediana de ritmo, {gap:+.3f} s/vuelta por delante de {second['team']}.",
+            "how": "Mediana de las vueltas representativas de los dos coches del equipo, agrupadas en una sola muestra.",
+            "metric": num(best["stats"]["median"], 3),
+        })
+
+    consistent = [t for t in teams if t["stats"].get("iqr") is not None and t["stats"]["n"] >= 6]
+    if len(consistent) >= 2:
+        tight = min(consistent, key=lambda t: t["stats"]["iqr"])
+        out.append({
+            "id": "consistency",
+            "text": f"{tight['team']} es el equipo con menor dispersión: {tight['stats']['iqr']:.3f} s entre Q1 y Q3 ({tight['stats']['n']} vueltas).",
+            "how": "Rango intercuartílico (Q3−Q1) de las vueltas representativas. Robusto frente a una vuelta arruinada por tráfico.",
+            "metric": tight["stats"]["iqr"],
+        })
+
+    sector_loss = _sector_weakness(ctx, cleaned)
+    if sector_loss:
+        out.append(sector_loss)
+
+    if "SpeedST" in df:
+        st = df[df["SpeedST"].notna()]
+        if not st.empty:
+            best_st = st.loc[st["SpeedST"].idxmax()]
+            others = st.groupby("Driver")["SpeedST"].max().sort_values(ascending=False)
+            if len(others) >= 2:
+                top_val = float(others.iloc[0])
+                tied = [d for d, v in others.items() if float(v) == top_val]
+                if len(tied) > 1:
+                    text = (f"{' y '.join(tied[:3])} comparten la mayor speed trap de la sesión: "
+                            f"{top_val:.0f} km/h.")
+                else:
+                    delta = num(top_val - float(others.iloc[1]), 1)
+                    text = (f"{best_st['Driver']} registró la mayor speed trap: {top_val:.0f} km/h, "
+                            f"{delta:+.1f} km/h sobre {others.index[1]}.")
+                out.append({
+                    "id": "speedTrap", "text": text,
+                    "how": "Máximo de SpeedST (punto de medición fijo del circuito) entre todas las vueltas del piloto. El timing publica esta lectura redondeada al km/h, así que los empates son reales.",
+                    "metric": num(top_val, 1),
+                })
+
+    evo = _track_evolution(df, ctx["kind"])
+    if evo and evo["improvementSec"] and evo["improvementSec"] > 0.15:
+        out.append({
+            "id": "trackEvolution",
+            "text": f"La pista mejoró unos {evo['improvementSec']:.2f} s ({evo['improvementPct']:.1f} %) entre el inicio y el mejor momento de la sesión.",
+            "how": "Mejor vuelta limpia de la primera ventana temporal frente a la mejor de toda la sesión, en ventanas de igual duración.",
+            "metric": evo["improvementSec"],
+        })
+
+    # Compound context: only when more than one was actually used.
+    comp_best = {}
+    for comp, grp in cleaned.groupby("Compound"):
+        if isinstance(comp, str) and not grp.empty:
+            comp_best[comp] = num(grp["secs"].min(), 3)
+    if len(comp_best) >= 2 and session_best:
+        ordered = sorted(comp_best.items(), key=lambda kv: kv[1])
+        gap = num(ordered[1][1] - ordered[0][1], 3)
+        out.append({
+            "id": "compounds",
+            "text": f"El mejor crono en {ordered[0][0].lower()} es {gap:+.3f} s más rápido que en {ordered[1][0].lower()}.",
+            "how": "Mejor vuelta representativa registrada con cada compuesto en esta sesión.",
+            "metric": gap,
+        })
+
+    return out[:5]
+
+
+def _sector_weakness(ctx, cleaned) -> dict | None:
+    """Which team loses the most, and in which sector, relative to the best."""
+    cols = ("Sector1Time", "Sector2Time", "Sector3Time")
+    if not all(c in cleaned for c in cols):
+        return None
+    best_sector = {}
+    for i, col in enumerate(cols, start=1):
+        vals = cleaned[col].dropna()
+        if vals.empty:
+            return None
+        best_sector[i] = float(vals.min().total_seconds())
+    worst = None
+    for team, grp in cleaned.groupby("Team"):
+        if not isinstance(team, str) or len(grp) < 3:
+            continue
+        for i, col in enumerate(cols, start=1):
+            vals = grp[col].dropna()
+            if vals.empty:
+                continue
+            loss = float(vals.min().total_seconds()) - best_sector[i]
+            share = loss / best_sector[i]
+            if worst is None or share > worst["share"]:
+                worst = {"team": team, "sector": i, "loss": loss, "share": share}
+    if not worst or worst["loss"] < 0.05:
+        return None
+    return {
+        "id": "sectorLoss",
+        "text": f"{worst['team']} concentra su mayor pérdida relativa en S{worst['sector']}: {worst['loss']:+.3f} s respecto al mejor sector de la sesión.",
+        "how": "Mejor sector del equipo frente al mejor sector absoluto, en proporción al tiempo del sector. Solo vueltas representativas.",
+        "metric": num(worst["loss"], 3),
+    }
+
+
+def _snapshot(ctx, cleaned, teams, session_best) -> dict:
+    """Three compact previews that act as entry points to the deep sections."""
+    pace = []
+    for abbr, grp in cleaned.groupby("Driver"):
+        stats = dist_stats(grp["secs"].tolist())
+        if not stats:
+            continue
+        pace.append({
+            **_driver_meta(ctx, abbr, grp),
+            "median": stats["median"], "best": stats["min"], "n": stats["n"],
+            "bestDelta": num(stats["min"] - session_best, 3) if session_best else None,
+        })
+    pace.sort(key=lambda r: r["median"])
+    if pace:
+        # The list is ranked by median, so the headline number must be the gap
+        # in median pace — mixing in a best-lap delta would rank one thing and
+        # display another.
+        lead = pace[0]["median"]
+        for r in pace:
+            r["delta"] = num(r["median"] - lead, 3)
+
+    sectors = []
+    for i, col in enumerate(("Sector1Time", "Sector2Time", "Sector3Time"), start=1):
+        if col not in cleaned:
+            continue
+        vals = cleaned[cleaned[col].notna()]
+        if vals.empty:
+            continue
+        row = vals.loc[vals[col].idxmin()]
+        sectors.append({
+            "sector": i, "driver": row["Driver"],
+            "color": ctx["colors"].get(row["Driver"], {}).get("color"),
+            "seconds": td_to_seconds(row[col]),
+        })
+
+    speed = []
+    df = ctx["df"]
+    if "SpeedST" in df:
+        best = df.dropna(subset=["SpeedST"]).groupby("Driver").agg(
+            speed=("SpeedST", "max"), team=("Team", "first")).sort_values("speed", ascending=False)
+        top = best["speed"].iloc[0] if not best.empty else None
+        for abbr, row in best.head(5).iterrows():
+            speed.append({
+                "driver": abbr, "team": row["team"],
+                "color": ctx["colors"].get(abbr, {}).get("color"),
+                "speed": num(row["speed"], 0),
+                "delta": num(row["speed"] - top, 0) if top else None,
+            })
+
+    return {"pace": pace[:5], "sectors": sectors, "speed": speed}
+
+
+def _methodology_overview(ctx, report) -> dict:
+    return {
+        "source": "FastF1 — timing oficial de F1 (vueltas, sectores, speed traps) y datos meteorológicos de la sesión.",
+        "filtering": (
+            f"Vueltas representativas: se descartan vueltas sin tiempo, de entrada/salida de boxes, "
+            f"anuladas, con SC/VSC/bandera roja, con amarilla, y las que superan el "
+            f"{report['threshold']:.0%} de la {report['basis']}."
+        ),
+        "calculation": "Los KPI de vuelta rápida y speed trap son mediciones directas. El ritmo mediano agrupa las vueltas de los dos coches de cada equipo en una sola muestra.",
+        "assumptions": "Se asume que las vueltas restantes son intentos representativos; no se puede detectar tráfico de forma fiable con los datos públicos.",
+        "limitations": "En libres los coches llevan cargas de combustible distintas y desconocidas, así que el ritmo mediano no es directamente comparable entre equipos con programas diferentes.",
+    }
+
+
+# --------------------------------------------------------------------------- #
+# 2. Pace — distribution, consistency, progression, evolution
+# --------------------------------------------------------------------------- #
+@bp.route("/pace")
+def pace():
+    def build():
+        ctx, err = _prepare()
+        if err:
+            return None, err
+        session, df, kind = ctx["session"], ctx["df"], ctx["kind"]
+        cleaned, report = clean_laps(df, kind)
+        if cleaned.empty:
+            return None, api_error(
+                "No hay vueltas representativas suficientes en esta sesión para analizar el ritmo.", 404)
+
+        session_best = num(cleaned["secs"].min(), 3)
+        order = order_by_results(session, sorted(cleaned["Driver"].unique()))
+        rank = {a: i for i, a in enumerate(order)}
+
+        drivers = []
+        for abbr, grp in cleaned.groupby("Driver"):
+            secs = grp["secs"].tolist()
+            if len(secs) < MIN_LAPS_DISTRIBUTION:
+                continue
+            stats = dist_stats(secs)
+            laps = [lap_payload(r, session, benchmark=session_best) for _, r in grp.iterrows()]
+            laps.sort(key=lambda l: l["lap"] or 0)
+            drivers.append({
+                **_driver_meta(ctx, abbr, grp),
+                "position": rank.get(abbr),
+                "stats": stats,
+                "kde": kde(secs),
+                "laps": laps,
+                "delta": num(stats["min"] - session_best, 3),
+                "medianDelta": num(stats["median"] - session_best, 3),
+                "compounds": sorted({l["compound"] for l in laps if l["compound"]}),
+            })
+        drivers.sort(key=lambda d: d["stats"]["median"])
+
+        team_rows = team_aggregate([
+            {"driver": d["driver"], "team": d["team"], "color": d["color"],
+             "laps": [l["seconds"] for l in d["laps"]]}
+            for d in drivers
+        ])
+        teams = []
+        for t in team_rows:
+            teams.append({
+                "team": t["team"], "color": t["color"], "drivers": t["drivers"],
+                "stats": t["stats"], "kde": kde(t["values"]),
+                "delta": num(t["stats"]["min"] - session_best, 3),
+                "medianDelta": num(t["stats"]["median"] - session_best, 3),
+                # Per-lap detail so the team view keeps compound colours.
+                "laps": sorted(
+                    [l for d in drivers if d["team"] == t["team"] for l in d["laps"]],
+                    key=lambda l: l["lap"] or 0),
+            })
+
+        payload = {
+            **ctx["meta"],
+            "sessionBest": session_best,
+            "sessionBestLabel": secs_to_str(session_best),
+            "drivers": drivers,
+            "teams": teams,
+            "consistency": _consistency_rows(drivers, teams, session_best),
+            "progression": _progression(ctx, session_best),
+            "evolution": _track_evolution(df, kind),
+            "filtering": report,
+            "compoundsUsed": sorted({c for d in drivers for c in d["compounds"]}),
+            "methodology": {
+                "source": "Tiempos por vuelta del timing oficial de F1 vía FastF1.",
+                "filtering": (
+                    f"Vueltas representativas: sin tiempo, entrada/salida de boxes, anuladas, "
+                    f"SC/VSC/roja y amarilla quedan fuera. Además se descarta todo lo que supere el "
+                    f"{report['threshold']:.0%} de la {report['basis']} "
+                    f"({report['cutoff']:.3f} s)." if report.get("cutoff") else "Vueltas representativas."
+                ),
+                "calculation": "Distribución por piloto: KDE gaussiano (regla de Silverman) sobre las vueltas restantes, con puntos individuales, mediana, Q1 y Q3. En vista por equipos se agrupan las vueltas de ambos coches en una única muestra — no es la media de dos medianas.",
+                "assumptions": "Cada vuelta que pasa el filtro cuenta como un intento representativo del coche.",
+                "limitations": "No se puede detectar tráfico ni rebufo con los datos públicos; en libres las cargas de combustible son desconocidas y distintas entre equipos.",
+            },
+        }
+        return (payload, session), None
+
+    return _cached("pace", build)
+
+
+def _consistency_rows(drivers, teams, session_best):
+    """Peak pace vs consistency, for both the driver and team views.
+
+    Peak = best representative lap delta. Consistency = IQR of the sample.
+    Median lines let the scatter be read as four regions without labelling any
+    of them "good" or "bad".
+    """
+    def rows(items, key):
+        out = []
+        for it in items:
+            st = it["stats"]
+            if st.get("iqr") is None or st["n"] < MIN_LAPS_DISTRIBUTION:
+                continue
+            out.append({
+                "id": it[key], "label": it[key],
+                "team": it.get("team", it[key]),
+                "color": it.get("color"),
+                "styleIndex": it.get("styleIndex", 0),
+                "peak": num(st["min"] - session_best, 3),
+                "consistency": st["iqr"],
+                "median": st["median"],
+                "medianDelta": num(st["median"] - session_best, 3),
+                "best": st["min"],
+                "std": st.get("std"),
+                "n": st["n"],
+            })
+        return out
+
+    d_rows, t_rows = rows(drivers, "driver"), rows(teams, "team")
+
+    def axes(rs):
+        if not rs:
+            return None
+        return {
+            "peakMedian": num(float(np.median([r["peak"] for r in rs])), 3),
+            "consistencyMedian": num(float(np.median([r["consistency"] for r in rs])), 3),
+        }
+
+    return {"drivers": d_rows, "teams": t_rows,
+            "driversAxes": axes(d_rows), "teamsAxes": axes(t_rows)}
+
+
+def _progression(ctx, session_best):
+    """Every lap, categorised — the lap-progression chart shows what was excluded
+    rather than hiding it."""
+    df, session = ctx["df"], ctx["session"]
+    kind = ctx["kind"]
+    cleaned, _ = clean_laps(df, kind)
+    clean_index = set(cleaned.index)
+    out = []
+    for abbr, grp in df.groupby("Driver"):
+        pts = []
+        for idx, r in grp.sort_values("LapNumber").iterrows():
+            if pd.isna(r.get("secs")):
+                continue
+            if idx in clean_index:
+                cat = "clean"
+            elif r["isPit"]:
+                cat = "pit"
+            elif r["isDeleted"]:
+                cat = "deleted"
+            elif r["isNeutral"]:
+                cat = "neutral"
+            elif r["hasYellow"]:
+                cat = "yellow"
+            else:
+                cat = "offpace"
+            p = lap_payload(r, session, benchmark=session_best)
+            p["category"] = cat
+            p["minute"] = num(r["LapStartTime"].total_seconds() / 60, 2) if pd.notna(r.get("LapStartTime")) else None
+            pts.append(p)
+        if pts:
+            out.append({**_driver_meta(ctx, abbr, grp), "laps": pts})
+    out.sort(key=lambda d: d["driver"])
+    return out
+
+
+# --------------------------------------------------------------------------- #
+# 3. Sectors & timing
+# --------------------------------------------------------------------------- #
+@bp.route("/sectors")
+def sectors():
+    def build():
+        ctx, err = _prepare()
+        if err:
+            return None, err
+        session, df, kind = ctx["session"], ctx["df"], ctx["kind"]
+        cleaned, report = clean_laps(df, kind)
+        if cleaned.empty:
+            return None, api_error("No hay vueltas representativas para el análisis por sectores.", 404)
+
+        cols = ("Sector1Time", "Sector2Time", "Sector3Time")
+        best_sector = {}
+        for i, col in enumerate(cols, start=1):
+            if col in cleaned:
+                vals = cleaned[col].dropna()
+                best_sector[i] = num(vals.min().total_seconds(), 3) if not vals.empty else None
+            else:
+                best_sector[i] = None
+        session_best = num(cleaned["secs"].min(), 3)
+
+        rows, distributions = [], {1: [], 2: [], 3: []}
+        for abbr, grp in cleaned.groupby("Driver"):
+            meta = _driver_meta(ctx, abbr, grp)
+            ideal = ideal_lap(grp)
+            row = {
+                **meta,
+                "s1": ideal["s1"], "s2": ideal["s2"], "s3": ideal["s3"],
+                "s1Lap": ideal["s1Lap"], "s2Lap": ideal["s2Lap"], "s3Lap": ideal["s3Lap"],
+                "fastest": ideal["fastest"],
+                "ideal": ideal["ideal"],
+                "potential": ideal["potential"],
+                "sameLap": ideal["sameLap"],
+                "delta": num(ideal["fastest"] - session_best, 3) if ideal["fastest"] else None,
+                "n": int(len(grp)),
+            }
+            for i in (1, 2, 3):
+                v, best = row[f"s{i}"], best_sector.get(i)
+                row[f"s{i}Delta"] = num(v - best, 3) if (v is not None and best is not None) else None
+            rows.append(row)
+
+            for i, col in enumerate(cols, start=1):
+                if col not in grp:
+                    continue
+                vals = grp[grp[col].notna()]
+                if vals.empty:
+                    continue
+                samples = [
+                    {
+                        "seconds": td_to_seconds(r[col]),
+                        "lap": int(r["LapNumber"]) if pd.notna(r.get("LapNumber")) else None,
+                        "compound": r.get("Compound") if isinstance(r.get("Compound"), str) else None,
+                        "compoundColor": compound_color(r.get("Compound"), session) if isinstance(r.get("Compound"), str) else None,
+                        "tyreAge": num(r.get("tyreAge"), 0),
+                    }
+                    for _, r in vals.iterrows()
+                ]
+                secs = [s["seconds"] for s in samples if s["seconds"] is not None]
+                stats = dist_stats(secs)
+                if not stats:
+                    continue
+                distributions[i].append({
+                    **meta, "stats": stats, "kde": kde(secs), "samples": samples,
+                    "delta": num(stats["min"] - best_sector[i], 3) if best_sector.get(i) else None,
+                })
+        rows.sort(key=lambda r: r["fastest"] if r["fastest"] is not None else 9e9)
+        for i in (1, 2, 3):
+            distributions[i].sort(key=lambda d: d["stats"]["median"])
+
+        payload = {
+            **ctx["meta"],
+            "bestSector": best_sector,
+            "sessionBest": session_best,
+            "rows": rows,
+            "distributions": {str(k): v for k, v in distributions.items()},
+            "timing": _timing_tables(ctx, cleaned, df),
+            "filtering": report,
+            "methodology": {
+                "source": "Tiempos de sector y velocidades de paso del timing oficial de F1 vía FastF1.",
+                "filtering": "Solo vueltas representativas (mismo filtro que en Ritmo). Los sectores sin medición se muestran como «—», nunca como cero.",
+                "calculation": "Matriz por sectores: mejor sector personal de cada piloto y su diferencia con el mejor sector absoluto de la sesión. Vuelta ideal = mejor S1 + mejor S2 + mejor S3 del piloto, que casi siempre proceden de vueltas distintas.",
+                "assumptions": "Un sector es válido si el timing publicó su tiempo; no se reconstruye ningún sector ausente.",
+                "limitations": "La vuelta ideal es teórica: nadie ha dado esa vuelta. Sirve como techo del rendimiento, no como resultado.",
+            },
+        }
+        return (payload, session), None
+
+    return _cached("sectors", build)
+
+
+def _timing_tables(ctx, cleaned, df):
+    """Two deliberately different tables.
+
+    ``fastestLap`` keeps every column on the SAME lap, so sector times and
+    speeds are internally consistent. ``sessionBest`` mixes laps by design and
+    says so.
+    """
+    session = ctx["session"]
+    snapshot = []
+    for abbr, grp in cleaned.groupby("Driver"):
+        timed = grp[grp["secs"].notna()]
+        if timed.empty:
+            continue
+        r = timed.loc[timed["secs"].idxmin()]
+        compound = r.get("Compound") if isinstance(r.get("Compound"), str) else None
+        snapshot.append({
+            **_driver_meta(ctx, abbr, grp),
+            "lap": int(r["LapNumber"]) if pd.notna(r.get("LapNumber")) else None,
+            "seconds": num(r["secs"], 3),
+            "time": secs_to_str(num(r["secs"], 3)),
+            "s1": td_to_seconds(r.get("Sector1Time")),
+            "s2": td_to_seconds(r.get("Sector2Time")),
+            "s3": td_to_seconds(r.get("Sector3Time")),
+            "speedI1": num(r.get("SpeedI1"), 0),
+            "speedI2": num(r.get("SpeedI2"), 0),
+            "speedFL": num(r.get("SpeedFL"), 0),
+            "speedST": num(r.get("SpeedST"), 0),
+            "compound": compound,
+            "compoundShort": COMPOUND_SHORT.get((compound or "").upper()),
+            "compoundColor": compound_color(compound, session) if compound else None,
+            "tyreAge": num(r.get("tyreAge"), 0),
+        })
+    snapshot.sort(key=lambda r: r["seconds"])
+    if snapshot:
+        lead = snapshot[0]["seconds"]
+        for r in snapshot:
+            r["gap"] = num(r["seconds"] - lead, 3)
+
+    bests = []
+    for abbr, grp in df.groupby("Driver"):
+        clean_grp = cleaned[cleaned["Driver"] == abbr]
+        best_lap = num(clean_grp["secs"].min(), 3) if not clean_grp.empty else None
+        entry = {
+            **_driver_meta(ctx, abbr, grp),
+            "best": best_lap, "bestLabel": secs_to_str(best_lap),
+        }
+        for i, col in enumerate(("Sector1Time", "Sector2Time", "Sector3Time"), start=1):
+            vals = clean_grp[col].dropna() if col in clean_grp else pd.Series(dtype="timedelta64[ns]")
+            entry[f"s{i}"] = num(vals.min().total_seconds(), 3) if not vals.empty else None
+        for key, col in (("speedI1", "SpeedI1"), ("speedI2", "SpeedI2"),
+                         ("speedFL", "SpeedFL"), ("speedST", "SpeedST")):
+            vals = grp[col].dropna() if col in grp else pd.Series(dtype=float)
+            entry[key] = num(vals.max(), 0) if not vals.empty else None
+        bests.append(entry)
+    bests.sort(key=lambda r: r["best"] if r["best"] is not None else 9e9)
+
+    return {"fastestLap": snapshot, "sessionBest": bests}
+
+
+# --------------------------------------------------------------------------- #
+# 4. Speed — distributions, ranking, aero proxy
+# --------------------------------------------------------------------------- #
+SPEED_CHANNELS = {
+    "ST": ("SpeedST", "Speed trap", "Punto de medición fijo del circuito"),
+    "I1": ("SpeedI1", "Intermedio 1", "Velocidad de paso por el primer punto intermedio"),
+    "I2": ("SpeedI2", "Intermedio 2", "Velocidad de paso por el segundo punto intermedio"),
+    "FL": ("SpeedFL", "Línea de meta", "Velocidad al cruzar la línea de meta"),
+}
+
+
+@bp.route("/speed")
+def speed():
+    def build():
+        ctx, err = _prepare()
+        if err:
+            return None, err
+        session, df, kind = ctx["session"], ctx["df"], ctx["kind"]
+        cleaned, report = clean_laps(df, kind)
+        base = cleaned if not cleaned.empty else df
+
+        channels = {}
+        for key, (col, label, desc) in SPEED_CHANNELS.items():
+            if col not in base:
+                continue
+            valid = base[base[col].notna()]
+            if valid.empty:
+                channels[key] = {"label": label, "description": desc, "available": False,
+                                 "drivers": [], "teams": []}
+                continue
+            drivers = []
+            for abbr, grp in valid.groupby("Driver"):
+                vals = grp[col].astype(float).tolist()
+                stats = dist_stats(vals)
+                if not stats:
+                    continue
+                drivers.append({
+                    **_driver_meta(ctx, abbr, grp),
+                    "stats": stats,
+                    "kde": kde(vals),
+                    "samples": [
+                        {"speed": num(r[col], 1),
+                         "lap": int(r["LapNumber"]) if pd.notna(r.get("LapNumber")) else None,
+                         "compound": r.get("Compound") if isinstance(r.get("Compound"), str) else None,
+                         "compoundColor": compound_color(r.get("Compound"), session) if isinstance(r.get("Compound"), str) else None}
+                        for _, r in grp.iterrows()
+                    ],
+                })
+            drivers.sort(key=lambda d: -(d["stats"]["max"] or 0))
+            teams = team_aggregate([
+                {"driver": d["driver"], "team": d["team"], "color": d["color"],
+                 "laps": [s["speed"] for s in d["samples"] if s["speed"] is not None]}
+                for d in drivers
+            ])
+            for t in teams:
+                t["kde"] = kde(t["values"])
+                t.pop("values", None)
+            teams.sort(key=lambda t: -(t["stats"]["max"] or 0))
+            channels[key] = {"label": label, "description": desc, "available": True,
+                             "drivers": drivers, "teams": teams}
+
+        payload = {
+            **ctx["meta"],
+            "channels": channels,
+            "defaultChannel": "ST" if channels.get("ST", {}).get("available") else next(
+                (k for k, v in channels.items() if v.get("available")), None),
+            "aeroProxy": _aero_proxy(ctx, cleaned),
+            "filtering": report,
+            "methodology": {
+                "source": "Velocidades de paso publicadas por el timing de F1 (SpeedI1, SpeedI2, SpeedFL, SpeedST) vía FastF1.",
+                "filtering": "Una muestra por vuelta representativa. Las vueltas sin lectura no cuentan: no se sustituyen por cero.",
+                "calculation": "Para cada piloto (o equipo, agrupando las vueltas de ambos coches) se muestra la distribución completa: mediana, Q1–Q3, máximo y P90/P95 cuando hay muestras suficientes.",
+                "assumptions": "Todas las lecturas de un mismo canal proceden del mismo punto del circuito, así que son comparables entre coches.",
+                "limitations": "La velocidad depende de rebufo, DRS, despliegue eléctrico y carga de combustible. SpeedST NO es lo mismo que la punta máxima de telemetría: son puntos de medición distintos.",
+            },
+        }
+        return (payload, session), None
+
+    return _cached("speed", build)
+
+
+def _aero_proxy(ctx, cleaned):
+    """Comparative speed profile — explicitly NOT a downforce measurement.
+
+    X: how fast the car is around the whole lap, expressed as a percentage
+       difference in average speed vs the field median. Because every car covers
+       the same track, average-speed ratio is exactly the inverse lap-time
+       ratio, so no assumption about circuit length is needed.
+    Y: straight-line speed vs the field median, in km/h.
+    """
+    if cleaned.empty or "SpeedST" not in cleaned:
+        return None
+    rows = []
+    for team, grp in cleaned.groupby("Team"):
+        if not isinstance(team, str):
+            continue
+        lap_secs = grp["secs"].dropna()
+        st = grp["SpeedST"].dropna()
+        if len(lap_secs) < 3 or st.empty:
+            continue
+        rows.append({
+            "team": team,
+            "color": next((ctx["colors"].get(d, {}).get("color") for d in grp["Driver"].unique()
+                           if ctx["colors"].get(d)), None),
+            "drivers": sorted(grp["Driver"].unique().tolist()),
+            "lapSeconds": num(lap_secs.median(), 3),
+            "straightLine": num(np.percentile(st, 95), 1),
+            "straightLineMax": num(st.max(), 1),
+            "n": int(len(lap_secs)),
+        })
+    if len(rows) < 3:
+        return None
+    med_lap = float(np.median([r["lapSeconds"] for r in rows]))
+    med_st = float(np.median([r["straightLine"] for r in rows]))
+    for r in rows:
+        # Average speed ratio = lap-time ratio inverted; expressed as a percentage.
+        r["avgSpeedDelta"] = num((med_lap / r["lapSeconds"] - 1) * 100, 3)
+        r["straightDelta"] = num(r["straightLine"] - med_st, 1)
+    rows.sort(key=lambda r: -r["avgSpeedDelta"])
+    return {
+        "rows": rows,
+        "reference": {"lapSeconds": num(med_lap, 3), "straightLine": num(med_st, 1)},
+        "axisLabels": {"x": "Δ velocidad media de vuelta (%)", "y": "Δ velocidad en recta (km/h)"},
+        "quadrants": {
+            "xPositive": "Mayor velocidad media de vuelta",
+            "xNegative": "Menor velocidad media de vuelta",
+            "yPositive": "Mayor velocidad en recta",
+            "yNegative": "Menor velocidad en recta",
+        },
+        "disclaimer": (
+            "Es un indicador comparativo de rendimiento, no una medición aerodinámica. "
+            "La velocidad en recta y la velocidad media de vuelta también dependen de neumáticos, "
+            "carga de combustible, despliegue eléctrico, DRS, rebufo, tráfico y de la ejecución del piloto. "
+            "No mide directamente la resistencia ni la carga aerodinámica."
+        ),
+        "methodology": {
+            "source": "Tiempos por vuelta y SpeedST de las vueltas representativas.",
+            "filtering": "Se agrupan las vueltas representativas de ambos coches de cada equipo; se necesitan al menos 3 vueltas por equipo.",
+            "calculation": "Eje X: mediana del tiempo por vuelta del equipo comparada con la mediana de la parrilla, convertida a diferencia porcentual de velocidad media (la relación de velocidades medias es la inversa de la relación de tiempos). Eje Y: percentil 95 de SpeedST del equipo menos la mediana de la parrilla.",
+            "assumptions": "Todos los coches recorren la misma distancia de vuelta, así que la relación de tiempos equivale a la relación de velocidades medias.",
+            "limitations": "No separa el efecto del motor, el rebufo, el DRS ni la carga de combustible. No es una medida de downforce ni de drag.",
+        },
+    }
+
+
+# --------------------------------------------------------------------------- #
+# 5. Full throttle (telemetry) — separate because it is the expensive one
+# --------------------------------------------------------------------------- #
+@bp.route("/throttle")
+def throttle():
+    def build():
+        ctx, err = _prepare(telemetry=True)
+        if err:
+            return None, err
+        session, df, kind = ctx["session"], ctx["df"], ctx["kind"]
+        mode = (request.args.get("mode") or "fastest").lower()
+        cleaned, report = clean_laps(df, kind)
+        if cleaned.empty:
+            return None, api_error("No hay vueltas representativas con telemetría en esta sesión.", 404)
+
+        rows = []
+        for abbr, grp in cleaned.groupby("Driver"):
+            timed = grp[grp["secs"].notna()]
+            if timed.empty:
+                continue
+            if mode == "median":
+                # The lap closest to the driver's own median: a representative
+                # lap that actually exists, not an average of several.
+                target = float(timed["secs"].median())
+                idx = (timed["secs"] - target).abs().idxmin()
+            else:
+                idx = timed["secs"].idxmin()
+            lap_row = timed.loc[idx]
+            try:
+                lap = session.laps.loc[idx]
+                tel = lap.get_car_data().add_distance()
+            except Exception:  # noqa: BLE001
+                continue
+            share = full_throttle_share(tel)
+            compound = lap_row.get("Compound") if isinstance(lap_row.get("Compound"), str) else None
+            # A driver whose telemetry is unusable still appears, with null
+            # values, so the UI can say "sin dato" instead of quietly dropping
+            # a car from the ranking.
+            rows.append({
+                **_driver_meta(ctx, abbr, grp),
+                "full": share["full"] if share else None,
+                "partial": share["partial"] if share else None,
+                "lift": share["lift"] if share else None,
+                "brake": share["brake"] if share else None,
+                "available": bool(share),
+                "lap": int(lap_row["LapNumber"]) if pd.notna(lap_row.get("LapNumber")) else None,
+                "lapSeconds": num(lap_row["secs"], 3),
+                "lapTime": secs_to_str(num(lap_row["secs"], 3)),
+                "compound": compound,
+                "compoundColor": compound_color(compound, session) if compound else None,
+                "tyreAge": num(lap_row.get("tyreAge"), 0),
+                "telemetryMax": num(float(tel["Speed"].max()), 1) if "Speed" in tel else None,
+            })
+        if not any(r["available"] for r in rows):
+            return None, api_error(
+                "La telemetría de esta sesión no incluye el canal de acelerador.", 404)
+        # Unusable rows sort last rather than first.
+        rows.sort(key=lambda r: (r["full"] is None, -(r["full"] or 0)))
+
+        payload = {
+            **ctx["meta"],
+            "mode": mode,
+            "rows": rows,
+            "teams": _throttle_teams(rows),
+            "filtering": report,
+            "methodology": {
+                "source": "Telemetría del coche (canal de acelerador y freno) vía FastF1.",
+                "filtering": f"Se usa {'la vuelta limpia más rápida' if mode != 'median' else 'la vuelta limpia más cercana a la mediana'} de cada piloto.",
+                "calculation": f"Acelerador a fondo = porcentaje del TIEMPO de vuelta con el acelerador ≥ {FULL_THROTTLE_PCT:.0f} %. Se pondera por el tiempo real entre muestras, porque el telemetry no muestrea a intervalos constantes.",
+                "assumptions": "La definición de «a fondo» es un umbral explícito; la telemetría rara vez marca un 100 % limpio.",
+                "limitations": "Depende de la vuelta elegida y del tráfico. En vueltas con levantada por bandera amarilla el porcentaje baja aunque el coche sea capaz de más.",
+            },
+        }
+        return (payload, session), None
+
+    return _cached("throttle", build)
+
+
+def _throttle_teams(rows):
+    by_team = {}
+    for r in rows:
+        if not r.get("team"):
+            continue
+        b = by_team.setdefault(r["team"], {"team": r["team"], "color": r["color"], "vals": [], "drivers": []})
+        if r["full"] is not None:
+            b["vals"].append(r["full"])
+        b["drivers"].append(r["driver"])
+    out = [{"team": b["team"], "color": b["color"], "drivers": sorted(b["drivers"]),
+            "full": num(float(np.mean(b["vals"])), 1), "n": len(b["vals"])}
+           for b in by_team.values() if b["vals"]]
+    out.sort(key=lambda t: -(t["full"] or 0))
+    return out
+
+
+# --------------------------------------------------------------------------- #
+# 6. Long runs
+# --------------------------------------------------------------------------- #
+@bp.route("/longruns")
+def longruns():
+    def build():
+        ctx, err = _prepare()
+        if err:
+            return None, err
+        session, df, kind = ctx["session"], ctx["df"], ctx["kind"]
+        min_laps = request.args.get("minLaps", type=int) or MIN_LONG_RUN_LAPS
+        min_laps = max(3, min(min_laps, 20))
+        stints = detect_stints(df, kind, min_laps=min_laps, session=session)
+        if not stints:
+            return None, api_error(
+                f"No hay tandas de al menos {min_laps} vueltas limpias en esta sesión.", 404)
+
+        coeff, coeff_source = fuel_coefficient(df, kind)
+        for s in stints:
+            info = ctx["colors"].get(s["driver"], {})
+            s["color"] = info.get("color")
+            s["styleIndex"] = info.get("styleIndex", 0)
+            corrected = fuel_correct_stint(s["points"], coeff)
+            s["pointsFuelCorrected"] = corrected
+            s["statsFuelCorrected"] = dist_stats([p["seconds"] for p in corrected])
+
+        best = min((s["stats"]["median"] for s in stints if s["stats"]), default=None)
+        for s in stints:
+            s["delta"] = num(s["stats"]["median"] - best, 3) if (best and s["stats"]) else None
+
+        payload = {
+            **ctx["meta"],
+            "stints": stints,
+            "minLaps": min_laps,
+            "fuel": {"coefficient": coeff, "source": coeff_source, "modelled": True},
+            "methodology": {
+                "source": "Tiempos por vuelta, compuesto y vida del neumático del timing oficial vía FastF1.",
+                "filtering": f"Una tanda cuenta como long run con {min_laps} o más vueltas utilizables: se quitan entradas/salidas de boxes, vueltas anuladas, SC/VSC/roja y todo lo que esté más de un 5 % por encima de la mediana de la propia tanda (tráfico, vuelta de enfriamiento).",
+                "calculation": "Por tanda: mediana, media, Q1–Q3 y pendiente de degradación por mínimos cuadrados sobre (vida del neumático, tiempo por vuelta). La pendiente solo se ajusta con 4 muestras o más.",
+                "assumptions": f"La corrección de combustible es un MODELO: se supone un efecto de {coeff:.3f} s por vuelta de combustible ({coeff_source}) y se lleva cada vuelta al nivel de combustible de la primera vuelta de la tanda.",
+                "limitations": "En libres la carga inicial de combustible es desconocida, así que las tandas de equipos distintos no son directamente comparables. Degradación y combustible están confundidos dentro de una tanda; separarlos exige un supuesto externo.",
+            },
+        }
+        return (payload, session), None
+
+    return _cached("longruns", build)
+
+
+# --------------------------------------------------------------------------- #
+# 7. Lap catalogue (for lap pickers in telemetry)
+# --------------------------------------------------------------------------- #
+@bp.route("/laps")
+def laps_catalogue():
+    def build():
+        ctx, err = _prepare()
+        if err:
+            return None, err
+        session, df, kind = ctx["session"], ctx["df"], ctx["kind"]
+        cleaned, _ = clean_laps(df, kind)
+        clean_index = set(cleaned.index)
+        session_best = num(cleaned["secs"].min(), 3) if not cleaned.empty else None
+        drivers = []
+        for abbr, grp in df.groupby("Driver"):
+            laps = []
+            for idx, r in grp.sort_values("LapNumber").iterrows():
+                if pd.isna(r.get("secs")):
+                    continue
+                p = lap_payload(r, session, benchmark=session_best)
+                p["clean"] = idx in clean_index
+                laps.append(p)
+            if not laps:
+                continue
+            best = min(laps, key=lambda l: l["seconds"])
+            drivers.append({
+                **_driver_meta(ctx, abbr, grp),
+                "laps": laps, "bestLap": best["lap"], "bestSeconds": best["seconds"],
+            })
+        drivers.sort(key=lambda d: d["bestSeconds"])
+        payload = {**ctx["meta"], "drivers": drivers, "sessionBest": session_best}
+        return (payload, session), None
+
+    return _cached("laps", build)
+
+
+# --------------------------------------------------------------------------- #
+# 8. Mini-sector dominance (time based)
+# --------------------------------------------------------------------------- #
+@bp.route("/dominance")
+def dominance():
+    def build():
+        ctx, err = _prepare(telemetry=True)
+        if err:
+            return None, err
+        session, df = ctx["session"], ctx["df"]
+        wanted = [d.strip().upper() for d in (request.args.get("drivers") or "").split(",") if d.strip()]
+        threshold = request.args.get("threshold", type=float)
+        threshold = 0.01 if threshold is None else max(0.0, min(threshold, 0.5))
+
+        picks = []
+        for item in wanted[:3]:
+            abbr, _, lap_txt = item.partition(":")
+            try:
+                lap_no = int(lap_txt) if lap_txt else None
+            except ValueError:
+                lap_no = None
+            picks.append((abbr, lap_no))
+        if len(picks) < 2:
+            fastest = df.dropna(subset=["secs"]).sort_values("secs").drop_duplicates("Driver")
+            picks = [(d, None) for d in fastest["Driver"].head(2)]
+
+        tels, meta = [], []
+        for abbr, lap_no in picks:
+            d_laps = session.laps.pick_drivers(abbr)
+            if d_laps is None or d_laps.empty:
+                continue
+            lap = None
+            if lap_no:
+                sub = d_laps[d_laps["LapNumber"] == lap_no]
+                if not sub.empty:
+                    lap = sub.iloc[0]
+            if lap is None:
+                lap = d_laps.pick_fastest()
+            try:
+                tel = lap.get_telemetry()
+            except Exception:  # noqa: BLE001
+                continue
+            if tel is None or tel.empty:
+                continue
+            tels.append(tel)
+            info = ctx["colors"].get(abbr, {})
+            meta.append({
+                "driver": abbr, "color": info.get("color"), "styleIndex": info.get("styleIndex", 0),
+                "lap": clean(lap.get("LapNumber")),
+                "lapTime": secs_to_str(td_to_seconds(lap.get("LapTime"))),
+                "compound": lap.get("Compound") if isinstance(lap.get("Compound"), str) else None,
+            })
+        if len(tels) < 2:
+            return None, api_error("Se necesitan dos pilotos con telemetría para el mapa de dominancia.", 404)
+
+        ref = tels[0]
+        dist = ref["Distance"].to_numpy(dtype=float)
+        n_seg = _mini_sector_count(float(dist[-1]))
+        dom = mini_sector_dominance(tels, n_seg, threshold)
+        if dom is None:
+            return None, api_error("No se pudo calcular la dominancia por mini-sectores.", 404)
+
+        step = max(1, len(dist) // 900)
+        idx = slice(None, None, step)
+        frac = dist / dist[-1]
+        seg_of_point = np.clip((frac * n_seg).astype(int), 0, n_seg - 1)
+
+        # Speed of every driver on the reference grid, for the speed & delta maps.
+        speeds = [np.interp(frac, ref["Distance"].to_numpy(dtype=float) / dist[-1],
+                            ref["Speed"].to_numpy(dtype=float))]
+        for t in tels[1:]:
+            d = t["Distance"].to_numpy(dtype=float)
+            speeds.append(np.interp(frac, d / d[-1], t["Speed"].to_numpy(dtype=float)))
+        # Cumulative time delta of driver B vs driver A along the lap.
+        times = []
+        for t in tels:
+            d = t["Distance"].to_numpy(dtype=float)
+            times.append(np.interp(frac, d / d[-1], t["Time"].dt.total_seconds().to_numpy(dtype=float)))
+        delta = times[1] - times[0]
+
+        corners = _corners(session)
+        payload = {
+            **ctx["meta"],
+            "drivers": meta,
+            "x": [num(v, 1) for v in ref["X"].to_numpy()[idx]],
+            "y": [num(v, 1) for v in ref["Y"].to_numpy()[idx]],
+            "distance": [num(v, 1) for v in dist[idx]],
+            "segment": [int(v) for v in seg_of_point[idx]],
+            "speed": [[num(v, 1) for v in s[idx]] for s in speeds],
+            "delta": [num(v, 3) for v in delta[idx]],
+            "miniSectors": dom,
+            "miniSectorCount": n_seg,
+            "lapDistance": num(float(dist[-1]), 1),
+            "corners": corners,
+            "methodology": {
+                "source": "Telemetría de posición y tiempo de FastF1 para las vueltas seleccionadas.",
+                "filtering": "Se comparan las vueltas elegidas (por defecto la más rápida de cada piloto).",
+                "calculation": f"El trazado se divide en {n_seg} mini-sectores de igual distancia. En cada uno se compara el TIEMPO empleado, no la velocidad máxima. Las vueltas se interpolan sobre la fracción de vuelta recorrida, no sobre el índice de muestra.",
+                "assumptions": "Ambas vueltas cubren el mismo recorrido; la distancia medida se normaliza a 0–1 para que la comparación sea justa aunque el trazado registrado difiera unos metros.",
+                "limitations": f"Diferencias por debajo de {threshold:.3f} s se marcan como empate: por debajo de ese margen el ganador está dentro del ruido de la señal de posición.",
+            },
+        }
+        return (payload, session), None
+
+    return _cached("dominance", build)
+
+
+def _mini_sector_count(lap_distance: float) -> int:
+    """Resolution scaled to circuit length: ~150–200 m per mini-sector."""
+    if not lap_distance or lap_distance <= 0:
+        return 25
+    return int(max(20, min(40, round(lap_distance / 170))))
+
+
+def _corners(session):
+    try:
+        ci = session.get_circuit_info()
+    except Exception:  # noqa: BLE001
+        return []
+    out = []
+    try:
+        for _, c in ci.corners.iterrows():
+            out.append({
+                "number": int(c["Number"]),
+                "label": f"{int(c['Number'])}{c['Letter'] or ''}",
+                "distance": num(c["Distance"], 1),
+                "x": num(c["X"], 1), "y": num(c["Y"], 1),
+            })
+    except Exception:  # noqa: BLE001
+        return []
+    return out
+
+
+# --------------------------------------------------------------------------- #
+# 9. Lap compare — distance-synchronised telemetry traces
+# --------------------------------------------------------------------------- #
+@bp.route("/lapcompare")
+def lapcompare():
+    def build():
+        ctx, err = _prepare(telemetry=True)
+        if err:
+            return None, err
+        session, df = ctx["session"], ctx["df"]
+        wanted = [d.strip().upper() for d in (request.args.get("drivers") or "").split(",") if d.strip()]
+        picks = []
+        for item in wanted[:3]:
+            abbr, _, lap_txt = item.partition(":")
+            try:
+                lap_no = int(lap_txt) if lap_txt else None
+            except ValueError:
+                lap_no = None
+            picks.append((abbr, lap_no))
+        if len(picks) < 2:
+            fastest = df.dropna(subset=["secs"]).sort_values("secs").drop_duplicates("Driver")
+            picks = [(d, None) for d in fastest["Driver"].head(2)]
+
+        n = 600
+        frac = np.linspace(0.0, 1.0, n)
+        entries = []
+        for abbr, lap_no in picks:
+            d_laps = session.laps.pick_drivers(abbr)
+            if d_laps is None or d_laps.empty:
+                continue
+            lap = None
+            if lap_no:
+                sub = d_laps[d_laps["LapNumber"] == lap_no]
+                if not sub.empty:
+                    lap = sub.iloc[0]
+            if lap is None:
+                lap = d_laps.pick_fastest()
+            try:
+                tel = lap.get_telemetry()
+            except Exception:  # noqa: BLE001
+                continue
+            if tel is None or tel.empty or "Distance" not in tel:
+                continue
+            dist = tel["Distance"].to_numpy(dtype=float)
+            if dist.size < 20 or dist[-1] <= 0:
+                continue
+            d = dist / dist[-1]
+            info = ctx["colors"].get(abbr, {})
+            secs = td_to_seconds(lap.get("LapTime"))
+            entries.append({
+                "driver": abbr, "color": info.get("color"), "styleIndex": info.get("styleIndex", 0),
+                "lap": clean(lap.get("LapNumber")),
+                "lapSeconds": secs, "lapTime": secs_to_str(secs),
+                "compound": lap.get("Compound") if isinstance(lap.get("Compound"), str) else None,
+                "tyreAge": num(lap.get("TyreLife"), 0),
+                "lapDistance": num(float(dist[-1]), 1),
+                "_d": d, "_tel": tel,
+            })
+        if len(entries) < 2:
+            return None, api_error("Se necesitan dos vueltas con telemetría para comparar.", 404)
+
+        ref = entries[0]
+        grid = frac * float(ref["lapDistance"])
+        ref_time = np.interp(frac, ref["_d"], ref["_tel"]["Time"].dt.total_seconds().to_numpy(dtype=float))
+
+        out = []
+        for e in entries:
+            tel, d = e["_tel"], e["_d"]
+            g = lambda col: np.interp(frac, d, tel[col].to_numpy(dtype=float))  # noqa: E731
+            t = np.interp(frac, d, tel["Time"].dt.total_seconds().to_numpy(dtype=float))
+            row = {k: v for k, v in e.items() if not k.startswith("_")}
+            row.update({
+                "speed": [num(v, 1) for v in g("Speed")],
+                "throttle": [num(v, 0) for v in g("Throttle")],
+                "brake": [int(v > 0.5) for v in g("Brake")],
+                "gear": [int(round(v)) for v in g("nGear")],
+                "rpm": [int(v) for v in g("RPM")],
+                "drs": [int(v >= 10) for v in g("DRS")],
+                "delta": [num(v, 3) for v in (t - ref_time)],
+            })
+            out.append(row)
+
+        payload = {
+            **ctx["meta"],
+            "reference": ref["driver"],
+            "distance": [num(v, 1) for v in grid],
+            "drivers": out,
+            "corners": _corners(session),
+            "sectorBounds": _sector_bounds(session, ref["_tel"], float(ref["lapDistance"])),
+            "deltaConvention": {
+                "reference": ref["driver"],
+                "positive": f"por encima de 0 = {ref['driver']} va por delante",
+                "negative": f"por debajo de 0 = el otro piloto va por delante",
+            },
+            "methodology": {
+                "source": "Telemetría de coche y posición de FastF1 para las vueltas seleccionadas.",
+                "filtering": "Vueltas elegidas por el usuario; por defecto la más rápida de cada piloto.",
+                "calculation": "Todos los canales se re-muestrean sobre una malla común de FRACCIÓN de vuelta (0–1) y se dibujan sobre la distancia de la vuelta de referencia. El delta es la diferencia de tiempo transcurrido en cada punto.",
+                "assumptions": "Las dos vueltas empiezan y acaban en la línea de meta; normalizar por fracción garantiza que el delta final coincide con la diferencia real de tiempo de vuelta.",
+                "limitations": "La telemetría está muestreada a intervalos irregulares e interpolada; los picos muy cortos pueden suavizarse ligeramente.",
+            },
+        }
+        return (payload, session), None
+
+    return _cached("lapcompare", build)
+
+
+def _sector_bounds(session, tel, lap_distance):
+    """Distance at which each sector ends, from the reference lap's timing."""
+    try:
+        laps = session.laps
+        if laps is None or laps.empty:
+            return []
+        fastest = laps.pick_fastest()
+        s1 = fastest.get("Sector1Time")
+        s2 = fastest.get("Sector2Time")
+        if pd.isna(s1) or pd.isna(s2):
+            return []
+        t = tel["Time"].dt.total_seconds().to_numpy(dtype=float)
+        d = tel["Distance"].to_numpy(dtype=float)
+        t0 = t[0]
+        marks = []
+        for label, cut in (("S1", s1.total_seconds()), ("S2", (s1 + s2).total_seconds())):
+            marks.append({"label": label, "distance": num(float(np.interp(t0 + cut, t, d)), 1)})
+        marks.append({"label": "S3", "distance": num(lap_distance, 1)})
+        return marks
+    except Exception:  # noqa: BLE001
+        return []

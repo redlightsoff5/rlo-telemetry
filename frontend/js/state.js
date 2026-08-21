@@ -1,0 +1,121 @@
+/* Application state and the contextual navigation model.
+ *
+ * The navigation is derived from the loaded session, not hard-coded: a practice
+ * session never offers race-only tools, and a race never offers a practice-only
+ * long-run projection. Nothing renders a "load a race to use this" placeholder,
+ * because the tab that would need one is simply not shown.
+ */
+
+export const state = {
+  context: "session",     // "session" | "season"
+  section: null,
+  year: null,
+  round: null,
+  session: null,
+  base: "",               // query string shared by every session request
+  event: null,
+  events: [],
+  seasons: [],
+  meta: null,             // event/session metadata from the overview payload
+  kind: null,             // "practice" | "quali" | "race"
+  loaded: false,
+};
+
+export const SESSION_LABELS = {
+  "Practice 1": "FP1", "Practice 2": "FP2", "Practice 3": "FP3",
+  Qualifying: "Q", Sprint: "S", "Sprint Qualifying": "SQ", "Sprint Shootout": "SQ", Race: "R",
+};
+export const SESSION_ES = {
+  FP1: "Libres 1", FP2: "Libres 2", FP3: "Libres 3",
+  Q: "Clasificación", SQ: "Clasificación Sprint", S: "Sprint", R: "Carrera",
+};
+export const SESSION_SHORT = {
+  FP1: "FP1", FP2: "FP2", FP3: "FP3", Q: "QUALI", SQ: "SQ", S: "SPRINT", R: "CARRERA",
+};
+
+/** Which section families exist for each kind of session (spec-driven order). */
+const SESSION_SECTIONS = {
+  practice: ["overview", "pace", "sectors", "telemetry", "tyres"],
+  quali: ["overview", "pace", "sectors", "telemetry", "tyres"],
+  race: ["overview", "race", "strategy", "pace", "sectors", "telemetry"],
+};
+
+export const SECTION_LABELS = {
+  overview: "Resumen",
+  pace: "Ritmo",
+  sectors: "Sectores y velocidad",
+  telemetry: "Telemetría",
+  tyres: "Neumáticos",
+  race: "Carrera",
+  strategy: "Estrategia",
+};
+
+export const SEASON_SECTIONS = ["standings", "championship", "development", "h2h", "ranking", "season"];
+export const SEASON_LABELS = {
+  standings: "Clasificación",
+  championship: "Campeonato",
+  development: "Desarrollo",
+  h2h: "Cara a cara",
+  ranking: "Ranking",
+  season: "Resumen",
+};
+
+export function sessionKind(code) {
+  const c = String(code || "").toUpperCase();
+  if (c === "R" || c === "S") return "race";
+  if (c === "Q" || c === "SQ") return "quali";
+  return "practice";
+}
+
+export function sectionsFor(kind) {
+  return SESSION_SECTIONS[kind] || SESSION_SECTIONS.practice;
+}
+
+export function currentSections() {
+  if (state.context === "season") return SEASON_SECTIONS;
+  if (!state.loaded) return [];
+  return sectionsFor(state.kind);
+}
+
+export function labelFor(section) {
+  return state.context === "season" ? SEASON_LABELS[section] : SECTION_LABELS[section];
+}
+
+/** Context object every export uses to name files and title social cards. */
+export function exportContext() {
+  const meta = state.meta;
+  return {
+    event: meta?.event || state.event?.name || "",
+    session: meta?.sessionLabel || SESSION_ES[state.session] || state.session || "",
+    year: state.year,
+  };
+}
+
+/* ---------------- URL sync ----------------
+   The address bar always describes what is on screen, so a view can be shared
+   or reloaded and come back to the same place. */
+export function readUrl() {
+  const params = new URLSearchParams(location.hash.slice(1));
+  return {
+    context: params.get("c") || "session",
+    year: params.get("y") ? Number(params.get("y")) : null,
+    round: params.get("r") ? Number(params.get("r")) : null,
+    session: params.get("s") || null,
+    section: params.get("v") || null,
+  };
+}
+
+export function writeUrl() {
+  const params = new URLSearchParams();
+  params.set("c", state.context);
+  if (state.context === "session") {
+    if (state.year) params.set("y", state.year);
+    if (state.round) params.set("r", state.round);
+    if (state.session) params.set("s", state.session);
+  } else if (state.year) {
+    params.set("y", state.year);
+  }
+  if (state.section) params.set("v", state.section);
+  const next = `#${params.toString()}`;
+  if (location.hash !== next) history.replaceState(null, "", next);
+}

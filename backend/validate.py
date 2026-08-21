@@ -1,0 +1,244 @@
+"""Cross-check the API against FastF1 directly.
+
+Every number the UI shows is re-derived here straight from the FastF1
+DataFrames, independently of the code that produces the API payloads, and the
+two are compared. A chart that renders is not a chart that is correct.
+
+Run:  python backend/validate.py [year round session ...]
+Default targets are the sessions in the local cache.
+"""
+
+from __future__ import annotations
+
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+import numpy as np
+import pandas as pd
+
+from app import app
+from core import load_session
+
+FAILURES: list[str] = []
+CHECKS = 0
+
+
+def check(label: str, got, expected, tol: float | None = None):
+    """Compare one value, allowing a numeric tolerance."""
+    global CHECKS
+    CHECKS += 1
+    ok = False
+    if tol is not None and isinstance(got, (int, float)) and isinstance(expected, (int, float)):
+        ok = abs(got - expected) <= tol
+    else:
+        ok = got == expected
+    if not ok:
+        FAILURES.append(f"{label}: API={got!r} FastF1={expected!r}")
+    return ok
+
+
+def validate(client, year: int, rnd: int, code: str):
+    print(f"\n=== {year} round {rnd} {code} " + "=" * 30)
+    base = f"year={year}&round={rnd}&session={code}"
+
+    session = load_session(year, rnd, code)
+    laps = session.laps
+    if laps is None or laps.empty:
+        print("  no lap data, skipping")
+        return
+
+    # ---------------- fastest lap ---------------- #
+    overview = client.get(f"/api/v2/overview?{base}").get_json()
+    if "error" in overview:
+        print("  overview error:", overview["error"])
+        return
+    timed = laps.dropna(subset=["LapTime"])
+    ff1_fastest = timed.loc[timed["LapTime"].idxmin()]
+    kpi = next((k for k in overview["kpis"] if k["id"] == "fastestLap"), None)
+    check("fastest lap driver", kpi["driver"], ff1_fastest["Driver"])
+    ff1_time = ff1_fastest["LapTime"].total_seconds()
+    api_secs = _parse_time(kpi["value"])
+    check("fastest lap time", api_secs, round(ff1_time, 3), tol=0.0011)
+    print(f"  fastest lap        {kpi['driver']} {kpi['value']}  (FastF1 {ff1_time:.3f}s)")
+
+    # ---------------- speed trap ---------------- #
+    kpi_st = next((k for k in overview["kpis"] if k["id"] == "topSpeed"), None)
+    if "SpeedST" in laps and laps["SpeedST"].notna().any():
+        ff1_st = float(laps["SpeedST"].max())
+        check("speed trap value", kpi_st["value"], ff1_st, tol=0.5)
+        ff1_driver = laps.loc[laps["SpeedST"].idxmax(), "Driver"]
+        check("speed trap driver", kpi_st["driver"], ff1_driver)
+        print(f"  speed trap         {kpi_st['driver']} {kpi_st['value']} km/h  (FastF1 {ff1_st:.0f})")
+    else:
+        check("speed trap absent -> null", kpi_st["value"], None)
+        print("  speed trap         no data -> null (correct)")
+
+    # ---------------- lap counts ---------------- #
+    check("driver count", overview["counts"]["drivers"], int(laps["Driver"].nunique()))
+    check("lap count", overview["counts"]["laps"], int(len(laps)))
+
+    # ---------------- sectors & ideal lap ---------------- #
+    sectors = client.get(f"/api/v2/sectors?{base}").get_json()
+    if "error" not in sectors:
+        for row in sectors["rows"][:6]:
+            abbr = row["driver"]
+            d = laps[laps["Driver"] == abbr]
+            for i, col in ((1, "Sector1Time"), (2, "Sector2Time"), (3, "Sector3Time")):
+                vals = d[col].dropna()
+                if vals.empty or row[f"s{i}"] is None:
+                    continue
+                # The API only counts sectors from representative laps, so its
+                # best can never be faster than FastF1's best over all laps.
+                if row[f"s{i}"] < round(vals.min().total_seconds(), 3) - 0.0011:
+                    FAILURES.append(
+                        f"{abbr} S{i}: API {row[f's{i}']} faster than any FastF1 sector "
+                        f"({vals.min().total_seconds():.3f})")
+                global CHECKS
+                CHECKS += 1
+            # ideal lap must equal the sum of its own three sectors
+            if None not in (row["s1"], row["s2"], row["s3"]):
+                check(f"{abbr} ideal = S1+S2+S3", row["ideal"],
+                      round(row["s1"] + row["s2"] + row["s3"], 3), tol=0.0011)
+            # the theoretical lap can never be slower than the real one
+            if row["ideal"] is not None and row["fastest"] is not None:
+                CHECKS += 1
+                if row["ideal"] > row["fastest"] + 0.0011:
+                    FAILURES.append(f"{abbr}: ideal lap {row['ideal']} slower than real {row['fastest']}")
+        print(f"  sector matrix      {len(sectors['rows'])} drivers, ideal-lap identity checked")
+
+        # ---------------- timing table coherence ---------------- #
+        # Every value in a "fastest lap" row must come from that same lap.
+        for row in sectors["timing"]["fastestLap"][:6]:
+            lap_rows = laps[(laps["Driver"] == row["driver"]) & (laps["LapNumber"] == row["lap"])]
+            if lap_rows.empty:
+                FAILURES.append(f"{row['driver']}: lap {row['lap']} not found in FastF1")
+                continue
+            lap = lap_rows.iloc[0]
+            CHECKS += 1
+            for key, col in (("s1", "Sector1Time"), ("s2", "Sector2Time"), ("s3", "Sector3Time")):
+                if row[key] is not None and pd.notna(lap[col]):
+                    check(f"{row['driver']} snapshot {key}", row[key],
+                          round(lap[col].total_seconds(), 3), tol=0.0011)
+            for key, col in (("speedI1", "SpeedI1"), ("speedST", "SpeedST")):
+                if row[key] is not None and pd.notna(lap[col]):
+                    check(f"{row['driver']} snapshot {key}", row[key], float(lap[col]), tol=0.5)
+        print("  timing snapshot    every column verified against its own lap")
+
+        # SpeedST and telemetry max must not be conflated.
+        bests = {r["driver"]: r for r in sectors["timing"]["sessionBest"]}
+        for abbr, row in list(bests.items())[:5]:
+            d = laps[laps["Driver"] == abbr]
+            if "SpeedST" in d and d["SpeedST"].notna().any():
+                check(f"{abbr} session-best SpeedST", row["speedST"], float(d["SpeedST"].max()), tol=0.5)
+
+    # ---------------- pace distribution ---------------- #
+    pace = client.get(f"/api/v2/pace?{base}").get_json()
+    if "error" not in pace:
+        for row in pace["drivers"][:5]:
+            values = sorted(l["seconds"] for l in row["laps"])
+            check(f"{row['driver']} n", row["stats"]["n"], len(values))
+            check(f"{row['driver']} min", row["stats"]["min"], round(values[0], 3), tol=0.0011)
+            check(f"{row['driver']} median", row["stats"]["median"],
+                  round(float(np.percentile(values, 50)), 3), tol=0.0011)
+            check(f"{row['driver']} q1", row["stats"]["q1"],
+                  round(float(np.percentile(values, 25)), 3), tol=0.0011)
+            check(f"{row['driver']} q3", row["stats"]["q3"],
+                  round(float(np.percentile(values, 75)), 3), tol=0.0011)
+            # every lap the API reports must exist in FastF1 with that time
+            d = laps[laps["Driver"] == row["driver"]]
+            for lap in row["laps"][:5]:
+                match = d[d["LapNumber"] == lap["lap"]]
+                CHECKS += 1
+                if match.empty:
+                    FAILURES.append(f"{row['driver']} lap {lap['lap']} missing in FastF1")
+                elif abs(match.iloc[0]["LapTime"].total_seconds() - lap["seconds"]) > 0.0011:
+                    FAILURES.append(f"{row['driver']} lap {lap['lap']} time mismatch")
+                elif match.iloc[0].get("Compound") != lap["compound"]:
+                    FAILURES.append(f"{row['driver']} lap {lap['lap']} compound mismatch")
+        print(f"  pace distribution  {len(pace['drivers'])} drivers, quartiles + per-lap identity verified")
+
+        # Team view must pool laps, not average medians.
+        if pace["teams"]:
+            team = pace["teams"][0]
+            members = [d for d in pace["drivers"] if d["team"] == team["team"]]
+            pooled = sorted(l["seconds"] for d in members for l in d["laps"])
+            check(f"{team['team']} pooled n", team["stats"]["n"], len(pooled))
+            check(f"{team['team']} pooled median", team["stats"]["median"],
+                  round(float(np.percentile(pooled, 50)), 3), tol=0.0011)
+            print(f"  team aggregation   {team['team']} pools {len(pooled)} laps (not a mean of medians)")
+
+    # ---------------- long runs ---------------- #
+    lr = client.get(f"/api/v2/longruns?{base}").get_json()
+    if "stints" in lr and lr["stints"]:
+        for stint in lr["stints"][:4]:
+            d = laps[laps["Driver"] == stint["driver"]]
+            for point in stint["points"]:
+                match = d[d["LapNumber"] == point["lap"]]
+                CHECKS += 1
+                if match.empty or abs(match.iloc[0]["LapTime"].total_seconds() - point["seconds"]) > 0.0011:
+                    FAILURES.append(f"long run {stint['driver']} lap {point['lap']} mismatch")
+            laps_in = [p["lap"] for p in stint["points"]]
+            check(f"long run {stint['driver']} length", stint["laps"], len(laps_in))
+            # tyre age must be consistent with the source data
+            for point in stint["points"][:3]:
+                match = d[d["LapNumber"] == point["lap"]]
+                if not match.empty and pd.notna(match.iloc[0].get("TyreLife")):
+                    check(f"long run {stint['driver']} L{point['lap']} tyre age",
+                          point["age"], float(match.iloc[0]["TyreLife"]), tol=0.5)
+        print(f"  long runs          {len(lr['stints'])} stints, lap-by-lap identity verified")
+
+    # ---------------- lap compare: delta must close the lap-time gap -------- #
+    picks = [d["driver"] for d in (pace.get("drivers") or [])[:2]]
+    if len(picks) == 2:
+        cmp_ = client.get(f"/api/v2/lapcompare?{base}&drivers={picks[0]},{picks[1]}").get_json()
+        if "error" not in cmp_ and len(cmp_["drivers"]) == 2:
+            a, b = cmp_["drivers"]
+            expected = round(b["lapSeconds"] - a["lapSeconds"], 3)
+            check("lap compare final delta", b["delta"][-1], expected, tol=0.02)
+            print(f"  lap compare        final Δ {b['delta'][-1]:+.3f}s vs real gap {expected:+.3f}s")
+
+
+def _parse_time(text):
+    if not text:
+        return None
+    if ":" in text:
+        m, s = text.split(":")
+        return round(int(m) * 60 + float(s), 3)
+    return round(float(text), 3)
+
+
+def main():
+    targets = []
+    args = sys.argv[1:]
+    while len(args) >= 3:
+        targets.append((int(args[0]), int(args[1]), args[2]))
+        args = args[3:]
+    if not targets:
+        targets = [
+            (2026, 12, "FP1"),   # practice, mixed conditions
+            (2026, 9, "Q"),      # qualifying
+            (2026, 9, "R"),      # race
+            (2025, 12, "R"),     # wet race
+        ]
+
+    client = app.test_client()
+    for year, rnd, code in targets:
+        try:
+            validate(client, year, rnd, code)
+        except Exception as exc:  # noqa: BLE001
+            FAILURES.append(f"{year} {rnd} {code}: crashed — {exc}")
+
+    print("\n" + "=" * 60)
+    print(f"{CHECKS} checks run")
+    if FAILURES:
+        print(f"{len(FAILURES)} MISMATCHES:")
+        for f in FAILURES[:40]:
+            print("  ✗", f)
+        sys.exit(1)
+    print("All values match FastF1.")
+
+
+if __name__ == "__main__":
+    main()

@@ -1,0 +1,341 @@
+/* ==========================================================================
+   CARRERA
+   --------------------------------------------------------------------------
+   Only ever shown for a race or a sprint. Position evolution, gaps, the story
+   of the race in detected events, and a head-to-head duel between any two cars.
+   ========================================================================== */
+
+import { el } from "../dom.js";
+import { api } from "../api.js";
+import { state, exportContext } from "../state.js";
+import { withState } from "../ui/states.js";
+import { chartCard } from "../ui/card.js";
+import { selectControl, driverSelector } from "../ui/controls.js";
+import { createChart } from "../charts/engine.js";
+import { linesSpec } from "../charts/lines.js";
+import { dataTable, driverCell, textCell } from "../ui/table.js";
+import { tipHtml } from "./pace.js";
+import { DASH } from "../format.js";
+
+export async function renderRace(target, { trackChart }) {
+  return withState(target, async () => {
+    const [positions, gaps, moments, results] = await Promise.all([
+      api.positions(state.base),
+      api.gaps(state.base).catch(() => null),
+      api.keyMoments(state.base).catch(() => null),
+      api.results(state.base).catch(() => null),
+    ]);
+
+    const root = el("div");
+    root.append(el("div.section-head",
+      el("div",
+        el("h2", {}, "Carrera"),
+        el("p.lede", {}, "Cómo se decidió: posiciones vuelta a vuelta, diferencias, momentos clave y duelos directos.")),
+      el("div.rule")));
+
+    if (moments?.summary) root.append(summaryCard(moments));
+    if (results?.results?.length) root.append(resultsCard(results));
+    root.append(positionsCard(positions, trackChart).node);
+    if (gaps?.drivers?.length) {
+      root.append(gapsCard(gaps, trackChart).node);
+      root.append(duelCard(gaps, trackChart).node);
+    }
+    if (moments?.events?.length) root.append(momentsCard(moments));
+
+    return root;
+  }, { steps: ["Descargando posiciones y tiempos", "Detectando momentos clave", "Construyendo la vista"] });
+}
+
+/* ---------------- Race summary ---------------- */
+function summaryCard(moments) {
+  return el("section.card",
+    el("header.card-head",
+      el("div.head-text",
+        el("h3", {}, "Cómo se ganó"),
+        el("div.meta", el("span", {}, "resumen generado a partir de los datos de carrera")))),
+    el("div.card-body", el("div", { style: { fontSize: "var(--fs-md)" } }, moments.summary)));
+}
+
+/* ---------------- Classification ---------------- */
+function resultsCard(data) {
+  const rows = data.results;
+  const isQuali = rows.some((r) => r.q1 || r.q2 || r.q3);
+  const head = isQuali
+    ? ["Pos", "Piloto", "Equipo", "Q1", "Q2", "Q3"]
+    : ["Pos", "Piloto", "Equipo", "Parrilla", "Tiempo", "Puntos", "Estado"];
+
+  const body = rows.map((r) => [
+    el("td.pos", {}, r.position ?? DASH),
+    driverCell(r.abbreviation, { color: r.teamColor }),
+    textCell(r.team),
+    ...(isQuali
+      ? [r.q1, r.q2, r.q3]
+      : [r.grid, r.time, r.points, textCell(r.status)]),
+  ]);
+
+  return el("section.card",
+    el("header.card-head",
+      el("div.head-text",
+        el("h3", {}, "Clasificación"),
+        el("div.meta",
+          el("span", {}, data.event || ""),
+          el("span", {}, `${rows.length} pilotos`)))),
+    el("div.card-body.flush", dataTable({
+      head: head.map((label, i) => ({ label, sticky: i === 1, align: i <= 2 ? "left" : "right" })),
+      rows: body,
+    })));
+}
+
+/* ---------------- Position evolution ---------------- */
+function positionsCard(data, trackChart) {
+  const selected = new Set(data.drivers.slice(0, 5).map((d) => d.driver));
+  const card = chartCard({
+    id: "positions",
+    title: "Evolución de posiciones",
+    filename: "evolucion-posiciones",
+    methodology: {
+      source: "Posición por vuelta del timing oficial vía FastF1.",
+      filtering: "Se dibuja cada vuelta con posición publicada; un piloto retirado deja de tener línea a partir de su última vuelta.",
+      calculation: "Sin cálculo derivado: es la posición registrada al cruzar la línea de meta en cada vuelta.",
+      assumptions: "La posición del timing incluye los ciclos de parada, así que las oscilaciones alrededor de una parada son reales, no un error.",
+      limitations: "No distingue un adelantamiento en pista de un cambio de posición por paradas.",
+    },
+    context: () => exportContext(),
+    csv: () => data.drivers.flatMap((d) => d.points.map((p) => ({
+      piloto: d.driver, vuelta: p.lap, posicion: p.position,
+    }))),
+  });
+
+  const box = el("div.chart");
+  card.setBody(box);
+  const chart = trackChart(createChart(box, spec()));
+  card.setChart(chart);
+  card.setControls([
+    driverSelector({
+      drivers: data.drivers.map((d) => ({ driver: d.driver, color: d.color })),
+      selected: [...selected],
+      label: "Destacar",
+      onChange: (list) => { selected.clear(); list.forEach((v) => selected.add(v)); chart.update(spec()); },
+    }),
+  ]);
+  card.setMeta([`${data.drivers.length} pilotos`, "P1 arriba"]);
+  return card;
+
+  function spec() {
+    const maxPos = Math.max(...data.drivers.flatMap((d) => d.points.map((p) => p.position)));
+    return linesSpec({
+      series: data.drivers.map((d) => ({
+        id: d.driver, label: d.driver, color: d.color,
+        highlight: selected.has(d.driver),
+        points: d.points.map((p) => ({ x: p.lap, y: p.position, payload: p })),
+      })),
+      invertY: true,
+      // Clamp to the real field size: padding the axis past the last car
+      // invents positions that never existed.
+      yDomain: [0.4, maxPos + 0.6],
+      yTicks: Array.from({ length: maxPos }, (_, i) => i + 1).filter((v) => v === 1 || v % 2 === 0),
+      yLabel: "Posición",
+      xLabel: "Vuelta",
+      yFormat: (v) => `P${Math.round(v)}`,
+      xFormat: (v) => String(Math.round(v)),
+      labelEnds: true,
+      tooltip: ({ x }) => {
+        const rows = data.drivers
+          .filter((d) => selected.has(d.driver))
+          .map((d) => {
+            const point = d.points.find((p) => p.lap === x);
+            return [d.driver, point ? `P${point.position}` : DASH];
+          });
+        return tipHtml(`Vuelta ${x}`, "#46d5c8", rows.length ? rows : [["Sin pilotos destacados", ""]]);
+      },
+    });
+  }
+}
+
+/* ---------------- Gap to leader ---------------- */
+function gapsCard(data, trackChart) {
+  const ui = { reference: "leader", selected: new Set(data.drivers.slice(0, 6).map((d) => d.driver)) };
+
+  const card = chartCard({
+    id: "gaps",
+    title: "Diferencia acumulada",
+    filename: "diferencias",
+    methodology: {
+      source: "Tiempo de sesión al cruzar la línea en cada vuelta, del timing oficial.",
+      filtering: "Solo vueltas con tiempo de paso publicado.",
+      calculation: "Diferencia = tiempo acumulado del piloto menos el de la referencia en la misma vuelta. Con referencia «líder» se usa el tiempo acumulado más bajo de esa vuelta.",
+      assumptions: "Se comparan vueltas del mismo número, así que una vuelta perdida desplaza la curva.",
+      limitations: "Bajo Safety Car las diferencias se comprimen artificialmente; no es un indicador de ritmo en esos tramos.",
+    },
+    context: () => exportContext(),
+    csv: () => data.drivers.flatMap((d) => d.points.map((p) => ({
+      piloto: d.driver, vuelta: p.lap, gapLider: p.gap,
+    }))),
+  });
+
+  const box = el("div.chart");
+  card.setBody(box);
+  const chart = trackChart(createChart(box, spec()));
+  card.setChart(chart);
+
+  card.setControls([
+    selectControl({
+      label: "Referencia",
+      options: [
+        { value: "leader", label: "Líder de cada vuelta" },
+        ...data.drivers.map((d) => ({ value: d.driver, label: d.driver })),
+      ],
+      value: ui.reference,
+      onChange: (v) => { ui.reference = v; chart.update(spec()); },
+    }),
+    driverSelector({
+      drivers: data.drivers.map((d) => ({ driver: d.driver, color: d.color })),
+      selected: [...ui.selected],
+      label: "Destacar",
+      onChange: (list) => { ui.selected = new Set(list); chart.update(spec()); },
+    }),
+  ]);
+  return card;
+
+  function referenceGap(lap) {
+    if (ui.reference === "leader") return 0;
+    const ref = data.drivers.find((d) => d.driver === ui.reference);
+    return ref?.points.find((p) => p.lap === lap)?.gap ?? null;
+  }
+
+  function spec() {
+    const label = ui.reference === "leader" ? "el líder" : ui.reference;
+    card.setMeta([`referencia: ${label}`, `${ui.selected.size} destacados`]);
+    return linesSpec({
+      series: data.drivers.map((d) => ({
+        id: d.driver, label: d.driver, color: d.color,
+        highlight: ui.selected.has(d.driver),
+        points: d.points.map((p) => {
+          const ref = referenceGap(p.lap);
+          return ref == null ? null : { x: p.lap, y: p.gap - ref, payload: p };
+        }).filter(Boolean),
+      })),
+      invertY: true,
+      yLabel: `Diferencia con ${label} (s)`,
+      xLabel: "Vuelta",
+      yFormat: (v) => `${v > 0 ? "+" : ""}${v.toFixed(0)}`,
+      xFormat: (v) => String(Math.round(v)),
+      zeroLine: true,
+      labelEnds: true,
+      tooltip: ({ x }) => {
+        const rows = data.drivers
+          .filter((d) => ui.selected.has(d.driver))
+          .map((d) => {
+            const point = d.points.find((p) => p.lap === x);
+            const ref = referenceGap(x);
+            return [d.driver, point && ref != null ? `${(point.gap - ref).toFixed(1)} s` : DASH];
+          });
+        return tipHtml(`Vuelta ${x}`, "#46d5c8", rows);
+      },
+    });
+  }
+}
+
+/* ---------------- Race duel ---------------- */
+function duelCard(data, trackChart) {
+  const list = data.drivers.map((d) => d.driver);
+  const ui = { a: list[0], b: list[1] };
+
+  const card = chartCard({
+    id: "race-duel",
+    title: "Duelo",
+    filename: "duelo",
+    methodology: {
+      source: "Tiempo acumulado por vuelta del timing oficial.",
+      filtering: "Solo vueltas en las que ambos pilotos tienen tiempo de paso.",
+      calculation: "Diferencia entre los dos pilotos vuelta a vuelta. Por encima de cero va por delante el piloto A.",
+      assumptions: "Ambos han completado el mismo número de vueltas en el tramo comparado.",
+      limitations: "La diferencia incluye los ciclos de parada: un salto grande suele ser una parada, no ritmo.",
+    },
+    context: () => exportContext(),
+    csv: () => duelPoints().map((p) => ({ vuelta: p.x, diferencia: p.y })),
+  });
+
+  const box = el("div.chart");
+  card.setBody(box);
+  const chart = trackChart(createChart(box, spec()));
+  card.setChart(chart);
+  card.setControls([
+    selectControl({
+      label: "Piloto A", options: list.map((d) => ({ value: d, label: d })), value: ui.a,
+      onChange: (v) => { ui.a = v; chart.update(spec()); },
+    }),
+    selectControl({
+      label: "Piloto B", options: list.map((d) => ({ value: d, label: d })), value: ui.b,
+      onChange: (v) => { ui.b = v; chart.update(spec()); },
+    }),
+  ]);
+  return card;
+
+  function duelPoints() {
+    const a = data.drivers.find((d) => d.driver === ui.a);
+    const b = data.drivers.find((d) => d.driver === ui.b);
+    if (!a || !b) return [];
+    const bByLap = new Map(b.points.map((p) => [p.lap, p.gap]));
+    return a.points
+      .filter((p) => bByLap.has(p.lap))
+      .map((p) => ({ x: p.lap, y: bByLap.get(p.lap) - p.gap }));
+  }
+
+  function spec() {
+    const points = duelPoints();
+    card.setMeta([`${ui.a} vs ${ui.b}`, `${points.length} vueltas comparadas`]);
+    card.setNote(`Por encima de cero, ${ui.a} va por delante de ${ui.b}.`);
+    const colorA = data.drivers.find((d) => d.driver === ui.a)?.color;
+    return linesSpec({
+      series: [{
+        id: "duel", label: `${ui.a} – ${ui.b}`, color: colorA, highlight: true,
+        points,
+      }],
+      yLabel: `Ventaja de ${ui.a} (s)`,
+      xLabel: "Vuelta",
+      yFormat: (v) => `${v > 0 ? "+" : ""}${v.toFixed(0)}`,
+      xFormat: (v) => String(Math.round(v)),
+      zeroLine: true,
+      tooltip: ({ x }) => {
+        const point = points.find((p) => p.x === x);
+        return tipHtml(`Vuelta ${x}`, colorA, [
+          ["Ventaja", point ? `${point.y > 0 ? "+" : ""}${point.y.toFixed(2)} s` : DASH],
+          ["Por delante", point ? (point.y > 0 ? ui.a : ui.b) : DASH],
+        ]);
+      },
+    });
+  }
+}
+
+/* ---------------- Key moments ---------------- */
+const MOMENT_LABEL = {
+  sc: "Safety Car", vsc: "Virtual Safety Car", red: "Bandera roja",
+  start: "Salida", overtake: "Adelantamiento", undercut: "Undercut", decisive: "Momento decisivo",
+};
+
+function momentsCard(data) {
+  return el("section.card",
+    el("header.card-head",
+      el("div.head-text",
+        el("h3", {}, "Momentos clave"),
+        el("div.meta",
+          el("span", {}, `${data.events.length} eventos detectados`),
+          el("span", {}, `${data.totalLaps} vueltas`)))),
+    el("div.card-body.flush", dataTable({
+      head: [
+        { label: "Vuelta", sticky: true },
+        { label: "Tipo", align: "left" },
+        { label: "Qué pasó", align: "left" },
+      ],
+      rows: data.events.map((e) => [
+        el("td.col-driver", {}, `V${e.lap}`),
+        textCell(MOMENT_LABEL[e.type] || e.type),
+        // The backend prefixes each event with an emoji for its own log; the UI
+        // carries the type in its own column, so strip it here.
+        textCell(e.text.replace(/^[^\p{L}\p{N}]+/u, "")),
+      ]),
+    })),
+    el("div.card-note", {},
+      "Detección automática por reglas sobre los datos de vuelta: cambios de posición fuera de los ciclos de parada, paradas que resultan en un cambio de orden y periodos de bandera."));
+}

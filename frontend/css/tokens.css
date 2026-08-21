@@ -1,0 +1,110 @@
+/* ==========================================================================
+   RLO·TELEMETRY — design tokens
+   The single source of truth for colour, type, spacing and elevation.
+   Nothing below this file should hard-code a colour or a font size.
+   ========================================================================== */
+
+:root {
+  /* ---- Surfaces -----------------------------------------------------
+     Never pure black: a telemetry screen reads better on a graded set of
+     near-blacks, and dark team colours (Red Bull navy) disappear on #000. */
+  --bg:            #0b0c0e;
+  --surface-1:     #121418;
+  --surface-2:     #171a1f;
+  --surface-3:     #1e2229;
+  --surface-plot:  #15181d;   /* inside a chart's plotting area */
+  --border:        #262b33;
+  --border-strong: #343b45;
+  --grid:          #21262e;
+  --grid-strong:   #2e343d;
+
+  /* ---- Ink --------------------------------------------------------- */
+  --text:      #eef0f3;
+  --text-2:    #98a1ad;
+  --text-3:    #6a727e;
+  --text-inv:  #0b0c0e;
+
+  /* ---- Brand ------------------------------------------------------- */
+  --rlo-red:      #e10600;
+  --rlo-red-dim:  #8f1410;
+  --rlo-red-soft: rgba(225, 6, 0, 0.14);
+  --accent:       #46d5c8;          /* secondary highlight: derived metrics */
+  --accent-soft:  rgba(70, 213, 200, 0.14);
+
+  /* ---- Semantic ---------------------------------------------------- */
+  --good:    #46c46a;
+  --warn:    #e9a13b;
+  --bad:     #e2544a;
+  --neutral: #7f8794;
+
+  /* ---- Compounds — fixed app-wide, never per-chart ------------------ */
+  --c-soft:   #e8302a;
+  --c-medium: #f5c518;
+  --c-hard:   #e8e8ee;
+  --c-inter:  #3fbf4f;
+  --c-wet:    #2b7fd4;
+  --c-unknown:#7a7a86;
+
+  /* ---- Flags ------------------------------------------------------- */
+  --flag-yellow: rgba(233, 161, 59, 0.14);
+  --flag-sc:     rgba(233, 161, 59, 0.20);
+  --flag-vsc:    rgba(233, 161, 59, 0.10);
+  --flag-red:    rgba(226, 84, 74, 0.16);
+
+  /* ---- Type -------------------------------------------------------- */
+  --font: "Inter", "Segoe UI", system-ui, -apple-system, "Helvetica Neue", Arial, sans-serif;
+  --font-mono: ui-monospace, "SF Mono", "Cascadia Mono", "Roboto Mono", Consolas, "Liberation Mono", monospace;
+
+  --fs-micro: 0.6875rem;  /* 11px — uppercase micro labels */
+  --fs-xs:    0.75rem;    /* 12px */
+  --fs-sm:    0.8125rem;  /* 13px */
+  --fs-base:  0.875rem;   /* 14px */
+  --fs-md:    1rem;
+  --fs-lg:    1.25rem;
+  --fs-xl:    1.625rem;
+  --fs-2xl:   2.25rem;
+  --fs-display: 3rem;
+
+  --lh-tight: 1.15;
+  --lh:       1.5;
+
+  /* ---- Space ------------------------------------------------------- */
+  --s-1: 0.25rem;
+  --s-2: 0.5rem;
+  --s-3: 0.75rem;
+  --s-4: 1rem;
+  --s-5: 1.5rem;
+  --s-6: 2rem;
+  --s-7: 3rem;
+
+  /* ---- Shape ------------------------------------------------------- */
+  --r-sm: 4px;
+  --r:    8px;
+  --r-lg: 12px;
+
+  --shadow-1: 0 1px 2px rgba(0, 0, 0, 0.4);
+  --shadow-2: 0 8px 28px rgba(0, 0, 0, 0.55);
+
+  /* ---- Layout ------------------------------------------------------ */
+  --page-max: 1440px;
+  --gutter: var(--s-5);
+  --topbar-h: 56px;
+  --nav-h: 48px;
+}
+
+@media (max-width: 760px) {
+  :root {
+    --gutter: var(--s-3);
+    --fs-2xl: 1.75rem;
+    --fs-display: 2.125rem;
+  }
+}
+
+/* Respect a user's reduced-motion preference everywhere. */
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.001ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.001ms !important;
+  }
+}

@@ -1,0 +1,136 @@
+/* ==========================================================================
+   Track map — the circuit drawn from position telemetry.
+   --------------------------------------------------------------------------
+   Three colouring modes over the same geometry:
+     dominance  who is quickest through each mini-sector, decided by time,
+                with ties drawn neutral rather than awarded to noise;
+     speed      a speed gradient along the lap;
+     delta      where one driver gains and loses against the other.
+   ========================================================================== */
+
+import { extent } from "./engine.js";
+import { readable, alpha } from "../format.js";
+
+const NEUTRAL = "#5b636e";
+
+/**
+ * @param {object} opts
+ *   x, y       number[]  position samples
+ *   colorAt    (i) => string   colour of the segment ending at sample i
+ *   corners    [{x, y, label}]
+ *   startFinish  boolean
+ *   tooltipAt  (i) => html
+ *   lineWidth
+ */
+export function trackMapSpec(opts) {
+  const xs = opts.x || [];
+  const ys = opts.y || [];
+
+  return {
+    height: (width) => Math.round(Math.min(Math.max(width * 0.62, 260), 620)),
+    tooltip: opts.tooltip,
+    draw(g) {
+      g.setMargin({ top: 18, right: 18, bottom: 26, left: 18 });
+      const p = g.plot;
+      g.frame();
+      if (xs.length < 3) {
+        g.text("Sin datos de posición", g.width / 2, g.height / 2, { align: "center", color: g.t.text3 });
+        return;
+      }
+
+      // Preserve the circuit's aspect ratio: a squashed track is a different
+      // track, and corner shapes are part of what makes it recognisable.
+      const [x0, x1] = extent(xs);
+      const [y0, y1] = extent(ys);
+      const spanX = x1 - x0 || 1;
+      const spanY = y1 - y0 || 1;
+      const scale = Math.min(p.w / spanX, p.h / spanY) * 0.92;
+      const offsetX = p.x0 + (p.w - spanX * scale) / 2;
+      const offsetY = p.y0 + (p.h - spanY * scale) / 2;
+      const px = (v) => offsetX + (v - x0) * scale;
+      // Canvas Y grows downwards; the telemetry frame does not.
+      const py = (v) => offsetY + (y1 - v) * scale;
+
+      const lineWidth = g.s(opts.lineWidth || Math.max(4, Math.min(11, p.w / (70 * g.scale))));
+
+      // Casing under the coloured trace keeps thin segments readable.
+      g.path(xs.map((v, i) => [px(v), py(ys[i])]), {
+        color: "rgba(0,0,0,0.55)", width: lineWidth + g.s(4),
+      });
+
+      const ctx = g.ctx;
+      ctx.save();
+      ctx.lineCap = "round";
+      ctx.lineJoin = "round";
+      for (let i = 1; i < xs.length; i++) {
+        const color = opts.colorAt(i) || NEUTRAL;
+        const isActive = g.active && g.active.index != null &&
+          Math.abs(g.active.index - i) <= Math.max(2, xs.length / 200);
+        ctx.beginPath();
+        ctx.strokeStyle = isActive ? "#ffffff" : color;
+        ctx.lineWidth = isActive ? lineWidth + g.s(2) : lineWidth;
+        ctx.moveTo(px(xs[i - 1]), py(ys[i - 1]));
+        ctx.lineTo(px(xs[i]), py(ys[i]));
+        ctx.stroke();
+      }
+      ctx.restore();
+
+      // Hit targets along the trace (sub-sampled: one per few pixels is plenty).
+      const step = Math.max(1, Math.floor(xs.length / 260));
+      for (let i = 0; i < xs.length; i += step) {
+        g.hit({ index: i }, px(xs[i]), py(ys[i]), lineWidth);
+      }
+
+      // Corner numbers, offset outwards from the racing line.
+      const cx = xs.reduce((a, b) => a + b, 0) / xs.length;
+      const cy = ys.reduce((a, b) => a + b, 0) / ys.length;
+      for (const corner of opts.corners || []) {
+        if (!Number.isFinite(corner.x) || !Number.isFinite(corner.y)) continue;
+        const dx = corner.x - cx;
+        const dy = corner.y - cy;
+        const norm = Math.hypot(dx, dy) || 1;
+        const push = lineWidth * 1.9;
+        const lx = px(corner.x + (dx / norm) * (push / scale));
+        const ly = py(corner.y + (dy / norm) * (push / scale));
+        g.marker("circle", lx, ly, g.s(7.5), { fill: "rgba(11,12,14,0.82)", stroke: g.t.border, lineWidth: g.s(1) });
+        g.text(corner.label, lx, ly + g.s(0.5), {
+          size: 8.5, weight: 700, mono: true, color: g.t.text2, align: "center",
+        });
+      }
+
+      if (opts.startFinish !== false) {
+        const sx = px(xs[0]);
+        const sy = py(ys[0]);
+        g.marker("square", sx, sy, g.s(6), { fill: g.t.red, stroke: "#fff", lineWidth: g.s(1.2) });
+        g.text("S/F", sx + g.s(11), sy, { size: 9, weight: 700, color: g.t.text2 });
+      }
+
+      if (opts.caption) {
+        g.text(opts.caption, p.x0 + 4, p.y0 + 4, { size: 9.5, color: g.t.text3, baseline: "top" });
+      }
+
+      g.watermark({ placement: "margin", strength: 0.2 });
+    },
+  };
+}
+
+/** Blue → white → red ramp for a speed gradient. */
+export function speedRamp(t) {
+  const stops = [[59, 110, 168], [225, 228, 233], [225, 6, 0]];
+  const c = Math.max(0, Math.min(1, t)) * (stops.length - 1);
+  const i = Math.floor(c);
+  const f = c - i;
+  const a = stops[i];
+  const b = stops[Math.min(i + 1, stops.length - 1)];
+  return `rgb(${Math.round(a[0] + (b[0] - a[0]) * f)},${Math.round(a[1] + (b[1] - a[1]) * f)},${Math.round(a[2] + (b[2] - a[2]) * f)})`;
+}
+
+/** Symmetric ramp for a gain/loss delta map. */
+export function deltaRamp(value, scale) {
+  const t = Math.max(-1, Math.min(1, value / (scale || 1)));
+  if (Math.abs(t) < 0.06) return NEUTRAL;
+  const strength = 0.35 + Math.abs(t) * 0.65;
+  return t > 0 ? alpha("#e2544a", strength) : alpha("#46d5c8", strength);
+}
+
+export { NEUTRAL };

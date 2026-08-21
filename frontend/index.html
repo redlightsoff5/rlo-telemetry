@@ -1,0 +1,83 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <!-- Google tag (gtag.js) -->
+  <script async src="https://www.googletagmanager.com/gtag/js?id=G-VGBCE496YC"></script>
+  <script>
+    window.dataLayer = window.dataLayer || [];
+    function gtag(){dataLayer.push(arguments);}
+    gtag('js', new Date());
+    gtag('config', 'G-VGBCE496YC');
+  </script>
+  <title>RLO·TELEMETRY — Análisis de datos de Fórmula 1</title>
+  <meta name="description" content="Plataforma de análisis de Fórmula 1: distribución de ritmo, sectores, velocidad, telemetría, estrategia y temporada. Datos reales vía FastF1. Por Red Lights Off." />
+  <meta name="theme-color" content="#0b0c0e" />
+  <link rel="icon" type="image/png" href="logo.png" />
+  <link rel="apple-touch-icon" href="logo.png" />
+  <meta property="og:type" content="website" />
+  <meta property="og:title" content="RLO·TELEMETRY — Análisis de datos de F1" />
+  <meta property="og:description" content="Distribución de ritmo, matriz de sectores, velocidad, telemetría y estrategia. Datos reales de Fórmula 1." />
+  <meta property="og:image" content="logo.png" />
+  <meta property="og:url" content="https://telemetry.redlightsoff.com" />
+  <meta name="twitter:card" content="summary" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
+  <link rel="stylesheet" href="css/tokens.css" />
+  <link rel="stylesheet" href="css/base.css" />
+  <link rel="stylesheet" href="css/components.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <img src="logo.png" alt="" width="26" height="26" />
+      <div class="wordmark">RLO<span>·TELEMETRY</span></div>
+    </div>
+
+    <div class="context-switch" id="context-switch" role="tablist" aria-label="Contexto de análisis">
+      <button type="button" role="tab" data-context="session" aria-selected="true">Sesión</button>
+      <button type="button" role="tab" data-context="season" aria-selected="false">Temporada</button>
+    </div>
+
+    <div class="topbar-spacer"></div>
+
+    <button type="button" class="icon-link" id="help-btn">Cómo se usa</button>
+    <a class="icon-link optional" href="https://instagram.com/redlightsoff5" target="_blank" rel="noopener">Instagram</a>
+    <a class="icon-link optional" href="https://buymeacoffee.com/redlightsoff5" target="_blank" rel="noopener">Apoyar</a>
+  </header>
+
+  <main class="shell">
+    <!-- Session picker, collapses into the context header once loaded -->
+    <div id="picker" class="picker">
+      <div class="field">
+        <label class="micro" for="sel-season">Temporada</label>
+        <select id="sel-season"></select>
+      </div>
+      <div class="field">
+        <label class="micro" for="sel-event">Gran Premio</label>
+        <select id="sel-event" disabled></select>
+      </div>
+      <div class="field">
+        <label class="micro" for="sel-session">Sesión</label>
+        <select id="sel-session" disabled></select>
+      </div>
+      <button id="load-btn" class="btn btn-primary" type="button" disabled>Cargar</button>
+    </div>
+
+    <div id="context-header" class="context-header hidden"></div>
+    <nav id="section-nav" class="section-nav hidden" role="tablist" aria-label="Secciones"></nav>
+    <div id="status"></div>
+    <div id="view" role="region" aria-live="polite"></div>
+  </main>
+
+  <footer class="footer">
+    <b>RLO·TELEMETRY</b> — datos vía <a href="https://docs.fastf1.dev/" target="_blank" rel="noopener">FastF1</a> y Ergast.
+    La primera carga de una sesión descarga los datos de los servidores de F1; después queda en caché.
+    Todas las métricas derivadas indican su método de cálculo.
+  </footer>
+
+  <script type="module" src="js/main.js"></script>
+</body>
+</html>

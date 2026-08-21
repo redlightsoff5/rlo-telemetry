@@ -1,0 +1,13 @@
+# Local Python environment
+.venv/
+
+# FastF1's downloaded data cache — large, regenerable, machine-local
+cache/
+
+# Byte-code and logs
+__pycache__/
+*.pyc
+*.log
+
+# Editor / tool local state
+.claude/settings.local.json

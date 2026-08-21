@@ -1,0 +1,74 @@
+/* Empty / loading / error states.
+ *
+ * An unavailable analysis explains itself in one small card — the page never
+ * shows fifteen empty boxes, and it never shows a raw HTTP status. */
+
+import { el } from "../dom.js";
+
+export function emptyState(headline, detail, action) {
+  return el("div.state",
+    el("div.headline", {}, headline),
+    detail ? el("div.detail", {}, detail) : null,
+    action || null);
+}
+
+export function errorState(message, retry) {
+  return el("div.state.error",
+    el("div.headline", {}, "No se pudo cargar este análisis"),
+    el("div.detail", {}, humanise(message)),
+    retry ? el("button.btn.btn-ghost", { type: "button", onclick: retry }, "Reintentar") : null);
+}
+
+/** Turn whatever came back into something a human can act on. */
+export function humanise(message) {
+  const text = String(message || "");
+  if (/^HTTP 5|Error 5|Internal Server/i.test(text)) {
+    return "El servidor no pudo completar el análisis. Vuelve a intentarlo en unos segundos.";
+  }
+  if (/Failed to fetch|NetworkError/i.test(text)) {
+    return "No hay conexión con el servidor. Comprueba tu red y reintenta.";
+  }
+  return text || "Error desconocido.";
+}
+
+export function loadingState(steps) {
+  const node = el("div.state");
+  const list = el("div.loading-steps");
+  const nodes = steps.map((label, index) => el("div.step",
+    el("span.mark", {}, index === 0 ? "▸" : "·"), label));
+  nodes.forEach((n) => list.append(n));
+  node.append(list);
+  node.setStep = (index) => {
+    nodes.forEach((n, i) => {
+      n.classList.toggle("active", i === index);
+      n.classList.toggle("done", i < index);
+      n.querySelector(".mark").textContent = i < index ? "✓" : i === index ? "▸" : "·";
+    });
+  };
+  node.setStep(0);
+  return node;
+}
+
+/** Placeholder with the final chart's footprint, so nothing jumps on load. */
+export function skeleton(height = 260) {
+  return el("div.skeleton", { style: { height: `${height}px`, width: "100%" } });
+}
+
+/**
+ * Wrap an async render so every card gets the same loading → error handling.
+ * @param {HTMLElement} target
+ * @param {() => Promise<Node|void>} run
+ */
+export async function withState(target, run, { steps, height = 260 } = {}) {
+  const loading = steps ? loadingState(steps) : skeleton(height);
+  target.replaceChildren(loading);
+  try {
+    const result = await run(loading);
+    if (result instanceof Node) target.replaceChildren(result);
+    else if (target.firstChild === loading) target.replaceChildren();
+    return result;
+  } catch (error) {
+    target.replaceChildren(errorState(error.message, () => withState(target, run, { steps, height })));
+    return null;
+  }
+}

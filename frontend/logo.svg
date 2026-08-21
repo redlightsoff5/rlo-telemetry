@@ -1,0 +1,22 @@
+<svg viewBox="0 0 240 280" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Red Lights Off">
+  <!-- Helmet body -->
+  <path d="M120 16 C182 16 226 60 226 130 C226 184 202 244 152 260 C141 264 99 264 88 260 C38 244 14 184 14 130 C14 60 58 16 120 16 Z"
+        fill="#ffffff" stroke="#0a0a0b" stroke-width="9" stroke-linejoin="round"/>
+  <!-- Red top stripe -->
+  <path d="M98 22 C112 18 128 18 142 22 L142 118 L98 118 Z" fill="#e10600"/>
+  <!-- Top vent -->
+  <rect x="107" y="44" width="26" height="13" rx="6.5" fill="#0a0a0b"/>
+  <!-- Visor opening -->
+  <path d="M44 124 C44 116 52 110 66 110 L174 110 C188 110 196 116 196 124 L196 176 C196 196 168 206 120 206 C72 206 44 196 44 176 Z"
+        fill="#ffffff" stroke="#0a0a0b" stroke-width="8" stroke-linejoin="round"/>
+  <!-- Red accent on visor -->
+  <path d="M182 132 C190 150 188 172 176 188" fill="none" stroke="#e10600" stroke-width="7" stroke-linecap="round"/>
+  <!-- Start lights: four dark, one red (lights out!) -->
+  <circle cx="80" cy="150" r="8.5" fill="#2a2a2e"/>
+  <circle cx="100" cy="150" r="8.5" fill="#2a2a2e"/>
+  <circle cx="120" cy="150" r="8.5" fill="#2a2a2e"/>
+  <circle cx="140" cy="150" r="8.5" fill="#2a2a2e"/>
+  <circle cx="160" cy="150" r="8.5" fill="#e10600"/>
+  <!-- Chin vent -->
+  <rect x="109" y="214" width="22" height="34" rx="11" fill="#2a2a2e" stroke="#e10600" stroke-width="3"/>
+</svg>

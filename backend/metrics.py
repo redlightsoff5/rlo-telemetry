@@ -1,0 +1,630 @@
+"""Metric definitions for RLO·TELEMETRY.
+
+One definition, one place. Every chart that talks about "clean laps", "median
+pace", "consistency", "ideal lap", "degradation" or "full throttle" resolves it
+through this module, so two views can never disagree about what a number means.
+
+Conventions used throughout:
+
+* A missing measurement stays missing (``None``). Nothing here ever substitutes
+  0 for "no data".
+* Anything *modelled* (fuel correction, degradation slope, aero proxy) is
+  returned alongside the parameters it was computed with, so the UI can label it
+  as derived rather than observed.
+* Filters never drop data silently: every filtered set reports how many laps it
+  removed and why.
+"""
+
+from __future__ import annotations
+
+import numpy as np
+import pandas as pd
+
+from core import (
+    COMPOUND_SHORT,
+    compound_color,
+    num,
+    secs_to_str,
+    session_kind,
+    td_to_seconds,
+    td_to_str,
+)
+
+# --------------------------------------------------------------------------- #
+# Tunables — every threshold in one place, and every one of them is reported to
+# the UI through the "methodology" payloads so nothing is a hidden constant.
+# --------------------------------------------------------------------------- #
+# A lap slower than this multiple of the session benchmark is not representative
+# of the car's pace (in-lap after a spin, cool-down, aborted push, traffic).
+PACE_THRESHOLD = {
+    "quali":    1.07,   # the classic 107% rule: everything else is not a push lap
+    "practice": 1.10,   # practice mixes push laps and heavy-fuel running
+    "race":     1.07,   # relative to the race's own clean median, not to the best lap
+}
+
+# Minimum laps before a distribution/stat is worth showing at all.
+MIN_LAPS_DISTRIBUTION = 3
+# Minimum consecutive clean laps for a stint to count as a "long run".
+MIN_LONG_RUN_LAPS = 5
+# Minimum samples before a degradation slope is fitted (below this a regression
+# is noise dressed up as a trend).
+MIN_DEG_SAMPLES = 4
+
+# Fuel effect used when correcting practice long runs. F1 cars gain roughly this
+# much lap time per lap of fuel still on board; it is a MODEL, not a measurement,
+# and is always surfaced as such.
+FUEL_EFFECT_S_PER_LAP = 0.035
+# Bounds for the empirically fitted race fuel coefficient.
+FUEL_COEFF_BOUNDS = (0.02, 0.12)
+
+# Throttle is "full" at or above this percentage. Chosen explicitly because
+# "max throttle" is ambiguous — telemetry rarely reads a clean 100.
+FULL_THROTTLE_PCT = 99.0
+
+# Track-status digits that make a lap unrepresentative.
+FLAG_YELLOW, FLAG_SC, FLAG_RED, FLAG_VSC, FLAG_VSC_END = "2", "4", "5", "6", "7"
+NEUTRALISED_FLAGS = (FLAG_SC, FLAG_RED, FLAG_VSC, FLAG_VSC_END)
+
+
+# --------------------------------------------------------------------------- #
+# Lap frame
+# --------------------------------------------------------------------------- #
+def lap_frame(session) -> pd.DataFrame:
+    """Normalised copy of ``session.laps`` with the derived columns every
+    analysis needs.
+
+    Adds:
+        secs        lap time in seconds (NaN when the lap has no time)
+        isPitIn/Out whether the lap enters / leaves the pit lane
+        isDeleted   lap deleted by the stewards
+        hasYellow   a yellow flag was shown during the lap
+        isNeutral   SC / VSC / red flag during the lap
+        stintLap    1-based lap index within the stint (never NaN)
+        tyreAge     TyreLife, falling back to stintLap when TyreLife is missing
+    """
+    if session is None or session.laps is None or session.laps.empty:
+        return pd.DataFrame()
+    df = session.laps.copy()
+    df["secs"] = df["LapTime"].dt.total_seconds()
+    df["isPitIn"] = df["PitInTime"].notna() if "PitInTime" in df else False
+    df["isPitOut"] = df["PitOutTime"].notna() if "PitOutTime" in df else False
+    df["isPit"] = df["isPitIn"] | df["isPitOut"]
+    if "Deleted" in df:
+        # .eq(True) keeps NaN out of the result without triggering pandas'
+        # object-dtype downcasting warning that .fillna(False) does.
+        df["isDeleted"] = df["Deleted"].eq(True)
+    else:
+        df["isDeleted"] = False
+    status = df["TrackStatus"].astype(str) if "TrackStatus" in df else pd.Series("1", index=df.index)
+    df["hasYellow"] = status.str.contains(FLAG_YELLOW, regex=False)
+    df["isNeutral"] = status.apply(lambda s: any(f in s for f in NEUTRALISED_FLAGS))
+    if "Stint" in df:
+        df["stintLap"] = df.groupby(["Driver", "Stint"]).cumcount() + 1
+    else:
+        df["Stint"] = 1
+        df["stintLap"] = df.groupby("Driver").cumcount() + 1
+    life = df["TyreLife"] if "TyreLife" in df else pd.Series(np.nan, index=df.index)
+    df["tyreAge"] = life.fillna(df["stintLap"]).astype(float)
+    if "IsAccurate" not in df:
+        df["IsAccurate"] = True
+    df["IsAccurate"] = df["IsAccurate"].eq(True)
+    return df
+
+
+def _benchmark(df: pd.DataFrame, kind: str) -> float | None:
+    """The reference a pace threshold is measured against.
+
+    Practice/qualifying compare to the session's fastest lap. A race has no
+    meaningful "fastest lap" benchmark for pace (it is set on low fuel at the
+    end), so it compares to the median of the field's timed laps instead.
+    """
+    timed = df["secs"].dropna()
+    if timed.empty:
+        return None
+    if kind == "race":
+        base = df[~df["isPit"] & ~df["isNeutral"]]["secs"].dropna()
+        return float(base.median()) if not base.empty else float(timed.median())
+    return float(timed.min())
+
+
+def clean_laps(df: pd.DataFrame, kind: str, *, exclude_yellow: bool = True,
+               threshold: float | None = None) -> tuple[pd.DataFrame, dict]:
+    """Representative laps for pace analysis, plus a breakdown of what was cut.
+
+    Removed, in this order: laps without a time, pit in/out laps, deleted laps,
+    laps run under SC/VSC/red flag, laps run under a yellow flag (optional), and
+    finally laps slower than the session-aware pace threshold.
+
+    Returns ``(laps, report)`` where ``report`` explains every exclusion so the
+    UI can show it — filtering is never silent.
+    """
+    if df is None or df.empty:
+        return df, {"total": 0, "kept": 0, "removed": {}}
+    thr = threshold if threshold is not None else PACE_THRESHOLD.get(kind, 1.07)
+    total = len(df)
+    removed = {}
+
+    step = df[df["secs"].notna()]
+    removed["noTime"] = total - len(step)
+
+    before = len(step)
+    step = step[~step["isPit"]]
+    removed["pitLap"] = before - len(step)
+
+    before = len(step)
+    step = step[~step["isDeleted"]]
+    removed["deleted"] = before - len(step)
+
+    before = len(step)
+    step = step[~step["isNeutral"]]
+    removed["neutralised"] = before - len(step)
+
+    if exclude_yellow:
+        before = len(step)
+        step = step[~step["hasYellow"]]
+        removed["yellow"] = before - len(step)
+
+    bench = _benchmark(step if not step.empty else df, kind)
+    cutoff = bench * thr if bench else None
+    if cutoff:
+        before = len(step)
+        step = step[step["secs"] <= cutoff]
+        removed["offPace"] = before - len(step)
+
+    report = {
+        "total": total,
+        "kept": len(step),
+        "removed": {k: int(v) for k, v in removed.items() if v},
+        "threshold": thr,
+        "benchmark": num(bench, 3),
+        "cutoff": num(cutoff, 3),
+        "basis": "mediana de la sesión" if kind == "race" else "vuelta más rápida de la sesión",
+    }
+    return step, report
+
+
+# --------------------------------------------------------------------------- #
+# Descriptive statistics
+# --------------------------------------------------------------------------- #
+def dist_stats(values) -> dict | None:
+    """Robust summary of a sample. ``None`` when there is nothing to summarise.
+
+    ``iqr`` (Q3-Q1) is the consistency measure used across the app: unlike the
+    standard deviation it is not destroyed by a single traffic-ruined lap.
+    ``std`` is still reported for reference.
+    """
+    arr = np.asarray([v for v in values if v is not None and np.isfinite(v)], dtype=float)
+    if arr.size == 0:
+        return None
+    q1, med, q3 = (float(np.percentile(arr, p)) for p in (25, 50, 75))
+    return {
+        "n": int(arr.size),
+        "min": num(arr.min(), 3),
+        "q1": num(q1, 3),
+        "median": num(med, 3),
+        "q3": num(q3, 3),
+        "max": num(arr.max(), 3),
+        "mean": num(arr.mean(), 3),
+        "std": num(arr.std(ddof=1), 3) if arr.size > 1 else None,
+        "iqr": num(q3 - q1, 3),
+        "mad": num(np.median(np.abs(arr - med)), 3) if arr.size > 2 else None,
+        "p90": num(np.percentile(arr, 90), 3) if arr.size >= 4 else None,
+        "p95": num(np.percentile(arr, 95), 3) if arr.size >= 5 else None,
+    }
+
+
+def kde(values, grid_size: int = 64, pad: float = 0.12) -> dict | None:
+    """Gaussian kernel density estimate for the distribution ridge.
+
+    Silverman's rule for the bandwidth, with a floor so a tight cluster of
+    near-identical laps still draws a visible shape instead of a spike.
+    """
+    arr = np.asarray([v for v in values if v is not None and np.isfinite(v)], dtype=float)
+    if arr.size < 2:
+        return None
+    lo, hi = float(arr.min()), float(arr.max())
+    span = hi - lo
+    if span <= 0:
+        span = max(abs(hi) * 1e-3, 0.05)
+    lo -= span * pad
+    hi += span * pad
+    std = float(arr.std(ddof=1)) or span / 4
+    iqr = float(np.percentile(arr, 75) - np.percentile(arr, 25))
+    sigma = min(std, iqr / 1.349) if iqr > 0 else std
+    bw = max(0.9 * sigma * arr.size ** (-0.2), span / 25, 0.01)
+    xs = np.linspace(lo, hi, grid_size)
+    z = (xs[:, None] - arr[None, :]) / bw
+    dens = np.exp(-0.5 * z ** 2).sum(axis=1) / (arr.size * bw * np.sqrt(2 * np.pi))
+    peak = float(dens.max()) or 1.0
+    return {
+        "x": [num(v, 4) for v in xs],
+        "y": [num(v / peak, 4) for v in dens],  # normalised 0..1 per driver row
+        "bandwidth": num(bw, 4),
+    }
+
+
+def linear_slope(xs, ys) -> tuple[float | None, float | None, int]:
+    """Least-squares slope & intercept, or ``(None, None, n)`` when unfittable."""
+    x = np.asarray(xs, dtype=float)
+    y = np.asarray(ys, dtype=float)
+    ok = np.isfinite(x) & np.isfinite(y)
+    x, y = x[ok], y[ok]
+    if x.size < MIN_DEG_SAMPLES or np.ptp(x) == 0:
+        return None, None, int(x.size)
+    slope, intercept = np.polyfit(x, y, 1)
+    return num(slope, 4), num(intercept, 3), int(x.size)
+
+
+# --------------------------------------------------------------------------- #
+# Per-lap payloads
+# --------------------------------------------------------------------------- #
+def lap_payload(row, session=None, *, benchmark: float | None = None) -> dict:
+    """One lap as the UI needs it: enough for a tooltip, nothing more."""
+    secs = num(row.get("secs"), 3)
+    compound = row.get("Compound")
+    compound = compound if isinstance(compound, str) else None
+    return {
+        "lap": int(row["LapNumber"]) if pd.notna(row.get("LapNumber")) else None,
+        "seconds": secs,
+        "time": secs_to_str(secs),
+        "delta": num(secs - benchmark, 3) if (secs is not None and benchmark) else None,
+        "compound": compound,
+        "compoundShort": COMPOUND_SHORT.get((compound or "").upper()),
+        "compoundColor": compound_color(compound, session) if compound else None,
+        "tyreAge": num(row.get("tyreAge"), 0),
+        "stint": int(row["Stint"]) if pd.notna(row.get("Stint")) else None,
+        "personalBest": bool(row.get("IsPersonalBest")) if pd.notna(row.get("IsPersonalBest")) else None,
+        "yellow": bool(row.get("hasYellow")),
+        "neutral": bool(row.get("isNeutral")),
+        "pit": bool(row.get("isPit")),
+        "deleted": bool(row.get("isDeleted")),
+        "speedST": num(row.get("SpeedST"), 1),
+    }
+
+
+# --------------------------------------------------------------------------- #
+# Ideal lap
+# --------------------------------------------------------------------------- #
+def ideal_lap(driver_laps: pd.DataFrame) -> dict:
+    """Theoretical best: personal-best S1 + S2 + S3.
+
+    The three sectors routinely come from three *different* laps, which is why
+    the payload keeps the source lap of each one and the UI labels the result
+    "teórica".
+    """
+    out = {"s1": None, "s2": None, "s3": None, "ideal": None,
+           "fastest": None, "potential": None, "sameLap": None,
+           "s1Lap": None, "s2Lap": None, "s3Lap": None}
+    if driver_laps is None or driver_laps.empty:
+        return out
+    lap_no = {}
+    for key, col in (("s1", "Sector1Time"), ("s2", "Sector2Time"), ("s3", "Sector3Time")):
+        if col not in driver_laps:
+            continue
+        valid = driver_laps[driver_laps[col].notna()]
+        if valid.empty:
+            continue
+        best_row = valid.loc[valid[col].idxmin()]
+        out[key] = td_to_seconds(best_row[col])
+        lap_no[key] = int(best_row["LapNumber"]) if pd.notna(best_row.get("LapNumber")) else None
+        out[key + "Lap"] = lap_no[key]
+    timed = driver_laps[driver_laps["secs"].notna()]
+    if not timed.empty:
+        out["fastest"] = num(timed["secs"].min(), 3)
+    if None not in (out["s1"], out["s2"], out["s3"]):
+        out["ideal"] = num(out["s1"] + out["s2"] + out["s3"], 3)
+        if out["fastest"] is not None:
+            # The ideal lap can only be faster than or equal to the real one; a
+            # positive number here means the sector data is inconsistent, so
+            # clamp rather than publish a nonsense "improvement".
+            out["potential"] = num(min(out["ideal"] - out["fastest"], 0.0), 3)
+        out["sameLap"] = len({v for v in lap_no.values() if v is not None}) == 1
+    return out
+
+
+# --------------------------------------------------------------------------- #
+# Stints & long runs
+# --------------------------------------------------------------------------- #
+# A long run is a *consecutive* block of laps run at a consistent pace. This is
+# the tolerance that decides "consistent": every lap of the block must be within
+# this multiple of the block's own fastest lap. Practice stints alternate push
+# laps with cool-down laps at +40 s, so without this the "trend line" would be
+# fitted through two different programmes at once.
+LONG_RUN_TOLERANCE = 1.06
+
+
+def _consistent_runs(g: pd.DataFrame, tol: float, min_laps: int,
+                     contiguous: bool = True) -> list[pd.DataFrame]:
+    """Maximal blocks of laps run at a consistent pace within one stint.
+
+    A block breaks on any lap slower than ``tol`` times the block's own fastest
+    lap and — in practice and qualifying — on a missing lap number, because
+    there the removed lap (in-lap, deleted, yellow) marks the end of that run.
+    In a race the stint continues across a removed lap: the tyre keeps ageing
+    and the laps either side belong to the same run, so contiguity is not
+    required. Only the longest qualifying block per stint is returned.
+    """
+    if g.empty:
+        return []
+    laps = g["LapNumber"].to_numpy(dtype=float)
+    secs = g["secs"].to_numpy(dtype=float)
+    n = len(g)
+    best = None
+    for i in range(n):
+        run_min = secs[i]
+        for j in range(i, n):
+            if contiguous and j > i and laps[j] != laps[j - 1] + 1:
+                break
+            run_min = min(run_min, secs[j])
+            if secs[j] > run_min * tol:
+                break
+            # Re-check earlier laps: a late fast lap can lower the block's floor
+            # and retro-actively push an earlier lap out of tolerance.
+            window = secs[i:j + 1]
+            if window.max() > window.min() * tol:
+                break
+            length = j - i + 1
+            if length >= min_laps and (best is None or length > best[1] - best[0]):
+                best = (i, j + 1)
+    return [g.iloc[best[0]:best[1]]] if best else []
+
+
+def detect_stints(df: pd.DataFrame, kind: str, *, min_laps: int = MIN_LONG_RUN_LAPS,
+                  session=None, tolerance: float = LONG_RUN_TOLERANCE) -> list[dict]:
+    """Real running stints, with pace and degradation per stint.
+
+    Within each driver's stint the laps are reduced to those that could belong
+    to a long run — no pit in/out, not deleted, no SC/VSC/red flag, no yellow —
+    and then cut into consecutive consistent blocks (see ``_consistent_runs``).
+    A stint only qualifies when such a block reaches ``min_laps``.
+    """
+    if df is None or df.empty:
+        return []
+    out = []
+    for (abbr, stint_no), grp in df.groupby(["Driver", "Stint"], dropna=True):
+        grp = grp.sort_values("LapNumber")
+        usable = grp[
+            grp["secs"].notna() & ~grp["isPit"] & ~grp["isDeleted"]
+            & ~grp["isNeutral"] & ~grp["hasYellow"]
+        ]
+        if len(usable) < min_laps:
+            continue
+        for run in _consistent_runs(usable, tolerance, min_laps,
+                                    contiguous=kind != "race"):
+            secs = run["secs"].to_numpy(dtype=float)
+            ages = run["tyreAge"].to_numpy(dtype=float)
+            slope, intercept, n_fit = linear_slope(ages, secs)
+            stats = dist_stats(secs)
+            compound = run.iloc[0].get("Compound")
+            compound = compound if isinstance(compound, str) else None
+            fresh = run.iloc[0].get("FreshTyre")
+            out.append({
+                "driver": abbr,
+                "team": run.iloc[0].get("Team"),
+                "stint": int(stint_no) if pd.notna(stint_no) else None,
+                "compound": compound,
+                "compoundShort": COMPOUND_SHORT.get((compound or "").upper()),
+                "compoundColor": compound_color(compound, session) if compound else None,
+                "fresh": bool(fresh) if pd.notna(fresh) else None,
+                "startLap": int(run["LapNumber"].min()),
+                "endLap": int(run["LapNumber"].max()),
+                "laps": int(len(run)),
+                "ageStart": num(ages.min(), 0),
+                "ageEnd": num(ages.max(), 0),
+                "stats": stats,
+                "degradation": slope,
+                "degSamples": n_fit,
+                "degIntercept": intercept,
+                "points": [
+                    {
+                        "age": num(r["tyreAge"], 0),
+                        "stintLap": int(r["stintLap"]),
+                        "lap": int(r["LapNumber"]),
+                        "seconds": num(r["secs"], 3),
+                    }
+                    for _, r in run.iterrows()
+                ],
+            })
+    out.sort(key=lambda s: (s["stats"] or {}).get("median") or 9e9)
+    return out
+
+
+def fuel_coefficient(df: pd.DataFrame, kind: str) -> tuple[float, str]:
+    """Fuel effect in seconds per lap of fuel, plus how it was obtained.
+
+    In a race the whole-race lap-time trend is dominated by the car getting
+    lighter (tyre stints reset), so the median per-driver slope is a decent
+    empirical estimate. Practice runs are too short and too varied for that, so
+    they use the documented model constant.
+    """
+    if kind == "race" and df is not None and not df.empty:
+        clean = df[df["secs"].notna() & ~df["isPit"] & ~df["isNeutral"]]
+        slopes = []
+        for _abbr, g in clean.groupby("Driver"):
+            if len(g) >= 8:
+                s, _i, _n = linear_slope(g["LapNumber"], g["secs"])
+                if s is not None:
+                    slopes.append(s)
+        if slopes:
+            coeff = -float(np.median(slopes))
+            lo, hi = FUEL_COEFF_BOUNDS
+            return round(min(max(coeff, lo), hi), 4), "ajustado con las vueltas de esta carrera"
+    return FUEL_EFFECT_S_PER_LAP, "constante del modelo RLO (no ajustable en sesiones cortas)"
+
+
+def fuel_correct_stint(points: list[dict], coeff: float) -> list[dict]:
+    """Remove the fuel-burn trend inside a stint.
+
+    Every lap is brought back to the fuel load of the stint's first lap, so what
+    remains is tyre behaviour rather than a lighter car. Modelled, not measured.
+    """
+    if not points:
+        return []
+    base = min(p["stintLap"] for p in points)
+    return [
+        dict(p, seconds=num(p["seconds"] + coeff * (p["stintLap"] - base), 3))
+        for p in points
+    ]
+
+
+# --------------------------------------------------------------------------- #
+# Telemetry-derived metrics
+# --------------------------------------------------------------------------- #
+def full_throttle_share(tel: pd.DataFrame) -> dict | None:
+    """Share of lap TIME spent at full throttle (>= FULL_THROTTLE_PCT).
+
+    Weighted by the real elapsed time between samples — telemetry samples are
+    not evenly spaced, so counting samples would quietly bias the number.
+    """
+    if tel is None or tel.empty or "Throttle" not in tel or "Time" not in tel:
+        return None
+    t = tel["Time"].dt.total_seconds().to_numpy(dtype=float)
+    thr = tel["Throttle"].to_numpy(dtype=float)
+    brk = np.asarray(tel["Brake"], dtype=float) if "Brake" in tel else np.zeros_like(thr)
+    if t.size < 10:
+        return None
+    # Data-quality gate. Some laps come back with a flat, all-zero throttle
+    # channel — that is a missing measurement, not a lap driven without
+    # throttle, and reporting it as "0 % full throttle" would be a lie.
+    finite = thr[np.isfinite(thr)]
+    if finite.size < 10 or float(finite.max()) < 50 or float(finite.std()) < 1e-6:
+        return None
+    dt = np.clip(np.diff(t), 0, None)
+    total = float(dt.sum())
+    if total <= 0:
+        return None
+    thr_s, brk_s = thr[:-1], brk[:-1] > 0.5
+    full = (~brk_s) & (thr_s >= FULL_THROTTLE_PCT)
+    lift = (~brk_s) & (thr_s <= 3)
+    partial = ~(brk_s | full | lift)
+    pct = lambda m: num(dt[m].sum() / total * 100, 1)  # noqa: E731
+    return {
+        "full": pct(full), "brake": pct(brk_s), "lift": pct(lift), "partial": pct(partial),
+        "seconds": num(total, 2),
+    }
+
+
+def resample_by_distance(tel: pd.DataFrame, grid_fraction: np.ndarray) -> dict | None:
+    """Put one lap's channels on a shared normalised-distance grid.
+
+    Comparing two laps sample-by-sample is wrong — the cars log at different
+    rates and cover slightly different measured distances. Each lap is therefore
+    interpolated onto the *fraction of lap completed*, which also guarantees the
+    delta at the finish line equals the real lap-time difference.
+    """
+    if tel is None or tel.empty or "Distance" not in tel:
+        return None
+    dist = tel["Distance"].to_numpy(dtype=float)
+    if dist.size < 10 or dist[-1] <= 0:
+        return None
+    frac = dist / dist[-1]
+    out = {"lapDistance": num(dist[-1], 1)}
+    channels = {
+        "speed": "Speed", "throttle": "Throttle", "brake": "Brake",
+        "rpm": "RPM", "gear": "nGear", "drs": "DRS",
+    }
+    for key, col in channels.items():
+        if col in tel:
+            out[key] = np.interp(grid_fraction, frac, tel[col].to_numpy(dtype=float))
+    out["time"] = np.interp(grid_fraction, frac, tel["Time"].dt.total_seconds().to_numpy(dtype=float))
+    if "X" in tel and "Y" in tel:
+        out["x"] = np.interp(grid_fraction, frac, tel["X"].to_numpy(dtype=float))
+        out["y"] = np.interp(grid_fraction, frac, tel["Y"].to_numpy(dtype=float))
+    return out
+
+
+def mini_sector_dominance(tels: list[pd.DataFrame], n_sectors: int,
+                          threshold: float = 0.01) -> dict | None:
+    """Who is quickest through each mini-sector, decided by TIME.
+
+    The lap is cut into ``n_sectors`` equal-distance slices and each driver's
+    elapsed time through a slice is compared. Differences below ``threshold``
+    seconds are reported as a tie rather than painted as a win — at 1/100 s the
+    winner is inside the noise of the position trace.
+    """
+    if not tels or len(tels) < 2:
+        return None
+    bounds = np.linspace(0.0, 1.0, n_sectors + 1)
+    times = []
+    for tel in tels:
+        if tel is None or tel.empty or "Distance" not in tel:
+            return None
+        d = tel["Distance"].to_numpy(dtype=float)
+        if d.size < 10 or d[-1] <= 0:
+            return None
+        t = tel["Time"].dt.total_seconds().to_numpy(dtype=float)
+        times.append(np.diff(np.interp(bounds, d / d[-1], t)))
+    mat = np.vstack(times)
+    winner = np.argmin(mat, axis=0)
+    best = mat.min(axis=0)
+    second = np.sort(mat, axis=0)[1] if mat.shape[0] > 1 else best
+    margin = second - best
+    tied = margin < threshold
+    return {
+        "bounds": [num(b, 4) for b in bounds],
+        "winner": [(-1 if tied[i] else int(w)) for i, w in enumerate(winner)],
+        "margin": [num(m, 3) for m in margin],
+        "times": [[num(v, 3) for v in row] for row in mat],
+        "threshold": threshold,
+    }
+
+
+# --------------------------------------------------------------------------- #
+# Session-level helpers
+# --------------------------------------------------------------------------- #
+def team_aggregate(driver_rows: list[dict], value_key: str = "laps") -> list[dict]:
+    """Pool BOTH drivers' laps into one team sample.
+
+    Averaging two drivers' medians is not the same statistic as the median of
+    the team's laps, and it is the pooled one that answers "how quick is that
+    car"; so the sample is concatenated, never averaged.
+    """
+    by_team = {}
+    for row in driver_rows:
+        team = row.get("team")
+        if not team:
+            continue
+        bucket = by_team.setdefault(team, {"team": team, "color": row.get("color"),
+                                           "drivers": [], "values": []})
+        bucket["drivers"].append(row.get("driver"))
+        bucket["values"].extend(row.get(value_key) or [])
+    out = []
+    for bucket in by_team.values():
+        stats = dist_stats(bucket["values"])
+        if not stats:
+            continue
+        out.append({
+            "team": bucket["team"], "color": bucket["color"],
+            "drivers": sorted(bucket["drivers"]), "stats": stats,
+            "values": bucket["values"],
+        })
+    out.sort(key=lambda t: t["stats"]["median"])
+    return out
+
+
+def order_by_results(session, fallback: list[str]) -> list[str]:
+    """Classification order when the session has one, else the given order."""
+    res = getattr(session, "results", None)
+    if res is None or res.empty or "Position" not in res:
+        return fallback
+    ranked = res.dropna(subset=["Position"]).sort_values("Position")
+    order = [a for a in ranked["Abbreviation"] if a in fallback]
+    order += [a for a in fallback if a not in order]
+    return order
+
+
+def format_gap(delta: float | None) -> str | None:
+    if delta is None:
+        return None
+    return f"{delta:+.3f}"
+
+
+__all__ = [
+    "PACE_THRESHOLD", "MIN_LAPS_DISTRIBUTION", "MIN_LONG_RUN_LAPS", "MIN_DEG_SAMPLES",
+    "FUEL_EFFECT_S_PER_LAP", "FULL_THROTTLE_PCT",
+    "LONG_RUN_TOLERANCE",
+    "lap_frame", "clean_laps", "dist_stats", "kde", "linear_slope", "lap_payload",
+    "ideal_lap", "detect_stints", "fuel_coefficient", "fuel_correct_stint",
+    "full_throttle_share", "resample_by_distance", "mini_sector_dominance",
+    "team_aggregate", "order_by_results", "format_gap",
+]
