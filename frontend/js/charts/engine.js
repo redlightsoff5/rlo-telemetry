@@ -320,6 +320,41 @@ function nextFrame(fn) {
   return requestAnimationFrame(fn);
 }
 
+/**
+ * An animation loop that keeps running even when requestAnimationFrame does
+ * not. A document that is hidden — or, in an embedded viewer, simply not
+ * compositing — never delivers frames, and a playback head driven purely by
+ * rAF silently freezes. Each tick races a frame against a timer; whichever
+ * arrives first advances the clock and cancels the other.
+ *
+ * @param {(now:number)=>void} step
+ * @returns {() => void} stop
+ */
+export function frameLoop(step) {
+  let stopped = false;
+  let rafId = null;
+  let timerId = null;
+
+  const tick = (now) => {
+    if (stopped) return;
+    step(now ?? performance.now());
+    schedule();
+  };
+
+  const schedule = () => {
+    if (stopped) return;
+    rafId = requestAnimationFrame((ts) => { clearTimeout(timerId); tick(ts); });
+    timerId = setTimeout(() => { cancelAnimationFrame(rafId); tick(); }, 100);
+  };
+
+  schedule();
+  return () => {
+    stopped = true;
+    cancelAnimationFrame(rafId);
+    clearTimeout(timerId);
+  };
+}
+
 /* ---------------- Chart instance ---------------- */
 export class Chart {
   constructor(container, spec) {
@@ -423,6 +458,9 @@ export class Chart {
     const found = this._pick(x, y);
     if (found !== this.active) {
       this.active = found;
+      // Charts that belong to a synchronised workspace announce the hovered
+      // point so their siblings can follow it.
+      this.spec.onActive?.(found);
       this.draw();
     }
     if (found && this.spec.tooltip) {
@@ -433,7 +471,7 @@ export class Chart {
   }
 
   _onLeave() {
-    if (this.active) { this.active = null; this.draw(); }
+    if (this.active) { this.active = null; this.spec.onActive?.(null); this.draw(); }
     hideTip();
   }
 

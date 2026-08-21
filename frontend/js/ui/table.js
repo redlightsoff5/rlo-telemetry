@@ -6,6 +6,8 @@
 
 import { el } from "../dom.js";
 import { DASH, readable } from "../format.js";
+import { chartCard } from "./card.js";
+import { tableSpec } from "../charts/tableChart.js";
 
 /**
  * @param {object} opts
@@ -58,4 +60,66 @@ export function textCell(value, { sticky = false } = {}) {
 export function numCell(value, { best = false, format = String, title } = {}) {
   if (value == null || Number.isNaN(value)) return el("td.none", { title }, DASH);
   return el("td", { class: best ? "best" : "", title }, format(value));
+}
+
+
+/**
+ * A table presented as a full card: standard header, methodology, and the same
+ * PNG / CSV / Expand tools every chart has. The export is a real render of the
+ * rows through the chart engine, not a screenshot of the DOM.
+ *
+ * @param {object} opts
+ *   head, rows      as for dataTable
+ *   exportRows      [{ accent?, cells: [{text, bold?, dim?, pill?, mono?}] }]
+ *                   defaults to reading the rendered DOM
+ *   columns         optional explicit export column widths
+ */
+export function tableCard(opts) {
+  const table = dataTable({ head: opts.head, rows: opts.rows });
+  const card = chartCard({
+    id: opts.id,
+    title: opts.title,
+    filename: opts.filename,
+    methodology: opts.methodology,
+    context: opts.context,
+    csv: opts.csv,
+  });
+  card.setBody(table);
+  if (opts.meta) card.setMeta(opts.meta);
+  if (opts.note) card.setNote(opts.note);
+  if (opts.controls) card.setControls(opts.controls);
+  card.setExportSpec(() => tableSpec({
+    columns: opts.columns || opts.head.map((h, i) => {
+      const spec = typeof h === "string" ? { label: h } : h;
+      return {
+        label: spec.label,
+        align: spec.align || (i === 0 ? "left" : "right"),
+        width: i === 0 ? 1.3 : 1,
+      };
+    }),
+    rows: opts.exportRows ? opts.exportRows() : rowsFromDom(table),
+    note: `${opts.title} · RLO·TELEMETRY`,
+  }));
+  card.table = table;
+  card.refresh = (head, rows) => {
+    const next = dataTable({ head: head || opts.head, rows });
+    card.setBody(next);
+    card.table = next;
+  };
+  return card;
+}
+
+function rowsFromDom(wrapper) {
+  return [...wrapper.querySelectorAll("tbody tr")].map((tr) => {
+    const bar = tr.querySelector(".driver-cell .bar");
+    return {
+      accent: bar ? getComputedStyle(bar).backgroundColor : null,
+      cells: [...tr.children].map((td) => ({
+        text: td.textContent.trim() || DASH,
+        dim: td.classList.contains("none"),
+        bold: td.classList.contains("best"),
+        mono: !td.style.fontFamily.includes("--font)"),
+      })),
+    };
+  });
 }

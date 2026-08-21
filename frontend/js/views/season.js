@@ -16,7 +16,7 @@ import { createChart } from "../charts/engine.js";
 import { linesSpec } from "../charts/lines.js";
 import { rankingSpec } from "../charts/ranking.js";
 import { radarSpec } from "../charts/radar.js";
-import { dataTable, driverCell, textCell, numCell } from "../ui/table.js";
+import { tableCard, driverCell, textCell, numCell } from "../ui/table.js";
 import { tipHtml } from "./pace.js";
 import { DASH, num, pct, isNum, readable } from "../format.js";
 
@@ -55,9 +55,25 @@ function standingsTable(title, rows, showTeam) {
     numCell(r.points, { format: (v) => num(v, 0) }),
     numCell(r.wins, { format: (v) => num(v, 0) }),
   ]);
-  return el("section.card",
-    el("header.card-head", el("div.head-text", el("h3", {}, title))),
-    el("div.card-body.flush", dataTable({ head, rows: body })));
+  return tableCard({
+    id: `standings-${showTeam ? "drivers" : "teams"}`,
+    title,
+    filename: `clasificacion-${showTeam ? "pilotos" : "constructores"}`,
+    methodology: {
+      source: "Clasificación oficial del campeonato (Ergast).",
+      filtering: "Todas las rondas puntuadas hasta la fecha.",
+      calculation: "Sin cálculo: son los puntos publicados, sprints incluidos.",
+      assumptions: "Ninguno.",
+      limitations: "Una penalización aplicada después de la publicación puede tardar en reflejarse.",
+    },
+    context: seasonContext,
+    head,
+    rows: body,
+    meta: [`${rows.length} ${showTeam ? "pilotos" : "equipos"}`],
+    csv: () => rows.map((r) => ({
+      posicion: r.position, nombre: r.name, equipo: r.team, puntos: r.points, victorias: r.wins,
+    })),
+  }).node;
 }
 
 /* ========================================================================== */
@@ -105,9 +121,26 @@ function champTable(title, rows) {
     numCell(r.maxPoints, { format: (v) => num(v, 0) }),
     el("td", { class: r.alive ? "" : "none" }, r.alive ? "Sí" : "No"),
   ]);
-  return el("section.card",
-    el("header.card-head", el("div.head-text", el("h3", {}, title))),
-    el("div.card-body.flush", dataTable({ head, rows: body })));
+  return tableCard({
+    id: `championship-${title.toLowerCase()}`,
+    title,
+    filename: `campeonato-${title.toLowerCase()}`,
+    methodology: {
+      source: "Clasificación oficial y calendario de la temporada.",
+      filtering: "Todas las rondas disputadas.",
+      calculation: "Máximo posible = puntos actuales más 25 por cada carrera que queda. Un competidor sigue vivo si ese máximo alcanza al líder.",
+      assumptions: "Se asume 25 puntos por carrera restante; no se cuentan sprints ni vuelta rápida.",
+      limitations: "Es deliberadamente conservador: ignorar los sprints subestima los puntos realmente en juego.",
+    },
+    context: seasonContext,
+    head,
+    rows: body,
+    meta: [`${rows.length} en la tabla`],
+    csv: () => rows.map((r) => ({
+      nombre: r.name, puntos: r.points, diferencia: r.gap,
+      maximoPosible: r.maxPoints, puedeGanar: r.alive,
+    })),
+  }).node;
 }
 
 /* ========================================================================== */
@@ -135,7 +168,7 @@ export async function renderDevelopment(target, { trackChart }) {
     const box = el("div.chart");
     card.setBody(box);
     card.setMeta([`${data.teams.length} equipos`, `${data.rounds.length} clasificaciones`]);
-    const chart = trackChart(createChart(box, linesSpec({
+    const devSpec = () =>linesSpec({
       series: data.teams.map((t) => ({
         id: t.team, label: shortTeam(t.team), color: t.color, highlight: true,
         points: t.points.filter((p) => isNum(p.gap)).map((p) => ({ x: p.round, y: p.gap })),
@@ -151,8 +184,9 @@ export async function renderDevelopment(target, { trackChart }) {
           .map((t) => [shortTeam(t.team), fmtGap(t.points.find((p) => p.round === x)?.gap)])
           .filter(([, v]) => v !== DASH)
           .slice(0, 11)),
-    })));
-    card.setChart(chart);
+    });
+    const chart = trackChart(createChart(box, devSpec()));
+    card.setChart(chart, devSpec);
     card.setNote("Más abajo = más cerca de la pole. La curva muestra si un equipo mejora o pierde terreno a lo largo del año.");
     return el("div", head("Carrera de desarrollo", "Quién mejora el coche a lo largo de la temporada."), card.node);
   }, { steps: ["Descargando clasificaciones de la temporada", "Calculando diferencias a la pole"] });
@@ -225,7 +259,7 @@ function duelBlock(data, trackChart) {
 
   const box = el("div.chart");
   card.setBody(box);
-  const chart = trackChart(createChart(box, radarSpec({
+  const radarChartSpec = () =>radarSpec({
     axes: data.radarAxes,
     entries: [
       { id: d1.code, label: d1.code, color: d1.color, values: d1.radar },
@@ -234,8 +268,9 @@ function duelBlock(data, trackChart) {
     tooltip: ({ entry, axis, value }) => tipHtml(entry.label, entry.color, [
       [axis, `percentil ${Math.round(value)}`],
     ]),
-  })));
-  card.setChart(chart);
+  });
+  const chart = trackChart(createChart(box, radarChartSpec()));
+  card.setChart(chart, radarChartSpec);
   card.setMeta([`${d1.code} vs ${d2.code}`, `${data.rounds.length} rondas`]);
 
   return el("div",
@@ -264,11 +299,27 @@ function roundsTable(data) {
     posCell(r.g1), posCell(r.p1, r.dnf1),
     posCell(r.g2), posCell(r.p2, r.dnf2),
   ]);
-  return el("section.card",
-    el("header.card-head", el("div.head-text",
-      el("h3", {}, "Ronda a ronda"),
-      el("div.meta", el("span", {}, `${data.rounds.length} carreras`)))),
-    el("div.card-body.flush", dataTable({ head, rows })));
+  return tableCard({
+    id: "h2h-rounds",
+    title: "Ronda a ronda",
+    filename: `h2h-${data.d1.code}-${data.d2.code}-rondas`,
+    methodology: {
+      source: "Resultados de carrera y parrilla de cada ronda (Ergast).",
+      filtering: "Rondas en las que ambos pilotos tienen resultado.",
+      calculation: "Sin cálculo: posiciones publicadas. DNF marca un abandono.",
+      assumptions: "Ninguno.",
+      limitations: "No refleja penalizaciones aplicadas fuera del resultado publicado.",
+    },
+    context: seasonContext,
+    head,
+    rows,
+    meta: [`${data.rounds.length} carreras`],
+    csv: () => data.rounds.map((r) => ({
+      ronda: r.round, gp: r.name,
+      [`${data.d1.code}_parrilla`]: r.g1, [`${data.d1.code}_final`]: r.p1, [`${data.d1.code}_dnf`]: r.dnf1,
+      [`${data.d2.code}_parrilla`]: r.g2, [`${data.d2.code}_final`]: r.p2, [`${data.d2.code}_dnf`]: r.dnf2,
+    })),
+  }).node;
 }
 
 /* ========================================================================== */
@@ -298,7 +349,7 @@ export async function renderRanking(target, { trackChart }) {
     const box = el("div.chart");
     card.setBody(box);
     card.setMeta([`${data.drivers.length} pilotos`, "índice 0–100", "líder = 100"]);
-    const chart = trackChart(createChart(box, rankingSpec({
+    const rankingChartSpec = () =>rankingSpec({
       rows: data.drivers.map((d) => ({
         id: d.driver, label: d.driver, team: d.team, color: d.color,
         value: d.rating, payload: d,
@@ -317,8 +368,9 @@ export async function renderRanking(target, { trackChart }) {
           ["Posiciones ganadas", num(d.placesGained, 0)],
         ], d.team);
       },
-    })));
-    card.setChart(chart);
+    });
+    const chart = trackChart(createChart(box, rankingChartSpec()));
+    card.setChart(chart, rankingChartSpec);
     card.setNote("Mide resultados, no talento aislado: el coche pesa mucho en esta escala.");
     return el("div", head("Ranking de pilotos", "Una valoración de forma calculada con los resultados de la temporada."), card.node);
   }, { steps: ["Descargando resultados de la temporada", "Calculando valoración"] });
@@ -349,7 +401,7 @@ export async function renderSeasonSummary(target, { trackChart }) {
     const box = el("div.chart");
     card.setBody(box);
     card.setMeta([`${data.rounds.length} rondas`, "puntos acumulados"]);
-    const chart = trackChart(createChart(box, linesSpec({
+    const progressionChartSpec = () =>linesSpec({
       series: data.progression.map((s) => ({
         id: s.driver, label: s.driver, color: s.color, styleIndex: s.dash ? 1 : 0, highlight: true,
         points: s.points.map((p, i) => ({ x: data.labels[i], y: p })),
@@ -364,8 +416,9 @@ export async function renderSeasonSummary(target, { trackChart }) {
         return tipHtml(`Ronda ${x}`, "#46d5c8",
           data.progression.map((s) => [s.driver, index >= 0 ? num(s.points[index], 0) : DASH]));
       },
-    })));
-    card.setChart(chart);
+    });
+    const chart = trackChart(createChart(box, progressionChartSpec()));
+    card.setChart(chart, progressionChartSpec);
 
     const roundsHead = [
       { label: "R", sticky: true },
@@ -386,11 +439,26 @@ export async function renderSeasonSummary(target, { trackChart }) {
     return el("div",
       head("Resumen de temporada", "Cómo se ha construido el campeonato, ronda a ronda."),
       card.node,
-      el("section.card",
-        el("header.card-head", el("div.head-text",
-          el("h3", {}, "Ronda a ronda"),
-          el("div.meta", el("span", {}, `${data.rounds.length} carreras disputadas`)))),
-        el("div.card-body.flush", dataTable({ head: roundsHead, rows: roundsRows }))));
+      tableCard({
+        id: "season-rounds",
+        title: "Ronda a ronda",
+        filename: "temporada-rondas",
+        methodology: {
+          source: "Resultados de cada ronda (Ergast).",
+          filtering: "Solo rondas ya disputadas.",
+          calculation: "Sin cálculo: ganador, equipo, podio, vuelta rápida y si el fin de semana tuvo sprint.",
+          assumptions: "Ninguno.",
+          limitations: "La vuelta rápida solo aparece cuando Ergast la publica.",
+        },
+        context: seasonContext,
+        head: roundsHead,
+        rows: roundsRows,
+        meta: [`${data.rounds.length} carreras disputadas`],
+        csv: () => data.rounds.map((r) => ({
+          ronda: r.round, gp: r.name, ganador: r.winner, equipo: r.team,
+          podio: (r.podium || []).join(" "), vueltaRapida: r.fastestLap, sprint: r.sprint,
+        })),
+      }).node);
   }, { steps: ["Descargando temporada", "Calculando progresión"] });
 }
 

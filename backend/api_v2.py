@@ -35,6 +35,8 @@ from core import (
 )
 from metrics import (
     FULL_THROTTLE_PCT,
+    MIN_DEG_SAMPLES,
+    derived_accelerations,
     MIN_LAPS_DISTRIBUTION,
     MIN_LONG_RUN_LAPS,
     PACE_THRESHOLD,
@@ -48,6 +50,7 @@ from metrics import (
     kde,
     lap_frame,
     lap_payload,
+    linear_slope,
     mini_sector_dominance,
     order_by_results,
     team_aggregate,
@@ -1251,6 +1254,296 @@ def _corners(session):
 
 
 # --------------------------------------------------------------------------- #
+# 10. Pit analysis — what each stop actually cost, and whether it worked
+# --------------------------------------------------------------------------- #
+@bp.route("/pitanalysis")
+def pitanalysis():
+    def build():
+        ctx, err = _prepare()
+        if err:
+            return None, err
+        session, df, kind = ctx["session"], ctx["df"], ctx["kind"]
+        if kind != "race":
+            return None, api_error("El análisis de paradas solo aplica a carreras y sprints.", 404)
+
+        # Elapsed session time at the line, per driver per lap: the basis for
+        # every gap in this payload.
+        elapsed = {}
+        for abbr, grp in df.groupby("Driver"):
+            per_lap = {}
+            for _, lap in grp.sort_values("LapNumber").iterrows():
+                t = lap.get("Time")
+                if pd.notna(t) and pd.notna(lap.get("LapNumber")):
+                    per_lap[int(lap["LapNumber"])] = float(t.total_seconds())
+            elapsed[abbr] = per_lap
+
+        position = {}
+        for abbr, grp in df.groupby("Driver"):
+            position[abbr] = {
+                int(r["LapNumber"]): int(r["Position"])
+                for _, r in grp.iterrows()
+                if pd.notna(r.get("Position")) and pd.notna(r.get("LapNumber"))
+            }
+
+        clean, _report = clean_laps(df, kind)
+        median_pace = clean.groupby("Driver")["secs"].median().to_dict()
+
+        stops = []
+        for abbr, grp in df.groupby("Driver"):
+            grp = grp.sort_values("LapNumber").reset_index(drop=True)
+            for i in range(len(grp) - 1):
+                t_in, t_out = grp.loc[i, "PitInTime"], grp.loc[i + 1, "PitOutTime"]
+                if pd.isna(t_in) or pd.isna(t_out):
+                    continue
+                transit = float((t_out - t_in).total_seconds())
+                if not (5 < transit < 180):
+                    continue
+                lap_no = int(grp.loc[i, "LapNumber"])
+                out_lap = lap_no + 1
+                # Cost of this specific stop: in-lap + out-lap against two laps
+                # at the driver's own representative pace.
+                base = median_pace.get(abbr)
+                t_inlap = grp.loc[i, "secs"]
+                t_outlap = grp.loc[i + 1, "secs"]
+                net = None
+                if base and pd.notna(t_inlap) and pd.notna(t_outlap):
+                    candidate = (float(t_inlap) + float(t_outlap)) - 2 * float(base)
+                    if 0 < candidate < 90:
+                        net = num(candidate, 1)
+                info = ctx["colors"].get(abbr, {})
+                from_c = grp.loc[i, "Compound"]
+                to_c = grp.loc[i + 1, "Compound"]
+                stops.append({
+                    "driver": abbr,
+                    "team": grp.loc[i, "Team"],
+                    "color": info.get("color"),
+                    "styleIndex": info.get("styleIndex", 0),
+                    "lap": lap_no,
+                    "transit": num(transit, 1),
+                    "netLoss": net,
+                    "fromCompound": from_c if isinstance(from_c, str) else None,
+                    "toCompound": to_c if isinstance(to_c, str) else None,
+                    "fromCompoundShort": COMPOUND_SHORT.get(str(from_c).upper()),
+                    "toCompoundShort": COMPOUND_SHORT.get(str(to_c).upper()),
+                    "tyreAgeAtStop": num(grp.loc[i, "tyreAge"], 0),
+                    "posBefore": position.get(abbr, {}).get(lap_no),
+                    "posAfter": position.get(abbr, {}).get(out_lap),
+                    "rejoinGapAhead": _gap_to_car_ahead(elapsed, position, abbr, out_lap),
+                })
+
+        if not stops:
+            return None, api_error("No se detectaron paradas en esta sesión.", 404)
+
+        for stop in stops:
+            stop["swing"] = (
+                stop["posBefore"] - stop["posAfter"]
+                if stop["posBefore"] is not None and stop["posAfter"] is not None else None
+            )
+
+        duels = _undercut_duels(stops, position, elapsed, df)
+
+        by_team = {}
+        for stop in stops:
+            if not stop["team"]:
+                continue
+            bucket = by_team.setdefault(stop["team"], {"team": stop["team"], "color": stop["color"], "transits": []})
+            if stop["transit"] is not None:
+                bucket["transits"].append(stop["transit"])
+        teams = [
+            {
+                "team": b["team"], "color": b["color"], "stops": len(b["transits"]),
+                "best": num(min(b["transits"]), 1), "median": num(float(np.median(b["transits"])), 1),
+                "mean": num(float(np.mean(b["transits"])), 1),
+            }
+            for b in by_team.values() if b["transits"]
+        ]
+        teams.sort(key=lambda t: t["median"])
+        stops.sort(key=lambda s: (s["lap"], s["driver"]))
+
+        payload = {
+            **ctx["meta"],
+            "stops": stops,
+            "teams": teams,
+            "duels": duels,
+            "unavailable": {
+                "stationary": (
+                    "El tiempo parado en el box no se publica en los datos abiertos de F1: "
+                    "el timing solo marca la entrada y la salida del pit lane. Lo que se muestra "
+                    "es el tránsito completo por el carril, que incluye la conducción de entrada y salida."
+                ),
+            },
+            "methodology": {
+                "source": "Marcas de entrada y salida del pit lane, tiempos por vuelta y posiciones del timing oficial vía FastF1.",
+                "filtering": "Se descartan tránsitos fuera del rango 5–180 s, que indican datos incoherentes o una parada bajo bandera roja.",
+                "calculation": "Tránsito = salida menos entrada del pit lane. Coste neto = (vuelta de entrada + vuelta de salida) menos dos vueltas al ritmo representativo del propio piloto. El hueco al reincorporarse es la diferencia de tiempo acumulado con el coche que va justo delante en la vuelta de salida.",
+                "assumptions": "El ritmo representativo del piloto aproxima lo que habría hecho esas dos vueltas sin parar.",
+                "limitations": "No se puede separar el tiempo parado del tránsito por el carril. Bajo Safety Car el coste real de parar baja mucho y estas cifras lo sobreestiman.",
+            },
+        }
+        return (payload, session), None
+
+    return _cached("pitanalysis", build)
+
+
+def _gap_to_car_ahead(elapsed, position, abbr, lap):
+    """Seconds to the car classified one place ahead on the given lap."""
+    pos = position.get(abbr, {}).get(lap)
+    mine = elapsed.get(abbr, {}).get(lap)
+    if pos is None or mine is None or pos <= 1:
+        return None
+    ahead = next((d for d, laps in position.items() if laps.get(lap) == pos - 1), None)
+    theirs = elapsed.get(ahead, {}).get(lap) if ahead else None
+    if theirs is None:
+        return None
+    return num(mine - theirs, 2)
+
+
+def _undercut_duels(stops, position, elapsed, df):
+    """Pairs where one car pitted and a direct rival did not, and what happened.
+
+    An undercut is the earlier stopper coming out ahead; an overcut is the later
+    stopper doing so. Only pairs that were genuinely racing each other — within
+    one position of one another before the first of the two stops — are counted.
+    """
+    total_laps = int(df["LapNumber"].max())
+    by_driver = {}
+    for stop in stops:
+        by_driver.setdefault(stop["driver"], []).append(stop)
+
+    duels = []
+    for stop in stops:
+        abbr, lap = stop["driver"], stop["lap"]
+        pos_before = stop["posBefore"]
+        if pos_before is None:
+            continue
+        for rival, laps in position.items():
+            if rival == abbr:
+                continue
+            rival_pos = laps.get(lap)
+            if rival_pos is None or abs(rival_pos - pos_before) != 1:
+                continue
+            # The rival must still be out when this car pits.
+            rival_stops = [s["lap"] for s in by_driver.get(rival, [])]
+            rival_next = next((l for l in sorted(rival_stops) if lap < l <= lap + 6), None)
+            if rival_next is None:
+                continue
+            settle = min(rival_next + 2, total_laps)
+            after_mine = position.get(abbr, {}).get(settle)
+            after_rival = position.get(rival, {}).get(settle)
+            if after_mine is None or after_rival is None:
+                continue
+            # Margin in positions, positive when this car is the one ahead.
+            margin_before = rival_pos - pos_before
+            margin_after = after_rival - after_mine
+            gained = margin_after - margin_before
+            was_ahead = margin_before > 0
+            now_ahead = margin_after > 0
+            if was_ahead != now_ahead:
+                outcome = "undercut logrado" if now_ahead else "overcut del rival"
+            elif gained > 0:
+                outcome = "mantiene y saca ventaja"
+            elif gained < 0:
+                outcome = "mantiene pero pierde ventaja"
+            else:
+                outcome = "sin cambio"
+            duels.append({
+                "driver": abbr, "rival": rival, "color": stop["color"],
+                "stopLap": lap, "rivalStopLap": rival_next, "settledLap": settle,
+                "posBefore": pos_before, "rivalPosBefore": rival_pos,
+                "posAfter": after_mine, "rivalPosAfter": after_rival,
+                "gained": gained,
+                "outcome": outcome,
+            })
+    # One row per pair of drivers: the first, decisive encounter.
+    seen = set()
+    unique = []
+    for d in duels:
+        key = tuple(sorted((d["driver"], d["rival"])))
+        if key in seen:
+            continue
+        seen.add(key)
+        unique.append(d)
+    unique.sort(key=lambda d: d["stopLap"])
+    return unique
+
+
+# --------------------------------------------------------------------------- #
+# 11. Degradation — observed pace against tyre age, raw or fuel corrected
+# --------------------------------------------------------------------------- #
+@bp.route("/degradation")
+def degradation_v2():
+    def build():
+        ctx, err = _prepare()
+        if err:
+            return None, err
+        session, df, kind = ctx["session"], ctx["df"], ctx["kind"]
+        cleaned, report = clean_laps(df, kind)
+        if cleaned.empty:
+            return None, api_error("No hay vueltas representativas para analizar la degradación.", 404)
+
+        coeff, coeff_source = fuel_coefficient(df, kind)
+        total_laps = int(df["LapNumber"].max())
+
+        groups = {}
+        for compound, grp in cleaned.groupby("Compound"):
+            if not isinstance(compound, str):
+                continue
+            points = []
+            for _, r in grp.iterrows():
+                age = num(r["tyreAge"], 0)
+                secs = num(r["secs"], 3)
+                lap_no = int(r["LapNumber"]) if pd.notna(r.get("LapNumber")) else None
+                if age is None or secs is None:
+                    continue
+                # Correct to end-of-session fuel so only tyre behaviour is left.
+                corrected = num(secs - coeff * (total_laps - lap_no), 3) if lap_no else None
+                points.append({
+                    "driver": r["Driver"], "lap": lap_no, "age": age,
+                    "raw": secs, "corrected": corrected,
+                })
+            if len(points) < MIN_DEG_SAMPLES:
+                continue
+            entry = {
+                "compound": compound,
+                "compoundShort": COMPOUND_SHORT.get(compound.upper()),
+                "color": compound_color(compound, session),
+                "points": points,
+                "n": len(points),
+            }
+            for mode in ("raw", "corrected"):
+                values = [p[mode] for p in points if p[mode] is not None]
+                ages = [p["age"] for p in points if p[mode] is not None]
+                slope, intercept, n_fit = linear_slope(ages, values)
+                entry[mode] = {
+                    "slope": slope, "intercept": intercept, "n": n_fit,
+                    "stats": dist_stats(values),
+                }
+            groups[compound] = entry
+
+        if not groups:
+            return None, api_error(
+                f"Ninguna combinación de compuesto llega a {MIN_DEG_SAMPLES} vueltas representativas.", 404)
+
+        payload = {
+            **ctx["meta"],
+            "compounds": groups,
+            "fuel": {"coefficient": coeff, "source": coeff_source, "modelled": True},
+            "totalLaps": total_laps,
+            "filtering": report,
+            "methodology": {
+                "source": "Tiempos por vuelta, compuesto y vida del neumático del timing oficial vía FastF1.",
+                "filtering": f"Solo vueltas representativas. Un compuesto necesita al menos {MIN_DEG_SAMPLES} para que se ajuste una tendencia.",
+                "calculation": f"La pendiente es una regresión por mínimos cuadrados sobre (vida del neumático, tiempo por vuelta). En modo corregido se resta antes el efecto del combustible: {coeff:.3f} s por cada vuelta que quedaba por delante ({coeff_source}).",
+                "assumptions": "Se asume que el efecto del combustible es lineal y común a todos los coches.",
+                "limitations": "Degradación y combustible actúan a la vez; sin la corrección, el coche aligerándose puede cancelar una degradación real y hacer que la pendiente parezca negativa. La versión corregida es MODELADA, no observada.",
+            },
+        }
+        return (payload, session), None
+
+    return _cached("degradation", build)
+
+
+# --------------------------------------------------------------------------- #
 # 9. Lap compare — distance-synchronised telemetry traces
 # --------------------------------------------------------------------------- #
 @bp.route("/lapcompare")
@@ -1329,13 +1622,27 @@ def lapcompare():
                 "rpm": [int(v) for v in g("RPM")],
                 "drs": [int(v >= 10) for v in g("DRS")],
                 "delta": [num(v, 3) for v in (t - ref_time)],
+                # Elapsed time on the shared grid drives playback, and the
+                # position drives the marker each car leaves on the track map,
+                # so the traces and the map are one synchronised workspace.
+                "time": [num(v, 3) for v in t],
             })
+            accel = derived_accelerations(tel)
+            if accel:
+                row["aLong"] = [num(v, 2) for v in np.interp(frac, d, accel["aLong"])]
+                if accel.get("aLat") is not None:
+                    row["aLat"] = [num(v, 2) for v in np.interp(frac, d, accel["aLat"])]
+            if "X" in tel and "Y" in tel:
+                row["x"] = [num(v, 1) for v in g("X")]
+                row["y"] = [num(v, 1) for v in g("Y")]
             out.append(row)
 
         payload = {
             **ctx["meta"],
             "reference": ref["driver"],
             "distance": [num(v, 1) for v in grid],
+            "lapDistance": num(float(ref["lapDistance"]), 1),
+            "referenceTime": [num(v, 3) for v in ref_time],
             "drivers": out,
             "corners": _corners(session),
             "sectorBounds": _sector_bounds(session, ref["_tel"], float(ref["lapDistance"])),
@@ -1349,7 +1656,7 @@ def lapcompare():
                 "filtering": "Vueltas elegidas por el usuario; por defecto la más rápida de cada piloto.",
                 "calculation": "Todos los canales se re-muestrean sobre una malla común de FRACCIÓN de vuelta (0–1) y se dibujan sobre la distancia de la vuelta de referencia. El delta es la diferencia de tiempo transcurrido en cada punto.",
                 "assumptions": "Las dos vueltas empiezan y acaban en la línea de meta; normalizar por fracción garantiza que el delta final coincide con la diferencia real de tiempo de vuelta.",
-                "limitations": "La telemetría está muestreada a intervalos irregulares e interpolada; los picos muy cortos pueden suavizarse ligeramente.",
+                "limitations": "La telemetría está muestreada a intervalos irregulares e interpolada; los picos muy cortos pueden suavizarse ligeramente. Las aceleraciones longitudinal y lateral NO se transmiten: se derivan de la velocidad y de la curvatura de la trazada registrada, así que son estimaciones comparables entre pilotos de la misma sesión, no los valores del telemetry del equipo.",
             },
         }
         return (payload, session), None

@@ -105,6 +105,25 @@ export function trackMapSpec(opts) {
         g.text("S/F", sx + g.s(11), sy, { size: 9, weight: 700, color: g.t.text2 });
       }
 
+      // Cars at the shared cursor: this is what makes the map part of the
+      // workspace rather than a separate picture.
+      for (const marker of (opts.markers ? opts.markers() : [])) {
+        if (!Number.isFinite(marker.x) || !Number.isFinite(marker.y)) continue;
+        const mx = px(marker.x);
+        const my = py(marker.y);
+        g.marker("circle", mx, my, lineWidth * 0.62, {
+          fill: readable(marker.color), stroke: "#0b0c0e", lineWidth: g.s(2),
+        });
+        g.marker("circle", mx, my, lineWidth * 0.62, {
+          stroke: "rgba(255,255,255,0.9)", lineWidth: g.s(1),
+        });
+        if (marker.label) {
+          g.text(marker.label, mx, my - lineWidth * 1.35, {
+            size: 9.5, weight: 800, mono: true, color: readable(marker.color), align: "center",
+          });
+        }
+      }
+
       if (opts.caption) {
         g.text(opts.caption, p.x0 + 4, p.y0 + 4, { size: 9.5, color: g.t.text3, baseline: "top" });
       }

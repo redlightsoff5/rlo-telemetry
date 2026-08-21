@@ -1,10 +1,15 @@
 /* ==========================================================================
-   TELEMETRÍA
+   TELEMETRÍA — a synchronised workspace, not a stack of charts.
    --------------------------------------------------------------------------
-   Answers "why is it faster". Any lap against any lap — not just the two
-   fastest — aligned on distance rather than on sample index, so the delta at
-   the line is exactly the lap-time difference. The track maps then place that
-   difference on the circuit.
+   Traces on the left, the circuit sticky on the right, and one cursor shared
+   between them: hovering any channel moves the crosshair on every other
+   channel and moves each car's marker around the track; hovering the track
+   does the same in reverse. Playback drives that same cursor, so the cars run
+   the lap while every value updates.
+
+   Lap selection is a heatmap of the whole session rather than a dropdown: the
+   compound, the pit laps, the deleted laps and the personal bests are all
+   visible, and one click sends a lap to the comparison.
    ========================================================================== */
 
 import { el, mount } from "../dom.js";
@@ -12,26 +17,43 @@ import { api } from "../api.js";
 import { state, exportContext } from "../state.js";
 import { withState, emptyState } from "../ui/states.js";
 import { chartCard } from "../ui/card.js";
-import { segmented, selectControl, legend } from "../ui/controls.js";
-import { createChart } from "../charts/engine.js";
+import { segmented, legend } from "../ui/controls.js";
+import { createChart, frameLoop } from "../charts/engine.js";
 import { tracesSpec } from "../charts/traces.js";
 import { trackMapSpec, speedRamp, deltaRamp, NEUTRAL } from "../charts/trackmap.js";
+import { tableSpec } from "../charts/tableChart.js";
+import { dataTable } from "../ui/table.js";
 import { tipHtml } from "./pace.js";
-import { DASH, lapTime, delta, num, isNum, readable } from "../format.js";
+import {
+  DASH, lapTime, delta, num, isNum, readable, compoundColor, compoundLabel, compoundShort,
+} from "../format.js";
+
+/* The shared cursor. One index into the distance grid, read by every chart in
+   the workspace and written by hover or by playback. */
+const sync = { index: null, listeners: new Set() };
+
+function setCursor(index) {
+  if (sync.index === index) return;
+  sync.index = index;
+  for (const fn of sync.listeners) fn(index);
+}
 
 export async function renderTelemetry(target, { trackChart }) {
   return withState(target, async () => {
     const catalogue = await api.lapsCatalogue(state.base);
     return build(catalogue, trackChart);
-  }, { steps: ["Descargando el catálogo de vueltas", "Preparando comparador"] });
+  }, { steps: ["Descargando el catálogo de vueltas", "Preparando el workspace"] });
 }
 
 function build(catalogue, trackChart) {
+  sync.listeners.clear();
+  sync.index = null;
+
   const root = el("div");
   root.append(el("div.section-head",
     el("div",
       el("h2", {}, "Telemetría"),
-      el("p.lede", {}, "Comparación de vueltas sincronizada por distancia y dominancia por mini-sectores medida en tiempo.")),
+      el("p.lede", {}, "Un workspace sincronizado: canales, circuito y reproducción comparten el mismo punto de la vuelta.")),
     el("div.rule")));
 
   const drivers = catalogue.drivers;
@@ -40,57 +62,23 @@ function build(catalogue, trackChart) {
     return root;
   }
 
-  // Default: the two quickest laps of the session, which is the comparison
-  // people want first — but every slot can be pointed at any lap.
   const selection = [
     { driver: drivers[0].driver, lap: drivers[0].bestLap },
     { driver: drivers[1].driver, lap: drivers[1].bestLap },
-    { driver: "", lap: null },
   ];
 
-  const pickerRow = el("div.card-controls", { style: { borderRadius: "var(--r-lg)", border: "1px solid var(--border)", marginBottom: "var(--s-4)" } });
-  const compareSlot = el("div");
-  const mapSlot = el("div");
+  const explorerSlot = el("div");
+  const workspaceSlot = el("div");
   const brakingSlot = el("div");
-  root.append(pickerRow, compareSlot, mapSlot, brakingSlot);
+  root.append(explorerSlot, workspaceSlot, brakingSlot);
 
-  renderPickers();
+  const explorer = lapExplorerCard(catalogue, selection, () => {
+    explorer.refreshSelection();
+    refresh();
+  });
+  mount(explorerSlot, explorer.node);
   refresh();
-
   return root;
-
-  function renderPickers() {
-    const controls = selection.map((slot, index) => {
-      const driverOptions = [
-        ...(index === 2 ? [{ value: "", label: "— ninguno —" }] : []),
-        ...drivers.map((d) => ({ value: d.driver, label: `${d.driver} · ${lapTime(d.bestSeconds)}` })),
-      ];
-      const lapsFor = drivers.find((d) => d.driver === slot.driver)?.laps || [];
-      const lapOptions = lapsFor.map((l) => ({
-        value: String(l.lap),
-        label: `V${l.lap} · ${lapTime(l.seconds)}${l.clean ? "" : " ·"}`,
-      }));
-      return el("div.control-group", { style: { gap: "var(--s-1)" } },
-        el("span.micro", {}, `Piloto ${String.fromCharCode(65 + index)}`),
-        selectControl({
-          options: driverOptions,
-          value: slot.driver,
-          onChange: (value) => {
-            slot.driver = value;
-            const d = drivers.find((x) => x.driver === value);
-            slot.lap = d ? d.bestLap : null;
-            renderPickers();
-            refresh();
-          },
-        }),
-        slot.driver ? selectControl({
-          options: lapOptions,
-          value: String(slot.lap ?? ""),
-          onChange: (value) => { slot.lap = Number(value); refresh(); },
-        }) : null);
-    });
-    mount(pickerRow, controls);
-  }
 
   function activeSpec() {
     return selection.filter((s) => s.driver).map((s) => `${s.driver}:${s.lap || ""}`).join(",");
@@ -98,40 +86,173 @@ function build(catalogue, trackChart) {
 
   async function refresh() {
     const spec = activeSpec();
-    if (spec.split(",").length < 2) {
-      mount(compareSlot, el("section.card", el("div.card-body",
-        emptyState("Elige dos vueltas", "Selecciona al menos dos pilotos para comparar."))));
-      mount(mapSlot, el("div"));
-      return;
-    }
-    mount(compareSlot, el("section.card", el("div.card-body", el("div.skeleton", { style: { height: "420px" } }))));
-    mount(mapSlot, el("section.card", el("div.card-body", el("div.skeleton", { style: { height: "300px" } }))));
-
+    mount(workspaceSlot, el("section.card", el("div.card-body",
+      el("div.skeleton", { style: { height: "460px" } }))));
     try {
       const [compare, dominance] = await Promise.all([
         api.lapCompare(state.base, spec),
-        api.dominance(state.base, spec.split(",").slice(0, 3).join(",")).catch(() => null),
+        api.dominance(state.base, spec).catch(() => null),
       ]);
-      mount(compareSlot, lapCompareCard(compare, trackChart).node);
-      if (dominance) mount(mapSlot, trackMapsCard(dominance, trackChart).node);
-      else mount(mapSlot, el("div"));
+      mount(workspaceSlot, workspace(compare, dominance, trackChart));
       loadBraking(brakingSlot, spec);
     } catch (error) {
-      mount(compareSlot, el("section.card", el("div.card-body", emptyState("No disponible", error.message))));
-      mount(mapSlot, el("div"));
+      mount(workspaceSlot, el("section.card", el("div.card-body",
+        emptyState("No disponible", error.message))));
     }
   }
 }
 
 /* ========================================================================== */
-/* Lap compare                                                                 */
+/* Lap explorer                                                                */
 /* ========================================================================== */
-function lapCompareCard(data, trackChart) {
-  const ui = { corners: true, channels: "core" };
+function lapExplorerCard(catalogue, selection, onChange) {
+  const sessionBest = catalogue.sessionBest;
+  const maxLap = Math.max(...catalogue.drivers.flatMap((d) => d.laps.map((l) => l.lap || 0)));
+  const grid = el("div.lap-grid");
 
   const card = chartCard({
+    id: "lap-explorer",
+    title: "Explorador de vueltas",
+    filename: "explorador-vueltas",
+    methodology: {
+      source: "Todas las vueltas cronometradas de la sesión (FastF1).",
+      filtering: "No se filtra nada: se dibuja cada vuelta y se marca por qué quedaría fuera de un análisis de ritmo.",
+      calculation: "Sin cálculo. El color es el compuesto, la barra inferior marca un mejor personal y el borde blanco, la vuelta más rápida de la sesión.",
+      assumptions: "Las vueltas atenuadas son las que el filtro de ritmo excluye (box, anulada, bandera, fuera de ritmo).",
+      limitations: "Una vuelta sin tiempo publicado no aparece.",
+    },
+    context: () => exportContext(),
+    csv: () => catalogue.drivers.flatMap((d) => d.laps.map((l) => ({
+      piloto: d.driver, vuelta: l.lap, tiempo: l.seconds, compuesto: l.compound || "",
+      vidaNeumatico: l.tyreAge ?? "", representativa: l.clean, box: l.pit,
+      anulada: l.deleted, amarilla: l.yellow, scVsc: l.neutral, mejorPersonal: l.personalBest,
+    }))),
+  });
+
+  card.setBody(grid, legendRow());
+  card.setExportSpec(() => explorerExportSpec(catalogue));
+  card.setMeta([`${catalogue.drivers.length} pilotos`, `${maxLap} vueltas`, "clic para comparar"]);
+  card.setNote("Clic en una vuelta para asignarla al piloto A; el siguiente clic en otro piloto la asigna a B. Una vuelta ya elegida se puede reemplazar volviendo a hacer clic.");
+
+  render();
+  return { node: card.node, refreshSelection: render };
+
+  function render() {
+    const headRow = el("tr",
+      el("th.driver", {}, el("span.micro", {}, "Piloto")),
+      ...Array.from({ length: maxLap }, (_, i) =>
+        el("th.lapno", {}, (i + 1) % 5 === 0 || i === 0 ? String(i + 1) : "")));
+
+    const body = catalogue.drivers.map((d) => {
+      const byLap = new Map(d.laps.map((l) => [l.lap, l]));
+      return el("tr",
+        el("th.driver", {},
+          el("div.driver-cell",
+            el("span.bar", { style: { background: readable(d.color) } }),
+            el("span.abbr", {}, d.driver))),
+        ...Array.from({ length: maxLap }, (_, i) => {
+          const lap = byLap.get(i + 1);
+          if (!lap) return el("td", {}, el("span", { style: { display: "block", width: "17px", height: "19px" } }));
+          const slot = selection.findIndex((s) => s.driver === d.driver && s.lap === lap.lap);
+          const isSessionBest = isNum(sessionBest) && Math.abs(lap.seconds - sessionBest) < 0.0005;
+          const classes = ["lap-cell"];
+          if (!lap.clean) classes.push("excluded");
+          if (lap.personalBest) classes.push("pb");
+          if (isSessionBest) classes.push("session-best");
+          return el("td", {},
+            el("button", {
+              class: classes.join(" "),
+              type: "button",
+              dataset: slot >= 0 ? { sel: slot === 0 ? "a" : "b" } : {},
+              style: { background: lap.compound ? compoundColor(lap.compound) : "#4a5058" },
+              title: `${d.driver} · V${lap.lap} · ${lapTime(lap.seconds)}`
+                + (lap.compound ? ` · ${compoundLabel(lap.compound)}` : "")
+                + (lap.pit ? " · box" : "") + (lap.deleted ? " · anulada" : "")
+                + (lap.neutral ? " · SC/VSC" : "") + (lap.yellow ? " · amarilla" : ""),
+              onclick: () => pick(d.driver, lap.lap),
+            }, lap.pit ? "P" : lap.deleted ? "✕" : ""));
+        }));
+    });
+
+    mount(grid, el("table", el("thead", headRow), el("tbody", body)));
+  }
+
+  function pick(driver, lap) {
+    const existing = selection.findIndex((s) => s.driver === driver);
+    if (existing >= 0) selection[existing].lap = lap;
+    else {
+      // Replace the slot that is not the other driver, keeping a real pair.
+      selection[1] = { driver, lap };
+    }
+    onChange();
+  }
+
+  function legendRow() {
+    return el("div.lap-legend",
+      ...["SOFT", "MEDIUM", "HARD", "INTERMEDIATE", "WET"].map((c) =>
+        el("span.item", el("span.sw", { style: { background: compoundColor(c) } }), compoundLabel(c))),
+      el("span.item", el("span.sw", { style: { background: "#4a5058", opacity: .35 } }), "excluida del filtro de ritmo"),
+      el("span.item", el("span.sw", { style: { background: "#4a5058", border: "1px solid #fff" } }), "mejor de la sesión"),
+      el("span.item", "P = box · ✕ = anulada · barra inferior = mejor personal"));
+  }
+}
+
+function explorerExportSpec(catalogue) {
+  const rows = catalogue.drivers.map((d) => {
+    const best = d.laps.reduce((a, l) => (a && a.seconds <= l.seconds ? a : l), null);
+    const clean = d.laps.filter((l) => l.clean).length;
+    return {
+      accent: d.color,
+      cells: [
+        { text: d.driver, bold: true },
+        { text: String(d.laps.length) },
+        { text: String(clean) },
+        { text: lapTime(best?.seconds) },
+        { text: best?.lap != null ? `V${best.lap}` : DASH, dim: true },
+        { text: best?.compound ? compoundShort(best.compound) : DASH, pill: best?.compound ? compoundColor(best.compound) : null },
+      ],
+    };
+  });
+  return tableSpec({
+    columns: [
+      { label: "Piloto", width: 1.4, align: "left" },
+      { label: "Vueltas" }, { label: "Representativas" },
+      { label: "Mejor" }, { label: "En" }, { label: "Comp." },
+    ],
+    rows,
+    note: "Resumen del explorador de vueltas · RLO·TELEMETRY",
+  });
+}
+
+/* ========================================================================== */
+/* Workspace: traces + sticky map + transport                                  */
+/* ========================================================================== */
+function workspace(data, dominance, trackChart) {
+  const ui = { channels: "essential", mapMode: "dominance", corners: true, speed: 1 };
+  const playback = { playing: false, t: 0, total: 0, stop: null, last: 0 };
+  const refTime = data.referenceTime || [];
+  playback.total = refTime.length ? refTime[refTime.length - 1] : 0;
+
+  const readout = el("div.readout");
+  const clock = el("span.clock", {}, "0:00.0 / 0:00.0");
+  const scrub = el("input.scrub", {
+    type: "range", min: "0", max: "1000", value: "0", step: "1",
+    "aria-label": "Posición en la vuelta",
+    oninput: (e) => {
+      stop();
+      const frac = Number(e.target.value) / 1000;
+      playback.t = frac * playback.total;
+      setCursor(indexForTime(playback.t));
+      updateClock();
+    },
+  });
+  const playBtn = el("button.play", { type: "button", title: "Reproducir la vuelta", onclick: toggle }, "▶");
+
+  /* ---- traces ---- */
+  const tracesBox = el("div.chart");
+  const tracesCard = chartCard({
     id: "lap-compare",
-    title: "Comparación de vueltas",
+    title: "Canales sincronizados",
     filename: "comparacion-vueltas",
     methodology: data.methodology,
     context: () => exportContext(),
@@ -142,80 +263,331 @@ function lapCompareCard(data, trackChart) {
         row[`${s.driver}_acelerador`] = s.throttle[i];
         row[`${s.driver}_freno`] = s.brake[i];
         row[`${s.driver}_marcha`] = s.gear[i];
+        row[`${s.driver}_rpm`] = s.rpm[i];
+        row[`${s.driver}_drs`] = s.drs[i];
+        row[`${s.driver}_gLong`] = s.aLong?.[i];
+        row[`${s.driver}_gLat`] = s.aLat?.[i];
         row[`${s.driver}_delta`] = s.delta[i];
       }
       return row;
     }),
   });
-
-  const box = el("div.chart");
-  card.setBody(box, legend(data.drivers.map((d, i) => ({
-    color: d.color, label: `${d.driver} · V${d.lap} · ${d.lapTime}${i === 0 ? " (referencia)" : ""}`, line: true, dash: d.styleIndex > 0,
+  tracesCard.node.querySelector(".card-controls")
+    .insertAdjacentElement("beforebegin", transport());
+  tracesCard.setBody(tracesBox, legend(data.drivers.map((d, i) => ({
+    color: d.color,
+    label: `${d.driver} · V${d.lap} · ${d.lapTime}${i === 0 ? " (referencia)" : ""}`,
+    line: true, dash: d.styleIndex > 0,
   }))));
-
-  const chart = trackChart(createChart(box, spec()));
-  card.setChart(chart);
-  card.setControls([
+  const tracesChart = trackChart(createChart(tracesBox, tracesSpecFor()));
+  tracesCard.setChart(tracesChart, tracesSpecFor);
+  tracesCard.setControls([
     segmented({
       label: "Canales",
       options: [
-        { value: "core", label: "Delta · Vel · Acel · Freno · Marcha" },
-        { value: "full", label: "+ RPM · DRS" },
+        { value: "essential", label: "Esencial", title: "Delta, velocidad, acelerador, freno y marcha" },
+        { value: "expert", label: "Expert", title: "Añade RPM, DRS y aceleraciones derivadas" },
       ],
       value: ui.channels,
-      onChange: (v) => { ui.channels = v; chart.update(spec()); },
+      onChange: (v) => { ui.channels = v; tracesChart.update(tracesSpecFor()); },
     }),
     segmented({
       label: "Curvas",
       options: [{ value: "on", label: "Mostrar" }, { value: "off", label: "Ocultar" }],
-      value: ui.corners ? "on" : "off",
-      onChange: (v) => { ui.corners = v === "on"; chart.update(spec()); },
+      value: "on",
+      onChange: (v) => { ui.corners = v === "on"; tracesChart.update(tracesSpecFor()); },
     }),
   ]);
+  tracesCard.setMeta([`referencia ${data.reference}`, `${data.drivers.length} vueltas`, "sincronizadas por distancia"]);
+  tracesCard.setNote(`Por encima de 0 el delta indica que ${data.reference} va por delante. En la línea de meta coincide exactamente con la diferencia de tiempo de vuelta.`);
 
-  card.setMeta([
-    `referencia ${data.reference}`,
-    `${data.drivers.length} vueltas`,
-    "sincronizadas por distancia",
+  /* ---- map ---- */
+  const mapBox = el("div.chart.trackmap");
+  const mapLegend = el("div");
+  const mapCard = chartCard({
+    id: "track-map",
+    title: "Circuito",
+    filename: "mapa-circuito",
+    methodology: dominance?.methodology || data.methodology,
+    context: () => exportContext(),
+    csv: () => (dominance
+      ? dominance.miniSectors.winner.map((w, i) => ({
+        miniSector: i + 1,
+        ganador: w === -1 ? "empate" : dominance.drivers[w]?.driver,
+        margen: dominance.miniSectors.margin[i],
+        ...Object.fromEntries(dominance.drivers.map((d, j) => [`t_${d.driver}`, dominance.miniSectors.times[j][i]])),
+      }))
+      : data.distance.map((d, i) => ({
+        distancia: d,
+        ...Object.fromEntries(data.drivers.map((s) => [`${s.driver}_velocidad`, s.speed[i]])),
+      }))),
+  });
+  mapCard.setBody(mapBox, mapLegend);
+  const mapChart = trackChart(createChart(mapBox, mapSpecFor()));
+  mapCard.setChart(mapChart, mapSpecFor);
+  const MAP_MODES = [
+    { value: "dominance", label: "Dominancia", title: "Quién es más rápido en cada mini-sector, medido en tiempo" },
+    { value: "delta", label: "Delta" },
+    { value: "speed", label: "Velocidad" },
+    { value: "throttle", label: "Acelerador" },
+    { value: "brake", label: "Freno" },
+    { value: "gear", label: "Marcha" },
+  ].filter((m) => m.value !== "dominance" || dominance);
+  mapCard.setControls([
+    segmented({
+      label: "Modo",
+      options: MAP_MODES,
+      value: ui.mapMode,
+      onChange: (v) => { ui.mapMode = v; mapChart.update(mapSpecFor()); renderMapLegend(); },
+    }),
   ]);
-  card.setNote(`Convención del delta: por encima de 0, ${data.reference} va por delante; por debajo de 0, va por detrás. En la línea de meta el delta coincide exactamente con la diferencia de tiempo de vuelta.`);
+  renderMapLegend();
 
-  return card;
+  /* ---- keep both charts on the shared cursor ---- */
+  const onCursor = () => { tracesChart.draw(); mapChart.draw(); updateReadout(); };
+  sync.listeners.add(onCursor);
+  updateReadout();
+  updateClock();
 
-  function spec() {
+  const node = el("div.workspace",
+    el("div", tracesCard.node),
+    el("div.workspace-map", mapCard.node));
+  return node;
+
+  /* ---------------- specs ---------------- */
+  function tracesSpecFor() {
     const panels = [
-      { key: "delta", label: `Δ tiempo vs ${data.reference} (s)`, weight: 1.5, type: "line", format: (v) => v.toFixed(2) },
+      { key: "delta", label: `Δ vs ${data.reference} (s)`, weight: 1.4, type: "line", format: (v) => v.toFixed(2) },
       { key: "speed", label: "Velocidad (km/h)", weight: 2, type: "line", format: (v) => String(Math.round(v)) },
       { key: "throttle", label: "Acelerador (%)", weight: 1.1, type: "line", domain: [0, 105], ticks: [0, 50, 100], format: (v) => String(Math.round(v)) },
-      { key: "brake", label: "Freno", weight: 0.7, type: "step", domain: [0, 1.15], ticks: [0, 1], format: (v) => (v >= 1 ? "ON" : "OFF") },
-      { key: "gear", label: "Marcha", weight: 1, type: "step", format: (v) => String(Math.round(v)) },
+      { key: "brake", label: "Freno", weight: 0.65, type: "step", domain: [0, 1.15], ticks: [0, 1], format: (v) => (v >= 1 ? "ON" : "OFF") },
+      { key: "gear", label: "Marcha", weight: 0.9, type: "step", format: (v) => String(Math.round(v)) },
     ];
-    if (ui.channels === "full") {
-      panels.push({ key: "rpm", label: "RPM", weight: 1.1, type: "line", format: (v) => `${Math.round(v / 1000)}k` });
-      panels.push({ key: "drs", label: "DRS", weight: 0.6, type: "step", domain: [0, 1.15], ticks: [0, 1], format: (v) => (v >= 1 ? "ON" : "OFF") });
+    if (ui.channels === "expert") {
+      panels.push({ key: "rpm", label: "RPM", weight: 1, type: "line", format: (v) => `${Math.round(v / 1000)}k` });
+      panels.push({ key: "drs", label: "DRS", weight: 0.55, type: "step", domain: [0, 1.15], ticks: [0, 1], format: (v) => (v >= 1 ? "ON" : "OFF") });
+      if (data.drivers.some((d) => d.aLong)) {
+        panels.push({ key: "aLong", label: "G longitudinal (derivado)", weight: 1, type: "line", format: (v) => v.toFixed(1) });
+      }
+      if (data.drivers.some((d) => d.aLat)) {
+        panels.push({ key: "aLat", label: "G lateral (derivado)", weight: 1, type: "line", format: (v) => v.toFixed(1) });
+      }
     }
+    return {
+      ...tracesSpec({
+        distance: data.distance,
+        panels,
+        series: data.drivers.map((d) => ({
+          id: d.driver, label: d.driver, color: d.color, styleIndex: d.styleIndex,
+          values: {
+            delta: d.delta, speed: d.speed, throttle: d.throttle, brake: d.brake,
+            gear: d.gear, rpm: d.rpm, drs: d.drs, aLong: d.aLong, aLat: d.aLat,
+          },
+        })),
+        corners: ui.corners ? data.corners : [],
+        sectors: data.sectorBounds,
+        cursor: () => sync.index,
+        tooltip: ({ index }) => channelTooltip(index),
+      }),
+      onActive: (payload) => setCursor(payload ? payload.index : null),
+    };
+  }
 
-    return tracesSpec({
-      distance: data.distance,
-      panels,
-      series: data.drivers.map((d) => ({
-        id: d.driver, label: d.driver, color: d.color, styleIndex: d.styleIndex,
-        values: { delta: d.delta, speed: d.speed, throttle: d.throttle, brake: d.brake, gear: d.gear, rpm: d.rpm, drs: d.drs },
-      })),
-      corners: ui.corners ? data.corners : [],
-      sectors: data.sectorBounds,
-      tooltip: ({ index }) => {
-        const rows = [["Distancia", `${Math.round(data.distance[index])} m`]];
-        for (const d of data.drivers) {
-          rows.push([`${d.driver} velocidad`, `${Math.round(d.speed[index])} km/h`]);
+  function mapSpecFor() {
+    const speeds = data.drivers.map((d) => d.speed);
+    const ref = data.drivers[0];
+    const other = data.drivers[1];
+    const allSpeed = speeds.flat().filter(isNum);
+    const speedRange = [Math.min(...allSpeed), Math.max(...allSpeed)];
+    // The delta map paints the RATE of gain so a straight where nothing happens
+    // does not keep the colour of the corner before it.
+    const rate = other ? other.delta.map((v, i) => (i === 0 ? 0 : v - other.delta[i - 1])) : [];
+    const rateScale = rate.length ? Math.max(...rate.map(Math.abs)) || 1 : 1;
+
+    const colorAt = (i) => {
+      switch (ui.mapMode) {
+        case "speed":
+          return speedRamp((ref.speed[i] - speedRange[0]) / (speedRange[1] - speedRange[0] || 1));
+        case "throttle":
+          return speedRamp((ref.throttle[i] || 0) / 100);
+        case "brake":
+          return ref.brake[i] ? "#e2544a" : NEUTRAL;
+        case "gear": {
+          const g = ref.gear[i] || 1;
+          return speedRamp((g - 1) / 7);
         }
-        for (const d of data.drivers.slice(1)) {
-          rows.push([`Δ ${d.driver}`, `${delta(d.delta[index])} s`]);
+        case "delta":
+          return other ? deltaRamp(-rate[i], rateScale * 0.5) : NEUTRAL;
+        default: {
+          if (!dominance) return NEUTRAL;
+          const seg = segmentAt(i);
+          const winner = dominance.miniSectors.winner[seg];
+          if (winner === -1 || winner == null) return NEUTRAL;
+          return readable(dominance.drivers[winner]?.color);
         }
-        const near = nearestCorner(data.corners, data.distance[index]);
-        return tipHtml("Punto de la vuelta", "#46d5c8", rows, near ? `Curva ${near.label}` : null);
-      },
-    });
+      }
+    };
+
+    mapCard.setMeta([
+      dominance ? `${dominance.miniSectorCount} mini-sectores` : null,
+      `${Math.round(data.lapDistance)} m`,
+      ui.mapMode === "dominance" ? "por tiempo, no por punta" : MAP_MODES.find((m) => m.value === ui.mapMode)?.label,
+    ]);
+
+    return {
+      ...trackMapSpec({
+        x: ref.x || [],
+        y: ref.y || [],
+        corners: data.corners,
+        colorAt,
+        markers: () => (Number.isFinite(sync.index)
+          ? data.drivers
+            .filter((d) => d.x && d.y)
+            .map((d) => ({ x: d.x[sync.index], y: d.y[sync.index], color: d.color, label: d.driver }))
+          : []),
+        tooltip: ({ index }) => channelTooltip(index),
+      }),
+      onActive: (payload) => setCursor(payload ? payload.index : null),
+    };
+  }
+
+  function segmentAt(i) {
+    if (!dominance) return 0;
+    const frac = data.distance[i] / data.lapDistance;
+    return Math.min(dominance.miniSectorCount - 1, Math.max(0, Math.floor(frac * dominance.miniSectorCount)));
+  }
+
+  function channelTooltip(index) {
+    if (!Number.isFinite(index)) return "";
+    const rows = [["Distancia", `${Math.round(data.distance[index])} m`]];
+    for (const d of data.drivers) {
+      rows.push([`${d.driver} vel.`, `${Math.round(d.speed[index])} km/h`]);
+    }
+    for (const d of data.drivers.slice(1)) {
+      rows.push([`Δ ${d.driver}`, `${delta(d.delta[index])} s`]);
+    }
+    if (ui.channels === "expert" && data.drivers[0].aLong) {
+      for (const d of data.drivers) {
+        rows.push([`${d.driver} G long.`, `${num(d.aLong[index], 1)} g`]);
+      }
+    }
+    const near = nearestCorner(data.corners, data.distance[index]);
+    return tipHtml("Punto de la vuelta", "#46d5c8", rows, near ? `Curva ${near.label}` : null);
+  }
+
+  /* ---------------- transport ---------------- */
+  function transport() {
+    return el("div.transport",
+      playBtn,
+      scrub,
+      clock,
+      segmented({
+        options: [
+          { value: 0.5, label: "0.5×" },
+          { value: 1, label: "1×" },
+          { value: 2, label: "2×" },
+        ],
+        value: 1,
+        onChange: (v) => { ui.speed = Number(v); },
+      }),
+      readout);
+  }
+
+  function indexForTime(t) {
+    if (!refTime.length) return null;
+    let lo = 0;
+    let hi = refTime.length - 1;
+    while (lo < hi) {
+      const mid = (lo + hi) >> 1;
+      if (refTime[mid] < t) lo = mid + 1; else hi = mid;
+    }
+    return lo;
+  }
+
+  function fmt(seconds) {
+    const s = Math.max(0, seconds || 0);
+    const m = Math.floor(s / 60);
+    return `${m}:${(s - m * 60).toFixed(1).padStart(4, "0")}`;
+  }
+
+  function updateClock() {
+    clock.textContent = `${fmt(playback.t)} / ${fmt(playback.total)}`;
+    if (playback.total) scrub.value = String(Math.round((playback.t / playback.total) * 1000));
+  }
+
+  function updateReadout() {
+    const i = sync.index;
+    if (!Number.isFinite(i)) {
+      mount(readout, el("span.micro", {}, "pasa el cursor por cualquier canal o por el circuito"));
+      return;
+    }
+    mount(readout,
+      el("span.r", el("span.micro", {}, `${Math.round(data.distance[i])} m`)),
+      ...data.drivers.map((d) => el("span.r",
+        el("span.bar", { style: { background: readable(d.color) } }),
+        `${d.driver} ${Math.round(d.speed[i])} km/h`,
+        d.delta && d !== data.drivers[0] ? ` (${delta(d.delta[i], 2)})` : "")));
+  }
+
+  function step(now) {
+    if (!playback.playing) return;
+    if (!playback.last) playback.last = now;
+    playback.t += ((now - playback.last) / 1000) * ui.speed;
+    playback.last = now;
+    if (playback.t >= playback.total) {
+      playback.t = playback.total;
+      setCursor(indexForTime(playback.t));
+      updateClock();
+      stop();
+      return;
+    }
+    setCursor(indexForTime(playback.t));
+    updateClock();
+  }
+
+  function play() {
+    if (!playback.total) return;
+    if (playback.t >= playback.total) playback.t = 0;
+    playback.playing = true;
+    playback.last = 0;
+    playBtn.textContent = "⏸";
+    playback.stop = frameLoop(step);
+  }
+
+  function stop() {
+    playback.playing = false;
+    playback.stop?.();
+    playback.stop = null;
+    playBtn.textContent = "▶";
+  }
+
+  function toggle() { playback.playing ? stop() : play(); }
+
+  function renderMapLegend() {
+    if (ui.mapMode === "dominance" && dominance) {
+      mount(mapLegend, legend([
+        ...dominance.drivers.map((d) => ({ color: d.color, label: `${d.driver} · ${d.lapTime}` })),
+        { color: NEUTRAL, label: `empate (< ${num(dominance.miniSectors.threshold, 3)} s)` },
+      ]));
+    } else if (ui.mapMode === "delta") {
+      mount(mapLegend, legend([
+        { color: "#46d5c8", label: `${data.drivers[1]?.driver} gana tiempo` },
+        { color: NEUTRAL, label: "sin diferencia" },
+        { color: "#e2544a", label: `${data.drivers[0]?.driver} gana tiempo` },
+      ]));
+    } else if (ui.mapMode === "brake") {
+      mount(mapLegend, legend([
+        { color: "#e2544a", label: `freno de ${data.drivers[0]?.driver}` },
+        { color: NEUTRAL, label: "sin freno" },
+      ]));
+    } else {
+      const label = MAP_MODES.find((m) => m.value === ui.mapMode)?.label || "";
+      mount(mapLegend, legend([
+        { color: speedRamp(0), label: `${label} bajo` },
+        { color: speedRamp(0.5), label: "" },
+        { color: speedRamp(1), label: `${label} alto` },
+      ]));
+    }
   }
 }
 
@@ -231,124 +603,7 @@ function nearestCorner(corners, distance) {
 }
 
 /* ========================================================================== */
-/* Track maps: dominance | speed | delta                                       */
-/* ========================================================================== */
-function trackMapsCard(data, trackChart) {
-  const ui = { mode: "dominance" };
-  const card = chartCard({
-    id: "track-map",
-    title: "Mapa del circuito",
-    filename: "mapa-circuito",
-    methodology: data.methodology,
-    context: () => exportContext(),
-    csv: () => data.miniSectors.winner.map((w, i) => ({
-      miniSector: i + 1,
-      ganador: w === -1 ? "empate" : data.drivers[w]?.driver,
-      margen: data.miniSectors.margin[i],
-      ...Object.fromEntries(data.drivers.map((d, j) => [`t_${d.driver}`, data.miniSectors.times[j][i]])),
-    })),
-  });
-
-  const box = el("div.chart.trackmap");
-  const legendBox = el("div");
-  card.setBody(box, legendBox);
-  const chart = trackChart(createChart(box, spec()));
-  card.setChart(chart);
-
-  card.setControls([
-    segmented({
-      label: "Vista",
-      options: [
-        { value: "dominance", label: "Dominancia", title: "Quién es más rápido en cada mini-sector, medido en tiempo" },
-        { value: "speed", label: "Velocidad" },
-        { value: "delta", label: "Delta" },
-      ],
-      value: ui.mode,
-      onChange: (v) => { ui.mode = v; chart.update(spec()); renderLegend(); },
-    }),
-  ]);
-  renderLegend();
-  return card;
-
-  function renderLegend() {
-    if (ui.mode === "dominance") {
-      mount(legendBox, legend([
-        ...data.drivers.map((d) => ({ color: d.color, label: `${d.driver} · ${d.lapTime}` })),
-        { color: NEUTRAL, label: `empate (< ${num(data.miniSectors.threshold, 3)} s)` },
-      ]));
-    } else if (ui.mode === "speed") {
-      mount(legendBox, legend([
-        { color: speedRamp(0), label: "más lento" },
-        { color: speedRamp(0.5), label: "" },
-        { color: speedRamp(1), label: "más rápido" },
-      ]));
-    } else {
-      mount(legendBox, legend([
-        { color: "#46d5c8", label: `${data.drivers[1]?.driver} gana tiempo` },
-        { color: NEUTRAL, label: "sin diferencia" },
-        { color: "#e2544a", label: `${data.drivers[0]?.driver} gana tiempo` },
-      ]));
-    }
-  }
-
-  function spec() {
-    const speeds = data.speed[0] || [];
-    const speedRange = [Math.min(...speeds), Math.max(...speeds)];
-    // The delta map paints the RATE of gain, so a long straight where nothing
-    // happens does not accumulate colour from an earlier corner.
-    const rate = data.delta.map((v, i) => (i === 0 ? 0 : v - data.delta[i - 1]));
-    const rateScale = Math.max(...rate.map(Math.abs)) || 1;
-
-    card.setMeta([
-      `${data.miniSectorCount} mini-sectores`,
-      `${Math.round(data.lapDistance)} m`,
-      ui.mode === "dominance" ? "decidido por tiempo, no por velocidad punta" : null,
-    ]);
-    card.setNote(ui.mode === "dominance"
-      ? `Un mini-sector se pinta neutro cuando la diferencia es menor de ${num(data.miniSectors.threshold, 3)} s: por debajo de ese margen el ganador está dentro del ruido de la señal de posición.`
-      : ui.mode === "delta"
-        ? "El color indica dónde gana tiempo cada piloto, no la diferencia acumulada."
-        : `Gradiente de velocidad de ${data.drivers[0]?.driver} a lo largo de la vuelta.`);
-
-    return trackMapSpec({
-      x: data.x,
-      y: data.y,
-      corners: data.corners,
-      colorAt: (i) => {
-        if (ui.mode === "speed") {
-          const t = (speeds[i] - speedRange[0]) / (speedRange[1] - speedRange[0] || 1);
-          return speedRamp(t);
-        }
-        if (ui.mode === "delta") return deltaRamp(-rate[i], rateScale * 0.5);
-        const segment = data.segment[i];
-        const winner = data.miniSectors.winner[segment];
-        if (winner === -1 || winner == null) return NEUTRAL;
-        return readable(data.drivers[winner]?.color);
-      },
-      tooltip: ({ index }) => {
-        const segment = data.segment[index];
-        const winner = data.miniSectors.winner[segment];
-        const rows = data.drivers.map((d, j) => [
-          d.driver, `${num(data.miniSectors.times[j][segment], 3)} s`,
-        ]);
-        rows.push(["Δ", `${num(data.miniSectors.margin[segment], 3)} s`]);
-        if (ui.mode === "speed" || ui.mode === "delta") {
-          data.drivers.forEach((d, j) => {
-            if (data.speed[j]) rows.push([`${d.driver} vel.`, `${Math.round(data.speed[j][index])} km/h`]);
-          });
-        }
-        return tipHtml(
-          `Mini-sector ${segment + 1}`,
-          winner === -1 ? NEUTRAL : data.drivers[winner]?.color,
-          rows,
-          winner === -1 ? "Empate dentro del margen" : `Más rápido: ${data.drivers[winner]?.driver}`);
-      },
-    });
-  }
-}
-
-/* ========================================================================== */
-/* Braking analysis                                                            */
+/* Braking                                                                     */
 /* ========================================================================== */
 async function loadBraking(slot, driversSpec) {
   const abbrs = driversSpec.split(",").map((s) => s.split(":")[0]).filter(Boolean).join(",");
@@ -365,39 +620,53 @@ async function loadBraking(slot, driversSpec) {
     return;
   }
 
-  const head = ["Curva", ...data.drivers.flatMap((d) => [
-    `${d.driver} frenada`, `${d.driver} v. mín`, `${d.driver} decel.`,
-  ])];
-
-  const headRow = el("tr", head.map((h, i) =>
-    el("th", { class: i === 0 ? "col-driver" : "" }, h)));
-
-  const bodyRows = data.corners.map((corner, index) => {
-    const cells = data.drivers.flatMap((d) => {
+  const head = [
+    { label: "Curva", sticky: true },
+    ...data.drivers.flatMap((d) => [
+      { label: `${d.driver} frenada` }, { label: `${d.driver} v. mín` }, { label: `${d.driver} decel.` },
+    ]),
+  ];
+  const cell = (value, format) => (isNum(value) ? el("td", {}, format(value)) : el("td.none", {}, DASH));
+  const rows = data.corners.map((corner, index) => [
+    el("td.col-driver", {}, `T${corner}`),
+    ...data.drivers.flatMap((d) => {
       const row = d.corners[index];
       return [
         cell(row?.brakePoint, (v) => `${Math.round(v)} m`),
         cell(row?.apex, (v) => `${Math.round(v)} km/h`),
         cell(row?.peakDecel, (v) => `${v.toFixed(1)} g`),
       ];
-    });
-    return el("tr", el("td.col-driver", {}, `T${corner}`), cells);
+    }),
+  ]);
+
+  const card = chartCard({
+    id: "braking",
+    title: "Frenadas por curva",
+    filename: "frenadas",
+    methodology: {
+      source: "Telemetría de velocidad y posición de la vuelta rápida de cada piloto (FastF1).",
+      filtering: "Se busca el primer toque de freno que alimenta cada curva, cortando en un hueco real de acelerador para no confundirlo con la frenada de la curva anterior.",
+      calculation: "Punto de frenada = metros antes de la referencia de curva. Velocidad mínima = mínimo dentro de la ventana de la curva. Deceleración = pico de la derivada de la velocidad, en g.",
+      assumptions: "La referencia de curva es la que publica FastF1 para el circuito.",
+      limitations: "Cuando la señal no permite determinar una métrica con fiabilidad se muestra «—» en lugar de estimarla. Son valores derivados, no la telemetría del equipo.",
+    },
+    context: () => exportContext(),
+    csv: () => data.corners.flatMap((corner, i) => data.drivers.map((d) => ({
+      curva: `T${corner}`, piloto: d.driver,
+      frenada_m: d.corners[i]?.brakePoint ?? "",
+      entrada_kmh: d.corners[i]?.entry ?? "",
+      minima_kmh: d.corners[i]?.apex ?? "",
+      decel_g: d.corners[i]?.peakDecel ?? "",
+      gLateral: d.corners[i]?.latG ?? "",
+    }))),
   });
-
-  const table = el("table.data", el("thead", headRow), el("tbody", bodyRows));
-
-  mount(slot, el("section.card",
-    el("header.card-head",
-      el("div.head-text",
-        el("h3", {}, "Frenadas por curva"),
-        el("div.meta",
-          el("span", {}, "vuelta rápida de cada piloto"),
-          el("span", {}, "derivado de velocidad y trayectoria")))),
-    el("div.card-body.flush", el("div.table-wrap", table)),
-    el("div.card-note", {},
-      "Punto de frenada: metros antes de la referencia de curva en los que se detecta el primer toque de freno de la vuelta. Cuando la señal no permite determinar una métrica con fiabilidad se muestra «—» en lugar de estimarla.")));
-
-  function cell(value, format) {
-    return isNum(value) ? el("td", {}, format(value)) : el("td.none", {}, DASH);
-  }
+  card.setBody(dataTable({ head, rows }));
+  card.setMeta(["vuelta rápida de cada piloto", `${data.corners.length} curvas`, "derivado de velocidad y trayectoria"]);
+  card.setExportSpec(() => tableSpec({
+    columns: head.map((h, i) => ({ label: h.label, align: i === 0 ? "left" : "right", width: i === 0 ? 1.2 : 1 })),
+    rows: rows.map((cells) => ({ cells: cells.map((td) => ({ text: td.textContent, dim: td.classList.contains("none") })) })),
+    note: "Frenadas por curva · RLO·TELEMETRY",
+  }));
+  card.setNote("Cuando la telemetría pública no permite calcular una métrica con fiabilidad se muestra «—»: no se estima.");
+  mount(slot, card.node);
 }

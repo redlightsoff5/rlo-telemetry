@@ -151,9 +151,14 @@ export function tracesSpec(opts) {
         grid: false,
       });
 
-      // Crosshair + hover columns
-      if (g.active && Number.isFinite(g.active.index)) {
-        const cx = x(distance[g.active.index]);
+      // Crosshair + hover columns. The cursor can come from this chart's own
+      // hover or from anywhere else in the workspace — the map, or playback.
+      const external = opts.cursor ? opts.cursor() : null;
+      const cursorIndex = Number.isFinite(external)
+        ? external
+        : (g.active && Number.isFinite(g.active.index) ? g.active.index : null);
+      if (Number.isFinite(cursorIndex)) {
+        const cx = x(distance[cursorIndex]);
         g.line(cx, p.y0, cx, p.y1, { color: g.t.accent, width: 1, alpha: 0.85 });
         for (const { panel, top: y0, bottom: y1 } of layout) {
           const values = series.flatMap((s) => s.values[panel.key] || []).filter(Number.isFinite);
@@ -162,7 +167,7 @@ export function tracesSpec(opts) {
           series.forEach((s, si) => {
             const data = s.values[panel.key];
             if (!data || (panel.key === "delta" && si === 0)) return;
-            const v = data[g.active.index];
+            const v = data[cursorIndex];
             if (!Number.isFinite(v)) return;
             g.marker("circle", cx, y(v), g.s(3.2), { fill: readable(s.color), stroke: "#0b0c0e", lineWidth: g.s(1) });
           });

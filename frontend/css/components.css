@@ -333,3 +333,116 @@ table.data td.pos { color: var(--text-3); text-align: left; width: 2.4em; }
 .trackmap { position: relative; width: 100%; aspect-ratio: 16 / 10; }
 @media (max-width: 760px) { .trackmap { aspect-ratio: 4 / 3; } }
 .trackmap canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
+
+/* ---------- Expanded chart view ------------------------------------------- */
+.expand-panel { max-width: min(1600px, 96vw); width: 96vw; max-height: 92vh; }
+.expand-panel .panel-head .meta {
+  display: flex; gap: var(--s-2); font-family: var(--font-mono);
+  font-size: var(--fs-micro); color: var(--text-3);
+}
+@media (max-width: 760px) { .expand-panel .panel-head .meta { display: none; } }
+.expand-chart { width: 100%; }
+
+/* ---------- Telemetry workspace ------------------------------------------- */
+.workspace { display: grid; grid-template-columns: 65fr 35fr; gap: var(--s-4); align-items: start; }
+@media (max-width: 1100px) { .workspace { grid-template-columns: 1fr; } }
+.workspace-map { position: sticky; top: calc(var(--topbar-h) + 118px); }
+@media (max-width: 1100px) { .workspace-map { position: static; } }
+.workspace > div > .card:last-child { margin-bottom: 0; }
+
+/* Playback transport */
+.transport {
+  display: flex; align-items: center; gap: var(--s-3);
+  padding: var(--s-3) var(--s-4); border-bottom: 1px solid var(--border);
+  background: var(--surface-2); flex-wrap: wrap;
+}
+.transport .play {
+  width: 34px; height: 34px; border-radius: 50%; flex: 0 0 auto;
+  border: 1px solid var(--border-strong); background: var(--surface-3);
+  color: var(--text); font-size: 13px; line-height: 1;
+  display: inline-flex; align-items: center; justify-content: center;
+}
+.transport .play:hover { background: var(--rlo-red); border-color: var(--rlo-red); color: #fff; }
+.transport .scrub { flex: 1 1 180px; min-width: 120px; accent-color: var(--rlo-red); }
+.transport .clock {
+  font-family: var(--font-mono); font-size: var(--fs-xs); color: var(--text-2);
+  font-variant-numeric: tabular-nums; white-space: nowrap;
+}
+.transport .readout {
+  display: flex; gap: var(--s-3); flex-wrap: wrap; font-family: var(--font-mono);
+  font-size: var(--fs-xs); margin-left: auto;
+}
+.transport .readout .r { display: inline-flex; align-items: center; gap: 5px; }
+.transport .readout .bar { width: 3px; height: 12px; border-radius: 2px; }
+
+/* ---------- Lap explorer heatmap ------------------------------------------ */
+.lap-grid { overflow-x: auto; -webkit-overflow-scrolling: touch; }
+.lap-grid table { border-collapse: separate; border-spacing: 2px; }
+.lap-grid th.driver {
+  position: sticky; left: 0; z-index: 2; background: var(--surface-1);
+  text-align: left; padding-right: var(--s-2); min-width: 74px;
+}
+.lap-grid th.lapno {
+  font-size: 9px; color: var(--text-3); font-weight: 600; padding: 0 1px;
+}
+.lap-cell {
+  width: 17px; height: 19px; border-radius: 3px; border: 1px solid transparent;
+  font-size: 8px; font-weight: 800; color: #0b0c0e; padding: 0;
+  display: block; cursor: pointer; position: relative;
+}
+.lap-cell:hover { outline: 2px solid var(--text); outline-offset: 1px; z-index: 3; }
+.lap-cell[data-sel="a"] { outline: 2px solid var(--accent); outline-offset: 1px; }
+.lap-cell[data-sel="b"] { outline: 2px solid var(--rlo-red); outline-offset: 1px; }
+.lap-cell.excluded { opacity: 0.32; }
+.lap-cell.pb::after {
+  content: ""; position: absolute; inset: auto 2px 1px 2px; height: 2px;
+  background: rgba(11, 12, 14, 0.75); border-radius: 1px;
+}
+.lap-cell.session-best { border-color: #fff; }
+.lap-legend { display: flex; flex-wrap: wrap; gap: var(--s-2) var(--s-4); margin-top: var(--s-3); font-size: var(--fs-xs); color: var(--text-2); }
+.lap-legend .item { display: inline-flex; align-items: center; gap: 6px; }
+.lap-legend .sw { width: 14px; height: 14px; border-radius: 3px; }
+
+/* ---------- Sub-tabs inside a section -------------------------------------- */
+.subtabs {
+  display: flex; gap: var(--s-1); overflow-x: auto; scrollbar-width: none;
+  border-bottom: 1px solid var(--border); margin-bottom: var(--s-4);
+}
+.subtabs::-webkit-scrollbar { display: none; }
+.subtabs button {
+  flex: 0 0 auto; border: 0; background: transparent; color: var(--text-2);
+  font-size: var(--fs-sm); font-weight: 600; padding: var(--s-2) var(--s-3);
+  position: relative; white-space: nowrap;
+}
+.subtabs button:hover { color: var(--text); }
+.subtabs button[aria-selected="true"] { color: var(--text); }
+.subtabs button[aria-selected="true"]::after {
+  content: ""; position: absolute; left: var(--s-3); right: var(--s-3); bottom: -1px;
+  height: 2px; background: var(--rlo-red);
+}
+
+/* ---------- Strategy Lab --------------------------------------------------- */
+.stint-editor { display: flex; flex-direction: column; gap: var(--s-2); }
+.stint-row {
+  display: flex; align-items: center; gap: var(--s-2); flex-wrap: wrap;
+  padding: var(--s-2); border: 1px solid var(--border);
+  border-radius: var(--r-sm); background: var(--surface-2);
+}
+.stint-row .idx {
+  font-family: var(--font-mono); font-size: var(--fs-micro); font-weight: 700;
+  padding: 2px 6px; border-radius: 3px; border-left: 3px solid var(--border-strong);
+  background: var(--surface-3);
+}
+.stint-row select, .stint-row input {
+  background: var(--surface-3); border: 1px solid var(--border);
+  border-radius: 3px; padding: 4px 6px; font-size: var(--fs-xs);
+}
+.stint-row input[type="number"] { width: 68px; }
+.verdict {
+  padding: var(--s-3) var(--s-4); border-radius: var(--r);
+  border: 1px solid var(--border); background: var(--surface-2);
+  font-size: var(--fs-base);
+}
+.verdict.good { border-color: rgba(70, 196, 106, 0.45); background: rgba(70, 196, 106, 0.08); }
+.verdict.bad { border-color: rgba(226, 84, 74, 0.45); background: rgba(226, 84, 74, 0.08); }
+.verdict b { font-family: var(--font-mono); font-size: var(--fs-lg); }

@@ -1,0 +1,213 @@
+================================================================================
+RLO·TELEMETRY — INVENTARIO DE REGRESIONES  (v1 -> v2.0.0-rc1)
+================================================================================
+Comparación hecha contra el frontend anterior recuperado del historial de la
+Space (commit 682bc2a, frontend/app.js 148 KB + index.html 24 KB), no de memoria.
+
+Formato:  FUNCIONALIDAD ANTERIOR  ->  ESTADO ACTUAL  ->  ACCIÓN
+
+Leyenda de estado:
+  OK        conservada, igual o mejor
+  MEJORADA  conservada y ampliada en v2
+  DEGRADADA existe pero perdió capacidades
+  PERDIDA   no existe en v2
+  NUEVA     no existía en v1
+
+
+================================================================================
+1. NAVEGACIÓN Y ESTRUCTURA
+================================================================================
+
+v1 tenía 5 secciones x 30 vistas planas. v2 tiene 2 contextos y navegación
+derivada del tipo de sesión. La reestructuración se mantiene; lo que hay que
+recuperar es el CONTENIDO que se quedó fuera, no la estructura vieja.
+
+  Nav 5 secciones / 30 pestañas   -> MEJORADA -> mantener contextos v2
+  Selector temporada/GP/sesión    -> OK       -> —
+  Cabecera contextual sticky      -> NUEVA    -> —
+  Modal de ayuda                  -> OK       -> —
+
+
+================================================================================
+2. PRIORIDAD 0 — REGRESIONES A RECUPERAR
+================================================================================
+
+--- 2.1 SIMULADOR DE ESTRATEGIA (v1: vista "stratsim") ---
+
+  Editor de stints por VUELTA FINAL     -> DEGRADADA -> restaurar
+      v1 editaba "hasta vuelta N", así que el plan SIEMPRE sumaba el total de
+      la carrera. v2 pide vueltas por stint y rechaza el plan si no cuadra:
+      peor de usar y más frágil.
+  Selector de compuesto por stint       -> OK        -> mantener
+  Añadir / quitar parada (botones)      -> DEGRADADA -> restaurar (+/- parada)
+  Coste de parada EDITABLE              -> PERDIDA   -> restaurar
+  Gráfico de DELTA ACUMULADO por vuelta -> PERDIDA   -> restaurar (Strategy Lab)
+  Veredicto en texto                    -> DEGRADADA -> restaurar
+  Comparar contra estrategia real       -> OK        -> mantener
+  Total absoluto modelado               -> CORREGIDO -> NO restaurar: el modelo
+      es relativo, un total absoluto no significa nada. v2 acertó al quitarlo.
+
+--- 2.2 ESTRATEGIA DE NEUMÁTICOS (v1: vista "tyres") ---
+
+  Timeline de stints por compuesto      -> MEJORADA  -> mantener (canvas propio,
+                                                        marca de neumático usado)
+  Leyenda de compuestos                 -> OK        -> —
+  Hover con detalle de stint            -> MEJORADA  -> —
+  Colores de piloto en el margen        -> CORREGIDO -> ya restaurado en rc1
+
+--- 2.3 DEGRADACIÓN (v1: vista "degradation") ---
+
+  Scatter tiempo vs vida de neumático   -> OK        -> mantener
+  Color por compuesto / por piloto      -> OK        -> mantener
+  Filtro por pilotos (chips)            -> PERDIDA   -> restaurar
+  Raw | Fuel corrected                  -> PERDIDA   -> añadir (Prioridad 5)
+  Tendencia robusta + tamaño de muestra -> PARCIAL   -> mostrar n y s/vuelta
+
+--- 2.4 ANÁLISIS DE PARADAS (v1: vista "pitstops") ---
+
+  Ranking por equipo (media/mejor)      -> OK        -> mantener
+  Tabla de paradas individuales         -> PERDIDA   -> restaurar
+      v1 mostraba: piloto, vuelta, tránsito, compuesto entrada/salida,
+      posición antes y después. v2 solo dejó el ranking por equipo.
+  Pérdida neta estimada                 -> OK        -> mantener
+  Tiempo estacionario                   -> NO EXISTÍA-> nuevo (Prioridad 4)
+  Undercut / overcut                    -> PARCIAL   -> v1 lo detectaba en
+      "Momentos clave"; falta el análisis dedicado (Prioridad 4)
+
+--- 2.5 TELEMETRÍA INTERACTIVA (v1: vista "telemetry") ---
+
+  10 canales sincronizados              -> DEGRADADA -> restaurar
+      v1: delta, speed, throttle, brake, rpm, gear, aLong, aLat, drs, fase de
+      potencia.  v2: delta, speed, throttle, brake, gear (+rpm/drs opcional).
+      FALTAN: aceleración longitudinal, aceleración lateral, fase de potencia.
+  Selección de N pilotos (chips)        -> DEGRADADA -> v2 limita a 3 slots
+  Selección de vuelta por piloto        -> OK        -> mantener
+  Comparación entre AÑOS/SESIONES       -> PERDIDA   -> restaurar
+      v1 permitía añadir la vuelta de otro año u otra sesión al mismo gráfico
+      (bloque "xyear" + parámetro ?extra=). El backend lo sigue soportando.
+  Marcadores de curva                   -> MEJORADA  -> +divisores de sector
+  Zoom / pan / reset en los gráficos    -> PERDIDA   -> restaurar
+  Crosshair único en todos los canales  -> PARCIAL   -> v1 sincronizaba por
+      índice; v2 dibuja crosshair pero no mueve el marcador del mapa
+
+--- 2.6 REPRODUCCIÓN DE VUELTA (v1: bloque "playback") ---
+
+  Play / Pause                          -> PERDIDA   -> restaurar
+  Velocidades 0.5x / 1x / 2x / 4x       -> PERDIDA   -> restaurar
+  Scrubber (barra de posición)          -> PERDIDA   -> restaurar
+  Reloj tiempo actual / total           -> PERDIDA   -> restaurar
+  Coches moviéndose por el circuito     -> PERDIDA   -> restaurar
+  Playhead sobre todos los canales      -> PERDIDA   -> restaurar
+  Hover en un canal mueve el marcador
+    del mapa (syncDomMarker)            -> PERDIDA   -> restaurar y ampliar
+      (bidireccional: hover en el mapa mueve los crosshairs)
+
+--- 2.7 TRACK DOMINANCE (v1: "domCanvas") ---
+
+  Mapa coloreado por piloto dominante   -> MEJORADA  -> mantener
+  Modo velocidad / mini-sectores        -> MEJORADA  -> v2 decide por TIEMPO y
+      marca empates en neutro; v1 por velocidad punta. Mantener v2.
+  Números de curva                      -> MEJORADA  -> —
+  Leyenda                               -> OK        -> —
+  Marcador de reproducción              -> PERDIDA   -> restaurar
+
+--- 2.8 TRACK SPEED MAP (v1: vista "trackmap") ---
+
+  Circuito coloreado por velocidad      -> DEGRADADA -> restaurar como modo
+      v2 lo tiene dentro del mapa de telemetría (modo Velocidad), pero perdió
+      el selector de piloto independiente y el gradiente con escala visible.
+  Selector de piloto                    -> PERDIDA   -> restaurar
+  Marchas sobre el trazado              -> PERDIDA   -> añadir como modo Gear
+
+--- 2.9 COMPARACIÓN DE VUELTAS ---
+
+  Alineación por distancia              -> MEJORADA  -> v2 normaliza por
+      fracción de vuelta y el delta cierra exacto. Mantener.
+  Referencia = vuelta más rápida        -> OK        -> —
+  Tabla comparativa de la vuelta        -> PERDIDA   -> añadir al workspace
+
+
+================================================================================
+3. OTRAS VISTAS v1 — ESTADO
+================================================================================
+
+  Ficha del GP (briefing)          -> RECUPERADA en rc1 (dentro de Resumen)
+  Resultados / clasificación       -> OK (dentro de Carrera)
+  Momentos clave                   -> OK
+  Evolución de carrera (racetrace) -> DEGRADADA -> falta pit markers, SC/VSC,
+                                      abandonos, vuelta rápida (Prioridad 6)
+  Diferencia con el líder          -> MEJORADA (referencia seleccionable)
+  Duelo                            -> OK
+  En vivo                          -> RECUPERADA en rc1 (dentro de Resumen)
+  Clima                            -> RECUPERADA en rc1 (dentro de Resumen)
+  Ingeniería de carrera            -> ABSORBIDA por Ritmo + Sectores
+      Se pierde la tabla única con notas del ingeniero. Su contenido está
+      repartido; no se considera regresión funcional.
+  Ritmo real (fuel corrected)      -> RECUPERADA en rc1 (dentro de Ritmo)
+  Long runs                        -> MEJORADA (detección de tandas reales)
+  Tiempos por vuelta               -> MEJORADA (categorías de vuelta visibles)
+  Comparar ritmo (box)             -> MEJORADA (distribución completa)
+  Evolución de pista               -> ABSORBIDA por Progresión de la sesión
+  Sectores                         -> MEJORADA (matriz + distribución + ideal)
+      PERDIDO: gráfico de barras de gap por sector (secGapChart)
+  Aero y velocidad                 -> MEJORADA
+      PERDIDO: velocidad por curva (cornerSpeedChart), % por fase de potencia
+      en 4 gráficos separados (absorbido en Acelerador a fondo)
+  Frenadas y G                     -> DEGRADADA -> v2 solo tabla; v1 tenía
+      gráfico de punto de frenada por curva y de G lateral (Prioridad 7 y 8)
+  Circuito                         -> ver 2.8
+  Temporada (6 vistas)             -> OK todas
+
+
+================================================================================
+4. CAPACIDADES TRANSVERSALES
+================================================================================
+
+  Zoom rueda / caja / pan / reset   -> PERDIDA   -> restaurar (Prioridad 10/11)
+  PNG por gráfico                   -> OK        -> falta en TABLAS (Prioridad 12)
+  CSV por gráfico                   -> OK        -> falta en TABLAS
+  CSV de tablas                     -> DEGRADADA -> solo matriz de sectores
+  Export IG 1080x1350               -> MEJORADA  -> +16:9 y 1:1, re-render real
+  Selector Top 5/10/15/20           -> PERDIDA   -> sustituido por selección de
+      pilotos; aceptable, pero falta un "mostrar todos/top N" rápido
+  Marca de agua                     -> MEJORADA  -> fuera del área de datos
+  Filtro "solo vueltas limpias"     -> MEJORADA  -> Representativas | Todas
+  Expandir gráfico a pantalla       -> NO EXISTÍA-> nuevo (Prioridad 12)
+  Modo Essential / Expert           -> NO EXISTÍA-> nuevo (Prioridad 9)
+  Anotaciones                       -> NO EXISTÍA-> nuevo (Prioridad 13)
+
+
+================================================================================
+5. LO QUE v2 CORRIGIÓ Y NO SE DEBE REVERTIR
+================================================================================
+
+  · null nunca se muestra como 0 (v1 mostraba "Top Speed: 0 km/h")
+  · acelerador a fondo: canal plano a cero = dato ausente, no 0 %
+  · tandas largas: bloques consecutivos consistentes (v1 mezclaba vueltas de
+    enfriamiento y daba degradaciones de 3,46 s/vuelta)
+  · agregación por equipo: se agrupan las vueltas, no se promedian medianas
+  · vuelta ideal: nunca más lenta que la real
+  · tabla de tiempos separada en "misma vuelta" vs "mejores de sesión"
+  · dominancia por tiempo de mini-sector con umbral de empate
+  · delta de telemetría cierra exacto en la diferencia real de vuelta
+  · filtrado nunca silencioso: se reporta qué se quitó y por qué
+  · caché de sesión en memoria: una carga alimenta muchos análisis
+
+
+================================================================================
+6. PLAN DE LA ITERACIÓN (primera entrega)
+================================================================================
+
+  1. Telemetry Workspace   traces 65% + mapa sticky 35%, crosshair único
+                           bidireccional, playback completo, canales expert
+                           (aLong, aLat, RPM, DRS), modos de mapa
+  2. Lap Explorer          heatmap de vueltas con compuesto/pit/deleted/PB
+  3. Strategy Lab          editor por vuelta final, coste de parada editable,
+                           delta acumulado, desglose de supuestos
+  4. Pit Analysis          tabla completa de paradas + undercut/overcut
+  5. Tyres                 Strategy | Stints | Degradation | Strategy Lab
+                           con Raw | Fuel corrected y n + s/vuelta
+  6. Export                PNG + CSV + Expand en TODO, tablas incluidas
+
+  Fuera de esta entrega (prioridades 7-13): corner analysis, G-G, Essential/
+  Expert, A/B con ECharts, anotaciones, race trace ampliada.

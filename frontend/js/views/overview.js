@@ -14,7 +14,7 @@ import { chartCard } from "../ui/card.js";
 import { createChart } from "../charts/engine.js";
 import { linesSpec } from "../charts/lines.js";
 import { tipHtml } from "./pace.js";
-import { dataTable, driverCell } from "../ui/table.js";
+import { dataTable, tableCard, driverCell } from "../ui/table.js";
 import { toggle } from "../ui/controls.js";
 import { openMethodology } from "../ui/card.js";
 import { DASH, lapTime, delta, num, readable, isNum, compoundColor, compoundLabel, compoundShort } from "../format.js";
@@ -240,7 +240,7 @@ async function loadWeather(slot, trackChart) {
     card.setNote("Se registró lluvia durante la sesión: los tiempos por vuelta de esos tramos no son comparables con los de pista seca.");
   }
 
-  const chart = trackChart(createChart(box, linesSpec({
+  const weatherSpec = () =>linesSpec({
     series: [
       {
         id: "track", label: "Pista", color: "#e8a33b", highlight: true,
@@ -267,8 +267,9 @@ async function loadWeather(slot, trackChart) {
         ["Lluvia", data.rainfall[idx] ? "Sí" : "No"],
       ]);
     },
-  })));
-  card.setChart(chart);
+  });
+  const chart = trackChart(createChart(box, weatherSpec()));
+  card.setChart(chart, weatherSpec);
   mount(slot, card.node);
 }
 
@@ -301,33 +302,42 @@ async function loadBriefing(slot) {
     stats.length ? el("div.kpi-grid", stats.map(([label, value, note]) =>
       el("div.kpi", el("div.label", {}, label), el("div.value", {}, value),
         note ? el("div.note", {}, note) : null))) : null,
-    el("section.card",
-      el("header.card-head",
-        el("div.head-text",
-          el("h3", {}, "Últimas ediciones"),
-          el("div.meta",
-            el("span", {}, data.event || ""),
-            el("span", {}, `${data.editions.length} ediciones`)))),
-      el("div.card-body.flush", dataTable({
-        head: [
-          { label: "Año", sticky: true },
-          { label: "Ganador", align: "left" },
-          { label: "Equipo", align: "left" },
-          { label: "Desde" },
-          { label: "Pole" },
-          { label: "¿Ganó la pole?" },
-        ],
-        rows: data.editions.map((e) => [
-          el("td.col-driver", {}, e.year),
-          el("td", { style: { textAlign: "left", fontFamily: "var(--font)" } }, e.winner || DASH),
-          el("td", { style: { textAlign: "left", fontFamily: "var(--font)" } }, e.winnerTeam || DASH),
-          isNum(e.winnerGrid) ? `P${Math.round(e.winnerGrid)}` : null,
-          e.pole || null,
-          el("td", { class: e.poleWon ? "" : "none" }, e.poleWon ? "Sí" : "No"),
-        ]),
+    tableCard({
+      id: "gp-history",
+      title: "Últimas ediciones",
+      filename: "ficha-gp",
+      methodology: {
+        source: "Resultados históricos del mismo Gran Premio (Ergast) y datos de la última edición vía FastF1.",
+        filtering: "Hasta cinco temporadas anteriores en las que el evento se disputó.",
+        calculation: "Sin cálculo en la tabla. Los indicadores de arriba son porcentajes y medianas sobre esas ediciones.",
+        assumptions: "Se identifica el mismo Gran Premio por nombre o localidad.",
+        limitations: "Un cambio de trazado o de fecha hace que las ediciones no sean estrictamente comparables.",
+      },
+      context: () => exportContext(),
+      head: [
+        { label: "Año", sticky: true },
+        { label: "Ganador", align: "left" },
+        { label: "Equipo", align: "left" },
+        { label: "Desde" },
+        { label: "Pole" },
+        { label: "¿Ganó la pole?" },
+      ],
+      rows: data.editions.map((e) => [
+        el("td.col-driver", {}, e.year),
+        el("td", { style: { textAlign: "left", fontFamily: "var(--font)" } }, e.winner || DASH),
+        el("td", { style: { textAlign: "left", fontFamily: "var(--font)" } }, e.winnerTeam || DASH),
+        isNum(e.winnerGrid) ? `P${Math.round(e.winnerGrid)}` : null,
+        e.pole || null,
+        el("td", { class: e.poleWon ? "" : "none" }, e.poleWon ? "Sí" : "No"),
+      ]),
+      meta: [data.event || "", `${data.editions.length} ediciones`],
+      csv: () => data.editions.map((e) => ({
+        anio: e.year, ganador: e.winner, equipo: e.winnerTeam,
+        desdeParrilla: e.winnerGrid, pole: e.pole, ganoLaPole: e.poleWon,
+        cambioMedioPosiciones: e.avgAbsChange,
       })),
-      el("div.card-note", {},
-        "Histórico del mismo Gran Premio en temporadas anteriores. Sirve como contexto del circuito, no como predicción.")));
+      note: "Histórico del mismo Gran Premio en temporadas anteriores. Sirve como contexto del circuito, no como predicción.",
+    }).node);
 }
 
 /* ---------------- Live timing tower ---------------- */

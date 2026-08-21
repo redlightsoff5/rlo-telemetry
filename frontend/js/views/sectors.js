@@ -12,14 +12,18 @@ import { el, mount } from "../dom.js";
 import { api } from "../api.js";
 import { state, exportContext } from "../state.js";
 import { withState, emptyState } from "../ui/states.js";
-import { chartCard, openMethodology } from "../ui/card.js";
+import { chartCard } from "../ui/card.js";
+import { tableCard, driverCell } from "../ui/table.js";
 import { segmented, legend } from "../ui/controls.js";
 import { createChart } from "../charts/engine.js";
 import { distributionSpec } from "../charts/distribution.js";
 import { rankingSpec } from "../charts/ranking.js";
 import { scatterSpec } from "../charts/scatter.js";
 import { tipHtml, compoundPill } from "./pace.js";
-import { DASH, lapTime, delta, num, pct, isNum, readable, compoundColor, compoundLabel } from "../format.js";
+import {
+  DASH, lapTime, delta, num, pct, isNum, readable,
+  compoundColor, compoundLabel, compoundShort,
+} from "../format.js";
 
 export async function renderSectors(target, { trackChart }) {
   return withState(target, async () => {
@@ -62,70 +66,85 @@ function build(data, speed, trackChart) {
 /* ========================================================================== */
 function sectorMatrixCard(data) {
   let mode = "delta";
-  const body = el("div.card-body.flush");
 
-  const card = el("section.card",
-    el("header.card-head",
-      el("div.head-text",
-        el("h3", {}, "Matriz de sectores"),
-        el("div.meta",
-          el("span", {}, `${data.rows.length} pilotos`),
-          el("span", {}, "mejor sector personal de cada uno"))),
-      el("div.tools",
-        el("button.tool-btn", {
-          type: "button",
-          onclick: () => openMethodology("Matriz de sectores", data.methodology),
-        }, "ⓘ Método"),
-        el("button.tool-btn", {
-          type: "button",
-          onclick: () => downloadMatrixCSV(data),
-        }, "↓ CSV"))),
-    el("div.card-controls",
-      segmented({
-        label: "Valores",
-        options: [
-          { value: "delta", label: "Δ al mejor sector" },
-          { value: "absolute", label: "Tiempo absoluto" },
-        ],
-        value: mode,
-        onChange: (v) => { mode = v; render(); },
-      })),
-    body,
-    el("div.card-note", {},
-      "La vuelta ideal suma los tres mejores sectores personales, que casi siempre proceden de vueltas distintas: es un techo teórico, no un resultado."));
-
-  render();
-  return card;
-
-  function render() {
-    const maxDelta = {};
-    for (const i of [1, 2, 3]) {
-      maxDelta[i] = Math.max(0.001, ...data.rows.map((r) => r[`s${i}Delta`] || 0));
-    }
-    const bestIdeal = Math.min(...data.rows.map((r) => r.ideal ?? Infinity));
-
-    mount(body, el("div.table-wrap",
-      el("table.data",
-        el("thead", el("tr",
-          el("th.col-driver", {}, "Piloto"),
-          el("th", {}, "S1"), el("th", {}, "S2"), el("th", {}, "S3"),
-          el("th", { title: "Suma de los tres mejores sectores personales" }, "Vuelta ideal"),
-          el("th", {}, "Vuelta rápida"),
-          el("th", { title: "Diferencia entre la vuelta ideal y la vuelta rápida real" }, "Potencial"))),
-        el("tbody", data.rows.map((row) => el("tr",
-          el("td.col-driver",
-            el("div.driver-cell",
-              el("span.bar", { style: { background: readable(row.color) } }),
-              el("span.abbr", {}, row.driver),
-              el("span.team", {}, row.team || ""))),
-          ...[1, 2, 3].map((i) => sectorCell(row, i, maxDelta[i], mode)),
-          el("td", { class: row.ideal === bestIdeal ? "best" : "" },
-            row.ideal == null ? el("span.none", {}, DASH) : lapTime(row.ideal)),
-          el("td", {}, row.fastest == null ? el("span.none", {}, DASH) : lapTime(row.fastest)),
-          el("td", { title: row.sameLap ? "Los tres mejores sectores son de la misma vuelta" : "Los mejores sectores proceden de vueltas distintas" },
-            row.potential == null ? el("span.none", {}, DASH)
-              : (row.potential === 0 ? el("span.none", {}, "0.000") : num(row.potential, 3)))))))));
+  const maxDelta = {};
+  for (const i of [1, 2, 3]) {
+    maxDelta[i] = Math.max(0.001, ...data.rows.map((r) => r[`s${i}Delta`] || 0));
   }
+  const bestIdeal = Math.min(...data.rows.map((r) => (r.ideal == null ? Infinity : r.ideal)));
+
+  const head = [
+    { label: "Piloto", sticky: true, align: "left" },
+    { label: "S1" }, { label: "S2" }, { label: "S3" },
+    { label: "Vuelta ideal", title: "Suma de los tres mejores sectores personales" },
+    { label: "Vuelta rápida" },
+    { label: "Potencial", title: "Diferencia entre la vuelta ideal y la vuelta rápida real" },
+  ];
+
+  const buildRows = () => data.rows.map((row) => [
+    driverCell(row.driver, { color: row.color, team: row.team }),
+    ...[1, 2, 3].map((i) => sectorCell(row, i, maxDelta[i], mode)),
+    el("td", { class: row.ideal === bestIdeal ? "best" : "" },
+      row.ideal == null ? el("span.none", {}, DASH) : lapTime(row.ideal)),
+    el("td", {}, row.fastest == null ? el("span.none", {}, DASH) : lapTime(row.fastest)),
+    el("td", {
+      title: row.sameLap
+        ? "Los tres mejores sectores son de la misma vuelta"
+        : "Los mejores sectores proceden de vueltas distintas",
+    }, row.potential == null
+      ? el("span.none", {}, DASH)
+      : (row.potential === 0 ? el("span.none", {}, "0.000") : num(row.potential, 3))),
+  ]);
+
+  const card = tableCard({
+    id: "sector-matrix",
+    title: "Matriz de sectores",
+    filename: "matriz-sectores",
+    methodology: data.methodology,
+    context: () => exportContext(),
+    head,
+    rows: buildRows(),
+    meta: [`${data.rows.length} pilotos`, "mejor sector personal de cada uno"],
+    note: "La vuelta ideal suma los tres mejores sectores personales, que casi siempre proceden de vueltas distintas: es un techo teórico, no un resultado.",
+    csv: () => data.rows.map((r) => ({
+      piloto: r.driver, equipo: r.team,
+      s1: r.s1, s1Delta: r.s1Delta, s1Vuelta: r.s1Lap,
+      s2: r.s2, s2Delta: r.s2Delta, s2Vuelta: r.s2Lap,
+      s3: r.s3, s3Delta: r.s3Delta, s3Vuelta: r.s3Lap,
+      vueltaIdeal: r.ideal, vueltaRapida: r.fastest, potencial: r.potential,
+      sectoresMismaVuelta: r.sameLap,
+    })),
+    exportRows: () => data.rows.map((r) => ({
+      accent: r.color,
+      cells: [
+        { text: r.driver, bold: true },
+        ...[1, 2, 3].map((i) => ({
+          text: mode === "delta"
+            ? (r[`s${i}Delta`] === 0 ? "0.000" : delta(r[`s${i}Delta`]))
+            : num(r[`s${i}`], 3),
+          bold: r[`s${i}Delta`] === 0,
+          color: r[`s${i}Delta`] === 0 ? "#e10600" : null,
+          dim: r[`s${i}`] == null,
+        })),
+        { text: lapTime(r.ideal), bold: r.ideal === bestIdeal },
+        { text: lapTime(r.fastest) },
+        { text: r.potential == null ? DASH : num(r.potential, 3), dim: r.potential === 0 },
+      ],
+    })),
+  });
+
+  card.setControls([
+    segmented({
+      label: "Valores",
+      options: [
+        { value: "delta", label: "Δ al mejor sector" },
+        { value: "absolute", label: "Tiempo absoluto" },
+      ],
+      value: mode,
+      onChange: (v) => { mode = v; card.refresh(head, buildRows()); },
+    }),
+  ]);
+  return card.node;
 }
 
 function sectorCell(row, index, maxDelta, mode) {
@@ -137,22 +156,15 @@ function sectorCell(row, index, maxDelta, mode) {
   return el("td.heat", { title: `Mejor S${index} en la vuelta ${row[`s${index}Lap`] ?? DASH}` },
     // A restrained tint: readable at every level, and the best sector marked in
     // brand red rather than by an aggressive full-saturation heatmap.
-    el("span.fill", { style: { background: isBest ? "rgba(225,6,0,0.20)" : `rgba(152,161,173,${(intensity * 0.20).toFixed(3)})` } }),
+    el("span.fill", {
+      style: {
+        background: isBest
+          ? "rgba(225,6,0,0.20)"
+          : `rgba(152,161,173,${(intensity * 0.20).toFixed(3)})`,
+      },
+    }),
     el("span.txt", { class: isBest ? "best" : "" },
       mode === "delta" ? (isBest ? "0.000" : delta(d)) : num(value, 3)));
-}
-
-function downloadMatrixCSV(data) {
-  import("../export/social.js").then(({ downloadCSV }) => {
-    downloadCSV(data.rows.map((r) => ({
-      piloto: r.driver, equipo: r.team,
-      s1: r.s1, s1Delta: r.s1Delta, s1Vuelta: r.s1Lap,
-      s2: r.s2, s2Delta: r.s2Delta, s2Vuelta: r.s2Lap,
-      s3: r.s3, s3Delta: r.s3Delta, s3Vuelta: r.s3Lap,
-      vueltaIdeal: r.ideal, vueltaRapida: r.fastest, potencial: r.potential,
-      sectoresMismaVuelta: r.sameLap,
-    })), `matriz-sectores-${state.year}-${state.session}.csv`);
-  });
 }
 
 /* ========================================================================== */
@@ -180,7 +192,7 @@ function sectorDistributionCard(data, trackChart) {
     { color: "#eef0f3", label: "◆ mediana", round: true },
   ]));
   const chart = trackChart(createChart(box, spec()));
-  card.setChart(chart);
+  card.setChart(chart, spec);
 
   card.setControls([
     segmented({
@@ -236,88 +248,124 @@ function sectorDistributionCard(data, trackChart) {
 /* ========================================================================== */
 function timingTableCard(data) {
   let mode = "fastestLap";
-  const body = el("div.card-body.flush");
-  const note = el("div.card-note");
 
-  const card = el("section.card",
-    el("header.card-head",
-      el("div.head-text",
-        el("h3", {}, "Tabla de tiempos"),
-        el("div.meta", el("span", {}, "vuelta rápida o mejores de sesión")))),
-    el("div.card-controls",
-      segmented({
-        label: "Modo",
-        options: [
-          { value: "fastestLap", label: "Vuelta rápida", title: "Todos los valores de una fila provienen de la MISMA vuelta" },
-          { value: "sessionBest", label: "Mejores de sesión", title: "Cada valor es el mejor del piloto, aunque venga de vueltas distintas" },
-        ],
-        value: mode,
-        onChange: (v) => { mode = v; render(); },
-      })),
-    body, note);
+  const card = tableCard({
+    id: "timing-table",
+    title: "Tabla de tiempos",
+    filename: "tabla-tiempos",
+    methodology: data.methodology,
+    context: () => exportContext(),
+    head: headFor(),
+    rows: rowsFor(),
+    meta: ["vuelta rápida o mejores de sesión"],
+    csv: () => (mode === "fastestLap"
+      ? data.timing.fastestLap.map((r) => ({
+        piloto: r.driver, equipo: r.team, vuelta: r.lap, tiempo: r.seconds, gap: r.gap,
+        s1: r.s1, s2: r.s2, s3: r.s3,
+        speedI1: r.speedI1, speedI2: r.speedI2, speedFL: r.speedFL, speedST: r.speedST,
+        compuesto: r.compound, vidaNeumatico: r.tyreAge,
+      }))
+      : data.timing.sessionBest.map((r) => ({
+        piloto: r.driver, equipo: r.team, mejorVuelta: r.best,
+        mejorS1: r.s1, mejorS2: r.s2, mejorS3: r.s3,
+        maxI1: r.speedI1, maxI2: r.speedI2, maxMeta: r.speedFL, maxTrap: r.speedST,
+      }))),
+    exportRows: () => exportRowsFor(),
+  });
 
-  render();
-  return card;
+  card.setControls([
+    segmented({
+      label: "Modo",
+      options: [
+        { value: "fastestLap", label: "Vuelta rápida", title: "Todos los valores de una fila provienen de la MISMA vuelta" },
+        { value: "sessionBest", label: "Mejores de sesión", title: "Cada valor es el mejor del piloto, aunque venga de vueltas distintas" },
+      ],
+      value: mode,
+      onChange: (v) => { mode = v; card.refresh(headFor(), rowsFor()); applyNote(); },
+    }),
+  ]);
+  applyNote();
+  return card.node;
 
-  function render() {
+  function applyNote() {
+    card.setNote(mode === "fastestLap"
+      ? "Instantánea de la vuelta rápida: cada fila procede de una sola vuelta, así que sectores y velocidades son internamente coherentes."
+      : "Mejores valores de la sesión — cada columna puede proceder de una vuelta distinta. No los combines para reconstruir una vuelta real.");
+  }
+
+  function headFor() {
+    return (mode === "fastestLap"
+      ? ["Piloto", "Vuelta", "Tiempo", "Δ", "S1", "S2", "S3", "I1", "I2", "Meta", "Trap", "Comp.", "Vida"]
+      : ["Piloto", "Mejor vuelta", "Mejor S1", "Mejor S2", "Mejor S3", "Máx I1", "Máx I2", "Máx meta", "Máx trap"]
+    ).map((label, i) => ({ label, sticky: i === 0, align: i === 0 ? "left" : "right" }));
+  }
+
+  function rowsFor() {
     if (mode === "fastestLap") {
-      const rows = data.timing.fastestLap;
-      note.textContent = "Instantánea de la vuelta rápida: cada fila procede de una sola vuelta, así que sectores y velocidades son internamente coherentes.";
-      mount(body, el("div.table-wrap", el("table.data",
-        el("thead", el("tr",
-          el("th.col-driver", {}, "Piloto"),
-          ...["Vuelta", "Tiempo", "Δ", "S1", "S2", "S3", "I1", "I2", "Meta", "Trap", "Comp.", "Vida"]
-            .map((h) => el("th", {}, h)))),
-        el("tbody", rows.map((r, i) => el("tr",
-          driverCell(r),
-          el("td", {}, r.lap ?? DASH),
-          el("td", { class: i === 0 ? "best" : "" }, lapTime(r.seconds)),
-          el("td", {}, i === 0 ? "—" : delta(r.gap)),
-          el("td", {}, num(r.s1, 3)),
-          el("td", {}, num(r.s2, 3)),
-          el("td", {}, num(r.s3, 3)),
-          speedCell(r.speedI1), speedCell(r.speedI2), speedCell(r.speedFL), speedCell(r.speedST),
-          el("td", compoundPill(r.compound)),
-          el("td", {}, isNum(r.tyreAge) ? String(Math.round(r.tyreAge)) : DASH)))))));
-    } else {
-      const rows = data.timing.sessionBest;
-      const best = {
-        s1: minOf(rows, "s1"), s2: minOf(rows, "s2"), s3: minOf(rows, "s3"),
-        speedI1: maxOf(rows, "speedI1"), speedI2: maxOf(rows, "speedI2"),
-        speedFL: maxOf(rows, "speedFL"), speedST: maxOf(rows, "speedST"),
-      };
-      note.textContent = "Mejores valores de la sesión — cada columna puede proceder de una vuelta distinta. No los combines para reconstruir una vuelta real.";
-      mount(body, el("div.table-wrap", el("table.data",
-        el("thead", el("tr",
-          el("th.col-driver", {}, "Piloto"),
-          ...["Mejor vuelta", "Mejor S1", "Mejor S2", "Mejor S3", "Máx I1", "Máx I2", "Máx meta", "Máx trap"]
-            .map((h) => el("th", {}, h)))),
-        el("tbody", rows.map((r, i) => el("tr",
-          driverCell(r),
-          el("td", { class: i === 0 ? "best" : "" }, lapTime(r.best)),
-          numCell(r.s1, best.s1, 3), numCell(r.s2, best.s2, 3), numCell(r.s3, best.s3, 3),
-          numCell(r.speedI1, best.speedI1, 0), numCell(r.speedI2, best.speedI2, 0),
-          numCell(r.speedFL, best.speedFL, 0), numCell(r.speedST, best.speedST, 0)))))));
+      return data.timing.fastestLap.map((r, i) => [
+        driverCell(r.driver, { color: r.color, team: r.team }),
+        r.lap == null ? el("td.none", {}, DASH) : String(r.lap),
+        el("td", { class: i === 0 ? "best" : "" }, lapTime(r.seconds)),
+        el("td", {}, i === 0 ? "—" : delta(r.gap)),
+        num(r.s1, 3), num(r.s2, 3), num(r.s3, 3),
+        speedCell(r.speedI1), speedCell(r.speedI2), speedCell(r.speedFL), speedCell(r.speedST),
+        el("td", {}, compoundPill(r.compound)),
+        isNum(r.tyreAge) ? String(Math.round(r.tyreAge)) : el("td.none", {}, DASH),
+      ]);
     }
+    const rows = data.timing.sessionBest;
+    const best = {
+      s1: minOf(rows, "s1"), s2: minOf(rows, "s2"), s3: minOf(rows, "s3"),
+      speedI1: maxOf(rows, "speedI1"), speedI2: maxOf(rows, "speedI2"),
+      speedFL: maxOf(rows, "speedFL"), speedST: maxOf(rows, "speedST"),
+    };
+    return rows.map((r, i) => [
+      driverCell(r.driver, { color: r.color, team: r.team }),
+      el("td", { class: i === 0 ? "best" : "" }, lapTime(r.best)),
+      numCell2(r.s1, best.s1, 3), numCell2(r.s2, best.s2, 3), numCell2(r.s3, best.s3, 3),
+      numCell2(r.speedI1, best.speedI1, 0), numCell2(r.speedI2, best.speedI2, 0),
+      numCell2(r.speedFL, best.speedFL, 0), numCell2(r.speedST, best.speedST, 0),
+    ]);
+  }
+
+  function exportRowsFor() {
+    if (mode === "fastestLap") {
+      return data.timing.fastestLap.map((r, i) => ({
+        accent: r.color,
+        cells: [
+          { text: r.driver, bold: true },
+          { text: r.lap == null ? DASH : `V${r.lap}` },
+          { text: lapTime(r.seconds), bold: i === 0, color: i === 0 ? "#e10600" : null },
+          { text: i === 0 ? "—" : delta(r.gap) },
+          { text: num(r.s1, 3) }, { text: num(r.s2, 3) }, { text: num(r.s3, 3) },
+          { text: num(r.speedI1, 0) }, { text: num(r.speedI2, 0) },
+          { text: num(r.speedFL, 0) }, { text: num(r.speedST, 0) },
+          { text: compoundShort(r.compound) || DASH, pill: r.compound ? compoundColor(r.compound) : null },
+          { text: isNum(r.tyreAge) ? String(Math.round(r.tyreAge)) : DASH },
+        ],
+      }));
+    }
+    return data.timing.sessionBest.map((r, i) => ({
+      accent: r.color,
+      cells: [
+        { text: r.driver, bold: true },
+        { text: lapTime(r.best), bold: i === 0, color: i === 0 ? "#e10600" : null },
+        { text: num(r.s1, 3) }, { text: num(r.s2, 3) }, { text: num(r.s3, 3) },
+        { text: num(r.speedI1, 0) }, { text: num(r.speedI2, 0) },
+        { text: num(r.speedFL, 0) }, { text: num(r.speedST, 0) },
+      ],
+    }));
   }
 }
 
 const minOf = (rows, key) => Math.min(...rows.map((r) => (isNum(r[key]) ? r[key] : Infinity)));
 const maxOf = (rows, key) => Math.max(...rows.map((r) => (isNum(r[key]) ? r[key] : -Infinity)));
 
-function driverCell(r) {
-  return el("td.col-driver",
-    el("div.driver-cell",
-      el("span.bar", { style: { background: readable(r.color) } }),
-      el("span.abbr", {}, r.driver),
-      el("span.team", {}, r.team || "")));
-}
-
 function speedCell(value) {
   return isNum(value) ? el("td", {}, String(Math.round(value))) : el("td.none", {}, DASH);
 }
 
-function numCell(value, best, digits) {
+function numCell2(value, best, digits) {
   if (!isNum(value)) return el("td.none", {}, DASH);
   return el("td", { class: value === best ? "best" : "" }, num(value, digits));
 }
@@ -350,7 +398,7 @@ function speedDistributionCard(data, trackChart) {
     { color: "#98a1ad", label: "barra = Q1–Q3" },
   ]));
   const chart = trackChart(createChart(box, spec()));
-  card.setChart(chart);
+  card.setChart(chart, spec);
 
   card.setControls([
     segmented({
@@ -431,7 +479,7 @@ function speedRankingCard(data, trackChart) {
   const box = el("div.chart");
   card.setBody(box);
   const chart = trackChart(createChart(box, spec()));
-  card.setChart(chart);
+  card.setChart(chart, spec);
 
   card.setControls([
     segmented({
@@ -523,7 +571,7 @@ async function loadThrottle(slot, trackChart) {
   const box = el("div.chart");
   card.setBody(box, legend([{ color: "#46d5c8", label: "% del tiempo de vuelta con acelerador ≥ 99 %" }]));
   const chart = trackChart(createChart(box, spec()));
-  card.setChart(chart);
+  card.setChart(chart, spec);
   card.setControls([
     segmented({
       label: "Vuelta usada",
@@ -598,7 +646,7 @@ function aeroProxyCard(proxy, trackChart) {
   card.setBody(box,
     el("div.card-note", { style: { border: 0, padding: "12px 0 0" } }, proxy.disclaimer));
   const chart = trackChart(createChart(box, spec()));
-  card.setChart(chart);
+  card.setChart(chart, spec);
   card.setMeta([`${proxy.rows.length} equipos`, "normalizado a la mediana de la parrilla"]);
   return card;
 

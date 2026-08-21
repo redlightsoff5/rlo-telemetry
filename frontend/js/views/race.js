@@ -13,7 +13,7 @@ import { chartCard } from "../ui/card.js";
 import { selectControl, driverSelector } from "../ui/controls.js";
 import { createChart } from "../charts/engine.js";
 import { linesSpec } from "../charts/lines.js";
-import { dataTable, driverCell, textCell } from "../ui/table.js";
+import { tableCard, driverCell, textCell } from "../ui/table.js";
 import { tipHtml } from "./pace.js";
 import { DASH } from "../format.js";
 
@@ -73,17 +73,27 @@ function resultsCard(data) {
       : [r.grid, r.time, r.points, textCell(r.status)]),
   ]);
 
-  return el("section.card",
-    el("header.card-head",
-      el("div.head-text",
-        el("h3", {}, "Clasificación"),
-        el("div.meta",
-          el("span", {}, data.event || ""),
-          el("span", {}, `${rows.length} pilotos`)))),
-    el("div.card-body.flush", dataTable({
-      head: head.map((label, i) => ({ label, sticky: i === 1, align: i <= 2 ? "left" : "right" })),
-      rows: body,
-    })));
+  return tableCard({
+    id: "results",
+    title: "Clasificación",
+    filename: "clasificacion",
+    methodology: {
+      source: "Clasificación oficial de la sesión vía FastF1 (Ergast para sesiones ya publicadas).",
+      filtering: "Se muestran todos los pilotos inscritos, incluidos los no clasificados.",
+      calculation: "Sin cálculo: son los datos publicados. En libres, donde no hay clasificación oficial, el orden se deriva de la mejor vuelta.",
+      assumptions: "Ninguno.",
+      limitations: "La clasificación de una sesión recién terminada puede tardar en publicarse y aparecer incompleta.",
+    },
+    context: () => exportContext(),
+    head: head.map((label, i) => ({ label, sticky: i === 1, align: i <= 2 ? "left" : "right" })),
+    rows: body,
+    meta: [data.event || "", `${rows.length} pilotos`],
+    csv: () => rows.map((r) => ({
+      posicion: r.position, piloto: r.abbreviation, nombre: r.driver, equipo: r.team,
+      parrilla: r.grid, tiempo: r.time, puntos: r.points, estado: r.status,
+      q1: r.q1, q2: r.q2, q3: r.q3,
+    })),
+  }).node;
 }
 
 /* ---------------- Position evolution ---------------- */
@@ -109,7 +119,7 @@ function positionsCard(data, trackChart) {
   const box = el("div.chart");
   card.setBody(box);
   const chart = trackChart(createChart(box, spec()));
-  card.setChart(chart);
+  card.setChart(chart, spec);
   card.setControls([
     driverSelector({
       drivers: data.drivers.map((d) => ({ driver: d.driver, color: d.color })),
@@ -176,7 +186,7 @@ function gapsCard(data, trackChart) {
   const box = el("div.chart");
   card.setBody(box);
   const chart = trackChart(createChart(box, spec()));
-  card.setChart(chart);
+  card.setChart(chart, spec);
 
   card.setControls([
     selectControl({
@@ -259,7 +269,7 @@ function duelCard(data, trackChart) {
   const box = el("div.chart");
   card.setBody(box);
   const chart = trackChart(createChart(box, spec()));
-  card.setChart(chart);
+  card.setChart(chart, spec);
   card.setControls([
     selectControl({
       label: "Piloto A", options: list.map((d) => ({ value: d, label: d })), value: ui.a,
@@ -315,27 +325,47 @@ const MOMENT_LABEL = {
 };
 
 function momentsCard(data) {
-  return el("section.card",
-    el("header.card-head",
-      el("div.head-text",
-        el("h3", {}, "Momentos clave"),
-        el("div.meta",
-          el("span", {}, `${data.events.length} eventos detectados`),
-          el("span", {}, `${data.totalLaps} vueltas`)))),
-    el("div.card-body.flush", dataTable({
-      head: [
-        { label: "Vuelta", sticky: true },
-        { label: "Tipo", align: "left" },
-        { label: "Qué pasó", align: "left" },
+  const clean = (text) => text.replace(/^[^\p{L}\p{N}]+/u, "");
+  return tableCard({
+    id: "key-moments",
+    title: "Momentos clave",
+    filename: "momentos-clave",
+    methodology: {
+      source: "Posiciones por vuelta, vueltas de parada y estado de pista del timing oficial.",
+      filtering: "Se ignoran los cambios de posición durante los ciclos de parada y bajo bandera, que no son adelantamientos.",
+      calculation: "Reglas deterministas: cambios de posición dentro del top 10 con el coche desplazado identificado, paradas que resultan en un cambio de orden, y periodos contiguos de SC, VSC o bandera roja.",
+      assumptions: "Un cambio de posición fuera de una ventana de parada es un adelantamiento en pista.",
+      limitations: "No distingue un adelantamiento de un abandono ni de una penalización cumplida.",
+    },
+    context: () => exportContext(),
+    head: [
+      { label: "Vuelta", sticky: true },
+      { label: "Tipo", align: "left" },
+      { label: "Qué pasó", align: "left" },
+    ],
+    columns: [
+      { label: "Vuelta", width: 0.6 },
+      { label: "Tipo", width: 1.1, align: "left" },
+      { label: "Qué pasó", width: 4, align: "left" },
+    ],
+    rows: data.events.map((e) => [
+      el("td.col-driver", {}, `V${e.lap}`),
+      textCell(MOMENT_LABEL[e.type] || e.type),
+      // The backend prefixes each event with an emoji for its own log; the UI
+      // carries the type in its own column, so strip it here.
+      textCell(clean(e.text)),
+    ]),
+    exportRows: () => data.events.map((e) => ({
+      cells: [
+        { text: `V${e.lap}` },
+        { text: MOMENT_LABEL[e.type] || e.type, mono: false },
+        { text: clean(e.text), mono: false },
       ],
-      rows: data.events.map((e) => [
-        el("td.col-driver", {}, `V${e.lap}`),
-        textCell(MOMENT_LABEL[e.type] || e.type),
-        // The backend prefixes each event with an emoji for its own log; the UI
-        // carries the type in its own column, so strip it here.
-        textCell(e.text.replace(/^[^\p{L}\p{N}]+/u, "")),
-      ]),
     })),
-    el("div.card-note", {},
-      "Detección automática por reglas sobre los datos de vuelta: cambios de posición fuera de los ciclos de parada, paradas que resultan en un cambio de orden y periodos de bandera."));
+    meta: [`${data.events.length} eventos detectados`, `${data.totalLaps} vueltas`],
+    csv: () => data.events.map((e) => ({
+      vuelta: e.lap, tipo: MOMENT_LABEL[e.type] || e.type, descripcion: clean(e.text),
+    })),
+    note: "Detección automática por reglas sobre los datos de vuelta: cambios de posición fuera de los ciclos de parada, paradas que resultan en un cambio de orden y periodos de bandera.",
+  }).node;
 }

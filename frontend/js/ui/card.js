@@ -9,7 +9,7 @@
 
 import { el, mount, clear, dismissable } from "../dom.js";
 import { composeSocial, SOCIAL_FORMATS, downloadCanvas, downloadCSV } from "../export/social.js";
-import { hideTip } from "../charts/engine.js";
+import { hideTip, createChart } from "../charts/engine.js";
 
 export class ChartCard {
   /**
@@ -71,9 +71,56 @@ export class ChartCard {
     return this;
   }
 
-  setChart(chart) {
+  /**
+   * Register the live chart, and optionally the factory that produces its
+   * current spec. The factory is what lets a card be re-rendered somewhere
+   * else — full screen, or offscreen at export resolution — instead of being
+   * limited to the one canvas on the page.
+   */
+  setChart(chart, specFactory) {
     this.chart = chart;
+    if (specFactory) this.specFactory = specFactory;
+    this._buildTools();
     return this;
+  }
+
+  /** A card with no canvas — a table, say — can still export by handing over a
+   *  spec that draws the same content through the chart engine. */
+  setExportSpec(specFactory, { note } = {}) {
+    this.specFactory = specFactory;
+    this.exportNote = note;
+    this._buildTools();
+    return this;
+  }
+
+  /** True when this card can produce an image at all. */
+  get exportable() {
+    return !!(this.chart || this.specFactory);
+  }
+
+  /**
+   * A chart instance suitable for rendering an export. Uses the live one when
+   * there is one; otherwise builds a detached chart the size of the card body,
+   * which is how tables and other DOM content get a real render.
+   */
+  _withExportChart(fn) {
+    if (this.chart) return fn(this.chart);
+    if (!this.specFactory) return null;
+    const width = Math.max(720, this.body.clientWidth || 900);
+    const holder = el("div", {
+      style: {
+        position: "absolute", left: "-100000px", top: "0",
+        width: `${width}px`, pointerEvents: "none",
+      },
+    });
+    document.body.append(holder);
+    const chart = createChart(holder, this.specFactory());
+    try {
+      return fn(chart);
+    } finally {
+      chart.destroy();
+      holder.remove();
+    }
   }
 
   /** Replace the body with arbitrary content (tables, states, custom markup). */
@@ -93,6 +140,13 @@ export class ChartCard {
         onclick: () => openMethodology(this.opts.title, this.opts.methodology),
       }, "ⓘ Método"));
     }
+    if (this.specFactory) {
+      tools.push(el("button.tool-btn", {
+        type: "button",
+        title: "Ver a pantalla completa",
+        onclick: () => this._expand(),
+      }, "⤢ Ampliar"));
+    }
     tools.push(el("button.tool-btn", {
       type: "button",
       title: "Exportar",
@@ -101,17 +155,43 @@ export class ChartCard {
     mount(this.toolsNode, tools);
   }
 
+  /** Full-screen view: the same spec, re-rendered into the space available. */
+  _expand() {
+    if (!this.specFactory) return;
+    hideTip();
+    const host = el("div.chart.expand-chart");
+    const close = () => {
+      chart?.destroy();
+      overlay.remove();
+      document.removeEventListener("keydown", onKey);
+    };
+    const onKey = (event) => { if (event.key === "Escape") close(); };
+    const panel = el("div.panel.expand-panel", { role: "dialog", "aria-modal": "true" },
+      el("header.panel-head",
+        el("h3", {}, this.opts.title || ""),
+        el("div.meta", { style: { marginLeft: "auto", marginRight: "12px" } },
+          (this.meta || []).map((m) => el("span", {}, m))),
+        el("button.close-x", { type: "button", "aria-label": "Cerrar", onclick: close }, "✕")),
+      el("div.panel-body", { style: { padding: "12px" } }, host));
+    const overlay = el("div.overlay", {
+      onclick: (event) => { if (event.target === overlay) close(); },
+    }, panel);
+    document.body.append(overlay);
+    document.addEventListener("keydown", onKey);
+    const chart = createChart(host, this.specFactory());
+  }
+
   _openExport(anchor) {
     hideTip();
     if (this._menu) { this._closeMenu(); return; }
     const items = [];
 
-    const hasChart = () => !!this.chart;
+    const hasChart = () => this.exportable;
     items.push(el("button", {
       type: "button",
       onclick: () => { this._closeMenu(); this._exportPNG(); },
       disabled: !hasChart(),
-    }, "PNG — imagen del gráfico"));
+    }, "PNG — imagen a alta resolución"));
 
     if (this.opts.csv) {
       items.push(el("button", {
@@ -169,8 +249,9 @@ export class ChartCard {
   }
 
   _exportPNG() {
-    if (!this.chart) return;
-    downloadCanvas(this.chart.toPNG(2), `${this._fileBase()}.png`);
+    this._withExportChart((chart) => {
+      downloadCanvas(chart.toPNG(2), `${this._fileBase()}.png`);
+    });
   }
 
   _exportCSV() {
@@ -180,17 +261,18 @@ export class ChartCard {
   }
 
   _exportSocial(format) {
-    if (!this.chart) return;
     const ctx = this.opts.context?.() || {};
-    const canvas = composeSocial(this.chart, {
-      format,
-      title: this.opts.title,
-      subtitle: ctx.subtitle || (this.meta || []).join(" · "),
-      event: ctx.event,
-      session: ctx.session,
-      note: this.opts.socialNote,
+    this._withExportChart((chart) => {
+      const canvas = composeSocial(chart, {
+        format,
+        title: this.opts.title,
+        subtitle: ctx.subtitle || (this.meta || []).join(" · "),
+        event: ctx.event,
+        session: ctx.session,
+        note: this.opts.socialNote,
+      });
+      downloadCanvas(canvas, `${this._fileBase()}-${format.replace(":", "x")}.png`);
     });
-    downloadCanvas(canvas, `${this._fileBase()}-${format.replace(":", "x")}.png`);
   }
 }
 

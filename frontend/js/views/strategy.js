@@ -1,9 +1,12 @@
 /* ==========================================================================
    NEUMÁTICOS / ESTRATEGIA
    --------------------------------------------------------------------------
-   The tyre story of a session in one place: what was fitted and when, what it
-   cost to stop, how the pace decayed with tyre age, and — for a race — what a
-   different plan would have been worth against a model fitted to the real laps.
+   Sub-sections rather than one long scroll: the tyre plan, the real running
+   stints, how pace decays with tyre age, what every stop actually cost, and a
+   lab for asking what a different plan would have been worth.
+
+   The lab only ever publishes a DIFFERENCE. Its model is fitted on lap times
+   demeaned per driver, so an absolute total would be meaningless.
    ========================================================================== */
 
 import { el, mount } from "../dom.js";
@@ -11,67 +14,86 @@ import { api } from "../api.js";
 import { state, exportContext } from "../state.js";
 import { withState } from "../ui/states.js";
 import { chartCard } from "../ui/card.js";
-import { segmented, selectControl, legend } from "../ui/controls.js";
+import { segmented, driverSelector, legend } from "../ui/controls.js";
 import { createChart } from "../charts/engine.js";
 import { stintTimelineSpec } from "../charts/stintTimeline.js";
 import { stintTraceSpec } from "../charts/stintTrace.js";
+import { distributionSpec } from "../charts/distribution.js";
+import { linesSpec } from "../charts/lines.js";
 import { rankingSpec } from "../charts/ranking.js";
-import { linearFit } from "../stats.js";
+import { tableSpec } from "../charts/tableChart.js";
+import { dataTable, driverCell, textCell } from "../ui/table.js";
+import { stats as computeStats, kde as computeKde } from "../stats.js";
 import { tipHtml } from "./pace.js";
-import { DASH, lapTime, delta, num, isNum, compoundColor, compoundLabel, compoundShort, COMPOUND_ORDER } from "../format.js";
+import {
+  DASH, lapTime, delta, num, isNum,
+  compoundColor, compoundLabel, compoundShort, COMPOUND_ORDER,
+} from "../format.js";
 
-/* Practice / qualifying: what was fitted, and how it behaved. */
-export async function renderTyres(target, { trackChart }) {
+export async function renderTyres(target, ctx) {
+  return renderSection(target, ctx, false);
+}
+
+export async function renderStrategy(target, ctx) {
+  return renderSection(target, ctx, true);
+}
+
+async function renderSection(target, { trackChart }, isRace) {
   return withState(target, async () => {
-    const [stints, degradation] = await Promise.all([
+    const [stints, degradation, longruns, pits, sim] = await Promise.all([
       api.stints(state.base),
-      api.degradation(state.base).catch(() => null),
+      api.degradationV2(state.base).catch(() => null),
+      api.longruns(state.base).catch(() => null),
+      isRace ? api.pitAnalysis(state.base).catch(() => null) : Promise.resolve(null),
+      isRace ? api.stratsim(state.base).catch(() => null) : Promise.resolve(null),
     ]);
+
     const root = el("div");
     root.append(el("div.section-head",
       el("div",
-        el("h2", {}, "Neumáticos"),
-        el("p.lede", {}, "Qué compuesto llevaba cada coche en cada momento y cómo se degradó el rendimiento con la vida del neumático.")),
+        el("h2", {}, isRace ? "Estrategia" : "Neumáticos"),
+        el("p.lede", {}, isRace
+          ? "Plan de neumáticos, tandas reales, degradación, coste de cada parada y qué habría pasado con otro plan."
+          : "Qué compuesto llevaba cada coche, cómo rodó cada tanda y cómo se degradó el rendimiento.")),
       el("div.rule")));
-    root.append(strategyCard(stints, null, trackChart).node);
-    if (degradation) root.append(degradationCard(degradation, trackChart).node);
-    return root;
-  }, { steps: ["Descargando tandas", "Calculando degradación"] });
-}
 
-/* Race / sprint: the full strategy picture. */
-export async function renderStrategy(target, { trackChart }) {
-  return withState(target, async () => {
-    const [stints, pitstops, degradation, sim] = await Promise.all([
-      api.stints(state.base),
-      api.pitstops(state.base).catch(() => null),
-      api.degradation(state.base).catch(() => null),
-      api.stratsim(state.base).catch(() => null),
-    ]);
-    const root = el("div");
-    root.append(el("div.section-head",
-      el("div",
-        el("h2", {}, "Estrategia"),
-        el("p.lede", {}, "Plan de neumáticos, coste real de cada parada, degradación observada y qué habría pasado con otra estrategia.")),
-      el("div.rule")));
-    root.append(strategyCard(stints, pitstops, trackChart).node);
-    if (pitstops) root.append(pitstopsCard(pitstops, trackChart).node);
-    if (degradation) root.append(degradationCard(degradation, trackChart).node);
-    if (sim) root.append(simulatorCard(sim));
+    const tabs = [
+      { id: "plan", label: "Estrategia", build: () => strategyCard(stints, trackChart).node },
+      longruns && longruns.stints && longruns.stints.length
+        ? { id: "stints", label: "Tandas", build: () => stintsCard(longruns, trackChart) }
+        : null,
+      degradation
+        ? { id: "deg", label: "Degradación", build: () => degradationCard(degradation, trackChart).node }
+        : null,
+      pits ? { id: "pits", label: "Paradas", build: () => pitAnalysisBlock(pits, trackChart) } : null,
+      sim ? { id: "lab", label: "Strategy Lab", build: () => strategyLab(sim, trackChart) } : null,
+    ].filter(Boolean);
+
+    const body = el("div");
+    const nav = el("div.subtabs", { role: "tablist" }, tabs.map((tab) => el("button", {
+      type: "button", role: "tab", dataset: { tab: tab.id },
+      "aria-selected": String(tab.id === tabs[0].id),
+      onclick: () => select(tab.id),
+    }, tab.label)));
+    root.append(nav, body);
+    select(tabs[0].id);
     return root;
-  }, { steps: ["Descargando tandas y paradas", "Ajustando el modelo de degradación", "Construyendo la vista"] });
+
+    function select(id) {
+      for (const button of nav.children) {
+        button.setAttribute("aria-selected", String(button.dataset.tab === id));
+      }
+      mount(body, tabs.find((t) => t.id === id).build());
+    }
+  }, { steps: ["Descargando tandas y paradas", "Ajustando el modelo", "Construyendo la vista"] });
 }
 
 /* ========================================================================== */
-/* Stint timeline                                                              */
+/* Tyre plan                                                                   */
 /* ========================================================================== */
-function strategyCard(data, pitstops, trackChart) {
+function strategyCard(data, trackChart) {
   const rows = data.drivers.map((d) => ({
-    id: d.driver,
-    label: d.driver,
-    color: d.color,
-    team: d.team,
-    stints: d.stints,
+    id: d.driver, label: d.driver, color: d.color, team: d.team, stints: d.stints,
   }));
   const totalLaps = Math.max(1, ...rows.flatMap((r) => r.stints.map((s) => s.endLap || 0)));
 
@@ -80,11 +102,11 @@ function strategyCard(data, pitstops, trackChart) {
     title: "Plan de neumáticos",
     filename: "estrategia-neumaticos",
     methodology: {
-      source: "Datos de neumáticos del timing oficial de F1 (compuesto, número de tanda, vida del neumático) vía FastF1.",
-      filtering: "Se muestran todas las tandas registradas, incluidas las de una sola vuelta.",
-      calculation: "Cada barra abarca desde la primera hasta la última vuelta de la tanda; el color es el compuesto y la anchura, el número de vueltas.",
+      source: "Datos de neumáticos del timing oficial (compuesto, tanda, vida) vía FastF1.",
+      filtering: "Todas las tandas registradas, incluidas las de una sola vuelta.",
+      calculation: "Cada barra va de la primera a la última vuelta de la tanda; el color es el compuesto y la anchura, las vueltas.",
       assumptions: "El cambio de tanda se toma tal cual lo publica el timing.",
-      limitations: "En libres una tanda puede corresponder a un programa de pruebas y no a una estrategia de carrera.",
+      limitations: "En libres una tanda puede ser un programa de pruebas y no una estrategia.",
     },
     context: () => exportContext(),
     csv: () => data.drivers.flatMap((d) => d.stints.map((s) => ({
@@ -98,299 +120,721 @@ function strategyCard(data, pitstops, trackChart) {
     .filter((c) => rows.some((r) => r.stints.some((s) => String(s.compound).toUpperCase() === c)))
     .map((c) => ({ color: compoundColor(c), label: compoundLabel(c) }))));
 
-  const chart = trackChart(createChart(box, stintTimelineSpec({
-    rows,
-    totalLaps,
+  const spec = () => stintTimelineSpec({
+    rows, totalLaps,
     tooltip: ({ row, stint }) => tipHtml(row.label, compoundColor(stint.compound), [
       ["Compuesto", compoundLabel(stint.compound)],
       ["Vueltas", `${stint.startLap} – ${stint.endLap}`],
       ["Duración", `${stint.laps} vueltas`],
-      ["Tanda", stint.stint ?? DASH],
+      ["Tanda", stint.stint == null ? DASH : stint.stint],
     ]),
-  })));
-  card.setChart(chart);
+  });
+  card.setChart(trackChart(createChart(box, spec())), spec);
   card.setMeta([`${rows.length} pilotos`, `${totalLaps} vueltas`]);
   return card;
 }
 
 /* ========================================================================== */
-/* Pit stops                                                                   */
+/* Stints — trace or distribution                                              */
 /* ========================================================================== */
-function pitstopsCard(data, trackChart) {
+function stintsCard(data, trackChart) {
+  const allDrivers = [...new Set(data.stints.map((s) => s.driver))];
+  const ui = {
+    mode: "trace", pace: "raw", compound: "ALL",
+    drivers: new Set(data.stints.slice(0, 6).map((s) => s.driver)),
+  };
+  const compounds = [...new Set(data.stints.map((s) => s.compound).filter(Boolean))];
+
   const card = chartCard({
-    id: "pitstops",
-    title: "Paradas en boxes",
-    filename: "paradas",
-    methodology: {
-      source: "Tiempos de entrada y salida del pit lane del timing oficial.",
-      filtering: "Se descartan paradas con tránsito fuera del rango 5–180 s (datos incoherentes o paradas bajo bandera roja).",
-      calculation: "Tránsito = tiempo entre la entrada y la salida del pit lane, así que depende de la longitud del carril de cada circuito. La pérdida neta estima lo que cuesta parar frente a seguir en pista, usando un percentil bajo de las paradas observadas para evitar que el tráfico y el Safety Car la inflen.",
-      assumptions: "El ranking por equipo usa la media de sus paradas.",
-      limitations: "El tránsito incluye la conducción por el pit lane, no solo el cambio de ruedas: no es comparable entre circuitos.",
-    },
+    id: "long-runs",
+    title: "Tandas largas",
+    filename: "tandas-largas",
+    methodology: data.methodology,
     context: () => exportContext(),
-    csv: () => data.stops.map((s) => ({
-      piloto: s.driver, equipo: s.team, vuelta: s.lap, transito: s.duration,
-      de: s.fromCompound, a: s.toCompound, posAntes: s.posBefore, posDespues: s.posAfter,
-    })),
+    csv: () => visible().flatMap((s) => pointsFor(s).map((p) => ({
+      piloto: s.driver, equipo: s.team, tanda: s.stint, compuesto: s.compound,
+      vuelta: p.lap, vidaNeumatico: p.age, tiempo: p.seconds,
+      modo: ui.pace === "fuel" ? "corregido por combustible" : "bruto",
+    }))),
   });
 
   const box = el("div.chart");
   card.setBody(box);
-  const chart = trackChart(createChart(box, rankingSpec({
-    rows: data.teams.map((t) => ({
-      id: t.team, label: shortTeam(t.team), team: t.team, color: t.color,
-      value: t.avg, delta: t.best, payload: t,
-    })),
-    axisLabel: "Tránsito medio por el pit lane (s)",
-    format: (v) => `${v.toFixed(1)} s`,
-    deltaFormat: (v) => `mejor ${v.toFixed(1)} s`,
-    tooltip: (row) => tipHtml(row.team, row.color, [
-      ["Media", `${num(row.payload.avg, 1)} s`],
-      ["Mejor", `${num(row.payload.best, 1)} s`],
-      ["Paradas", row.payload.stops],
-    ]),
-  })));
-  card.setChart(chart);
-  card.setMeta([
-    `${data.stops.length} paradas`,
-    isNum(data.netLoss) ? `pérdida neta ≈ ${num(data.netLoss, 1)} s` : "pérdida neta no estimable",
+  const chart = trackChart(createChart(box, spec()));
+  card.setChart(chart, spec);
+  card.setControls([
+    segmented({
+      label: "Vista",
+      options: [{ value: "trace", label: "Trazado" }, { value: "dist", label: "Distribución" }],
+      value: ui.mode,
+      onChange: (v) => { ui.mode = v; chart.update(spec()); },
+    }),
+    segmented({
+      label: "Ritmo",
+      options: [
+        { value: "raw", label: "Bruto", title: "Tiempos observados" },
+        { value: "fuel", label: "Corregido", title: "Estimación modelada sin el efecto del combustible" },
+      ],
+      value: ui.pace,
+      onChange: (v) => { ui.pace = v; chart.update(spec()); },
+    }),
+    compounds.length > 1 ? segmented({
+      label: "Compuesto",
+      options: [{ value: "ALL", label: "Todos" },
+        ...compounds.map((c) => ({ value: c, label: compoundShort(c), title: compoundLabel(c) }))],
+      value: ui.compound,
+      onChange: (v) => { ui.compound = v; chart.update(spec()); },
+    }) : null,
+    driverSelector({
+      drivers: allDrivers.map((d) => {
+        const stint = data.stints.find((s) => s.driver === d);
+        return { driver: d, team: stint && stint.team, color: stint && stint.color, styleIndex: stint && stint.styleIndex };
+      }),
+      selected: [...ui.drivers],
+      onChange: (list) => { ui.drivers = new Set(list); chart.update(spec()); },
+    }),
   ]);
-  card.setNote("Tránsito por el pit lane, no tiempo de cambio de ruedas. La pérdida neta es una estimación derivada, no una medición.");
-  return card;
+
+  return el("div", card.node, stintTable(data));
+
+  function visible() {
+    return data.stints.filter((s) =>
+      (ui.compound === "ALL" || s.compound === ui.compound)
+      && (!ui.drivers.size || ui.drivers.has(s.driver)));
+  }
+  function pointsFor(s) { return ui.pace === "fuel" ? s.pointsFuelCorrected : s.points; }
+  function statsFor(s) { return ui.pace === "fuel" ? s.statsFuelCorrected : s.stats; }
+
+  function spec() {
+    const stints = visible();
+    card.setMeta([
+      `${stints.length} tandas`, `mín. ${data.minLaps} vueltas`,
+      ui.pace === "fuel" ? "corregido (modelado)" : "observado",
+    ]);
+    card.setNote(ui.pace === "fuel"
+      ? `Modelado: se elimina el efecto del combustible suponiendo ${num(data.fuel.coefficient, 3)} s por vuelta de carga (${data.fuel.source}). No es un tiempo observado.`
+      : "Cada punto es una vuelta real. La línea discontinua es la tendencia ajustada; nunca sustituye a los datos.");
+
+    if (!stints.length) {
+      return {
+        height: () => 180,
+        draw(g) {
+          g.frame();
+          g.text("Sin tandas con este filtro", g.width / 2, g.height / 2, { align: "center", color: g.t.text3 });
+        },
+      };
+    }
+
+    if (ui.mode === "dist") {
+      const rows = stints.map((s) => {
+        const pts = pointsFor(s);
+        const values = pts.map((p) => p.seconds);
+        const st = statsFor(s) || computeStats(values);
+        return {
+          id: `${s.driver}-${s.stint}`, label: s.driver,
+          sublabel: `${compoundShort(s.compound)} · ${s.laps} v · deg ${s.degradation != null ? delta(s.degradation, 3) : DASH}`,
+          color: s.color, styleIndex: s.styleIndex, stats: st, kde: computeKde(values),
+          points: pts.map((p) => ({ value: p.seconds, color: s.compoundColor, payload: { ...p, stint: s } })),
+          value: lapTime(st.median),
+        };
+      }).sort((a, b) => a.stats.median - b.stats.median);
+      return distributionSpec({
+        rows,
+        valueLabel: "Tiempo por vuelta en la tanda",
+        format: (v) => lapTime(v, 1),
+        tooltip: (p) => (p.kind === "lap"
+          ? tipHtml(p.row.label, p.row.color, [
+            ["Vuelta", p.point.payload.lap],
+            ["Vida neumático", `${p.point.payload.age}`],
+            ["Tiempo", lapTime(p.point.value)],
+          ], p.row.sublabel)
+          : tipHtml(p.row.label, p.row.color, [
+            ["Mediana", lapTime(p.row.stats.median)],
+            ["Q1–Q3", `${num(p.row.stats.q3 - p.row.stats.q1, 3)} s`],
+            ["Muestras", p.row.stats.n],
+          ], p.row.sublabel)),
+      });
+    }
+
+    return stintTraceSpec({
+      showTrend: true,
+      stints: stints.map((s) => {
+        const pts = pointsFor(s);
+        const ages = pts.map((p) => p.age);
+        const fit = s.degradation != null && ui.pace === "raw"
+          ? { slope: s.degradation, intercept: s.degIntercept }
+          : linearFallback(ages, pts.map((p) => p.seconds));
+        return {
+          id: `${s.driver}-${s.stint}`,
+          label: `${s.driver} ${compoundShort(s.compound)}`,
+          color: s.color, styleIndex: s.styleIndex, compoundColor: s.compoundColor,
+          points: pts.map((p) => ({ x: p.age, value: p.seconds, payload: { ...p, stint: s } })),
+          trend: fit ? {
+            from: { x: Math.min(...ages), value: fit.intercept + fit.slope * Math.min(...ages) },
+            to: { x: Math.max(...ages), value: fit.intercept + fit.slope * Math.max(...ages) },
+          } : null,
+        };
+      }),
+      xLabel: "Vida del neumático (vueltas)",
+      yLabel: "Tiempo por vuelta",
+      format: (v) => lapTime(v, 1),
+      xFormat: (v) => String(Math.round(v)),
+      tooltip: ({ point }) => {
+        const s = point.payload.stint;
+        return tipHtml(`${s.driver} · tanda ${s.stint}`, s.color, [
+          ["Vuelta", point.payload.lap],
+          ["Vida neumático", `${point.payload.age}`],
+          ["Tiempo", lapTime(point.value)],
+          ["Compuesto", compoundLabel(s.compound)],
+          ["Degradación", s.degradation != null ? `${delta(s.degradation, 3)} s/vuelta` : DASH],
+          ["Muestras", s.laps],
+        ], ui.pace === "fuel" ? "Corregido por combustible (modelado)" : null);
+      },
+    });
+  }
+}
+
+function stintTable(data) {
+  const head = ["Piloto", "Equipo", "Comp.", "Vueltas", "Vida", "Mediana", "Media", "Q1–Q3", "Deg. s/v", "n"]
+    .map((label, i) => ({ label, sticky: i === 0, align: i <= 2 ? "left" : "right" }));
+  const rows = data.stints.map((s) => [
+    driverCell(s.driver, { color: s.color }),
+    textCell(s.team),
+    el("td", { style: { textAlign: "left" } }, compoundPill(s.compound)),
+    `${s.startLap}–${s.endLap}`,
+    `${num(s.ageStart, 0)}–${num(s.ageEnd, 0)}`,
+    lapTime(s.stats && s.stats.median),
+    lapTime(s.stats && s.stats.mean),
+    num(s.stats && s.stats.iqr, 3),
+    s.degradation == null ? el("td.none", {}, DASH) : delta(s.degradation, 3),
+    String(s.laps),
+  ]);
+
+  const card = chartCard({
+    id: "stint-detail",
+    title: "Detalle de tandas",
+    filename: "detalle-tandas",
+    methodology: data.methodology,
+    context: () => exportContext(),
+    csv: () => data.stints.map((s) => ({
+      piloto: s.driver, equipo: s.team, compuesto: s.compound,
+      inicio: s.startLap, fin: s.endLap, vueltas: s.laps,
+      vidaInicio: s.ageStart, vidaFin: s.ageEnd,
+      mediana: s.stats && s.stats.median, media: s.stats && s.stats.mean,
+      iqr: s.stats && s.stats.iqr,
+      degradacion: s.degradation, muestrasAjuste: s.degSamples,
+    })),
+  });
+  card.setBody(dataTable({ head, rows }));
+  card.setMeta([`${data.stints.length} tandas`, `mín. ${data.minLaps} vueltas limpias`]);
+  card.setExportSpec(() => tableSpec({
+    columns: head.map((h, i) => ({ label: h.label, align: i <= 2 ? "left" : "right", width: i === 0 ? 1.1 : 1 })),
+    rows: data.stints.map((s) => ({
+      accent: s.color,
+      cells: [
+        { text: s.driver, bold: true },
+        { text: s.team || DASH, mono: false, dim: true },
+        { text: compoundShort(s.compound) || DASH, pill: compoundColor(s.compound) },
+        { text: `${s.startLap}–${s.endLap}` },
+        { text: `${num(s.ageStart, 0)}–${num(s.ageEnd, 0)}` },
+        { text: lapTime(s.stats && s.stats.median) },
+        { text: lapTime(s.stats && s.stats.mean) },
+        { text: num(s.stats && s.stats.iqr, 3) },
+        { text: s.degradation == null ? DASH : delta(s.degradation, 3) },
+        { text: String(s.laps) },
+      ],
+    })),
+    note: "Detalle de tandas · RLO·TELEMETRY",
+  }));
+  return card.node;
+}
+
+function compoundPill(compound) {
+  if (!compound) return el("span.none", {}, DASH);
+  return el("span.compound-pill", {
+    style: { background: compoundColor(compound) }, title: compoundLabel(compound),
+  }, compoundShort(compound));
+}
+
+function linearFallback(xs, ys) {
+  const n = xs.length;
+  if (n < 4) return null;
+  const sx = xs.reduce((a, b) => a + b, 0);
+  const sy = ys.reduce((a, b) => a + b, 0);
+  const sxx = xs.reduce((a, b) => a + b * b, 0);
+  const sxy = xs.reduce((a, x, i) => a + x * ys[i], 0);
+  const denom = n * sxx - sx * sx;
+  if (!denom) return null;
+  const slope = (n * sxy - sx * sy) / denom;
+  return { slope, intercept: (sy - slope * sx) / n };
 }
 
 /* ========================================================================== */
-/* Degradation                                                                 */
+/* Degradation — raw or fuel corrected                                         */
 /* ========================================================================== */
 function degradationCard(data, trackChart) {
-  const ui = { group: "compound" };
-  const compounds = Object.keys(data.compounds || {});
+  const ui = { mode: "raw" };
+  const compounds = Object.keys(data.compounds);
 
   const card = chartCard({
     id: "degradation",
     title: "Degradación por vida del neumático",
     filename: "degradacion",
-    methodology: {
-      source: "Tiempos por vuelta y vida del neumático del timing oficial.",
-      filtering: "Solo vueltas marcadas como precisas por FastF1 y con compuesto y vida de neumático conocidos.",
-      calculation: "Cada punto es una vuelta real. La línea es una regresión por mínimos cuadrados sobre (vida del neumático, tiempo por vuelta) y solo se dibuja con 4 muestras o más.",
-      assumptions: "Se asume que la vida del neumático publicada refleja las vueltas realmente hechas con ese juego.",
-      limitations: "Degradación y carga de combustible actúan a la vez y no pueden separarse solo con estos datos; en carrera el coche se aligera mientras el neumático envejece, lo que puede anular una pendiente positiva.",
-    },
+    methodology: data.methodology,
     context: () => exportContext(),
-    csv: () => Object.entries(data.compounds).flatMap(([compound, group]) =>
-      group.points.map((p) => ({ compuesto: compound, piloto: p.driver, vidaNeumatico: p.life, tiempo: p.seconds }))),
+    csv: () => Object.values(data.compounds).flatMap((g) => g.points.map((p) => ({
+      compuesto: g.compound, piloto: p.driver, vuelta: p.lap,
+      vidaNeumatico: p.age, bruto: p.raw, corregido: p.corrected,
+    }))),
   });
 
   const box = el("div.chart");
-  card.setBody(box, legend(compounds.map((c) => ({ color: compoundColor(c), label: compoundLabel(c), round: true }))));
+  card.setBody(box, legend(compounds.map((c) => ({
+    color: compoundColor(c), label: compoundLabel(c), round: true,
+  }))));
   const chart = trackChart(createChart(box, spec()));
-  card.setChart(chart);
+  card.setChart(chart, spec);
   card.setControls([
     segmented({
-      label: "Agrupar por",
-      options: [{ value: "compound", label: "Compuesto" }, { value: "driver", label: "Piloto" }],
-      value: ui.group,
-      onChange: (v) => { ui.group = v; chart.update(spec()); },
+      label: "Ritmo",
+      options: [
+        { value: "raw", label: "Bruto", title: "Tiempos observados" },
+        { value: "corrected", label: "Corregido combustible", title: "Estimación modelada" },
+      ],
+      value: ui.mode,
+      onChange: (v) => { ui.mode = v; chart.update(spec()); },
     }),
   ]);
   return card;
 
   function spec() {
-    const groups = [];
-    if (ui.group === "compound") {
-      for (const [compound, group] of Object.entries(data.compounds)) {
-        groups.push({
-          id: compound,
-          label: compoundShort(compound),
-          color: compoundColor(compound),
-          compoundColor: compoundColor(compound),
-          points: group.points.map((p) => ({ x: p.life, value: p.seconds, payload: { ...p, compound } })),
-        });
-      }
-    } else {
-      const byDriver = new Map();
-      for (const [compound, group] of Object.entries(data.compounds)) {
-        for (const p of group.points) {
-          const bucket = byDriver.get(p.driver) || {
-            id: p.driver, label: p.driver,
-            color: data.driverColors?.[p.driver] || "#9aa0a6",
-            compoundColor: null, points: [],
-          };
-          bucket.points.push({ x: p.life, value: p.seconds, payload: { ...p, compound }, compound });
-          byDriver.set(p.driver, bucket);
-        }
-      }
-      groups.push(...byDriver.values());
-    }
-
-    for (const group of groups) {
-      const fit = linearFit(group.points.map((p) => p.x), group.points.map((p) => p.value), 4);
-      if (fit) {
-        const xs = group.points.map((p) => p.x);
-        const lo = Math.min(...xs);
-        const hi = Math.max(...xs);
-        group.trend = {
-          from: { x: lo, value: fit.intercept + fit.slope * lo },
-          to: { x: hi, value: fit.intercept + fit.slope * hi },
-        };
-        group.slope = fit.slope;
-      }
-    }
+    const key = ui.mode;
+    const groups = compounds.map((c) => {
+      const g = data.compounds[c];
+      const fit = g[key];
+      const points = g.points
+        .filter((p) => p[key] != null)
+        .map((p) => ({ x: p.age, value: p[key], payload: { ...p, compound: c } }));
+      const ages = points.map((p) => p.x);
+      return {
+        id: c, label: compoundShort(c), color: g.color, compoundColor: g.color,
+        points, slope: fit.slope, n: fit.n,
+        trend: fit.slope != null && ages.length ? {
+          from: { x: Math.min(...ages), value: fit.intercept + fit.slope * Math.min(...ages) },
+          to: { x: Math.max(...ages), value: fit.intercept + fit.slope * Math.max(...ages) },
+        } : null,
+      };
+    });
 
     card.setMeta([
-      `${groups.length} series`,
-      `${groups.reduce((a, gr) => a + gr.points.length, 0)} vueltas`,
-      "regresión con 4+ muestras",
+      `${groups.length} compuestos`,
+      `${groups.reduce((a, g) => a + g.points.length, 0)} vueltas`,
+      ...groups.map((g) => `${g.label} ${g.slope != null ? delta(g.slope, 3) : DASH} s/v (n=${g.n})`),
     ]);
+    card.setNote(ui.mode === "corrected"
+      ? `Modelado: se resta ${num(data.fuel.coefficient, 3)} s por cada vuelta que quedaba (${data.fuel.source}). Sin esta corrección el coche aligerándose puede enmascarar la degradación real y hacer que la pendiente parezca negativa.`
+      : "Ritmo observado. En carrera el coche se aligera mientras el neumático envejece, así que una pendiente plana o negativa no significa que no haya degradación: compárala con la versión corregida.");
 
     return stintTraceSpec({
       showTrend: true,
-      // Each group here is every driver's laps on that compound, not one
-      // continuous run, so joining the dots would draw a meaningless zig-zag.
       connect: false,
       stints: groups,
       xLabel: "Vida del neumático (vueltas)",
-      yLabel: "Tiempo por vuelta",
+      yLabel: ui.mode === "corrected" ? "Tiempo corregido por combustible" : "Tiempo por vuelta",
       format: (v) => lapTime(v, 1),
       xFormat: (v) => String(Math.round(v)),
-      tooltip: ({ stint, point }) => tipHtml(
-        ui.group === "compound" ? compoundLabel(point.payload.compound) : point.payload.driver,
-        stint.color,
-        [
-          ["Piloto", point.payload.driver],
-          ["Vida neumático", `${Math.round(point.x)} vueltas`],
-          ["Tiempo", lapTime(point.value)],
-          ["Compuesto", compoundLabel(point.payload.compound)],
-          ["Pendiente", stint.slope != null ? `${delta(stint.slope, 3)} s/vuelta` : DASH],
-        ]),
+      tooltip: ({ stint, point }) => tipHtml(compoundLabel(point.payload.compound), stint.color, [
+        ["Piloto", point.payload.driver],
+        ["Vuelta", point.payload.lap],
+        ["Vida neumático", `${Math.round(point.x)} vueltas`],
+        ["Tiempo", lapTime(point.value)],
+        ["Pendiente", stint.slope != null ? `${delta(stint.slope, 3)} s/vuelta` : DASH],
+        ["Muestras", stint.n],
+      ], ui.mode === "corrected" ? "Corregido por combustible (modelado)" : null),
     });
   }
 }
 
 /* ========================================================================== */
-/* Strategy simulator                                                          */
+/* Pit analysis                                                                */
 /* ========================================================================== */
-function simulatorCard(model) {
-  const compounds = Object.keys(model.compounds);
-  const drivers = model.strategies;
-  let driver = drivers[0]?.driver;
-  let plan = clonePlan(drivers[0]);
+function pitAnalysisBlock(data, trackChart) {
+  const wrap = el("div");
 
-  const body = el("div.card-body");
-  const card = el("section.card",
-    el("header.card-head",
-      el("div.head-text",
-        el("h3", {}, "Simulador de estrategia"),
-        el("div.meta",
-          el("span", {}, `${model.laps} vueltas`),
-          el("span", {}, `parada ≈ ${num(model.pitLoss, 1)} s`),
-          el("span", {}, `combustible ${num(model.fuelPerLap, 3)} s/vuelta`)))),
-    el("div.card-controls",
-      selectControl({
-        label: "Comparar contra",
-        options: drivers.map((d) => ({ value: d.driver, label: `${d.driver}${d.position ? ` · P${d.position}` : ""}` })),
-        value: driver,
-        onChange: (value) => {
-          driver = value;
-          plan = clonePlan(drivers.find((d) => d.driver === value));
-          render();
-        },
+  const rankCard = chartCard({
+    id: "pit-teams",
+    title: "Tránsito por el pit lane, por equipo",
+    filename: "paradas-equipos",
+    methodology: data.methodology,
+    context: () => exportContext(),
+    csv: () => data.teams.map((t) => ({
+      equipo: t.team, paradas: t.stops, mediana: t.median, mejor: t.best, media: t.mean,
+    })),
+  });
+  const rankBox = el("div.chart");
+  rankCard.setBody(rankBox);
+  const rankSpec = () => rankingSpec({
+    rows: data.teams.map((t) => ({
+      id: t.team, label: shortTeam(t.team), team: t.team, color: t.color,
+      value: t.median, delta: t.best, payload: t,
+    })),
+    axisLabel: "Tránsito mediano por el pit lane (s)",
+    format: (v) => `${v.toFixed(1)} s`,
+    deltaFormat: (v) => `mejor ${v.toFixed(1)} s`,
+    tooltip: (row) => tipHtml(row.team, row.color, [
+      ["Mediana", `${num(row.payload.median, 1)} s`],
+      ["Mejor", `${num(row.payload.best, 1)} s`],
+      ["Media", `${num(row.payload.mean, 1)} s`],
+      ["Paradas", row.payload.stops],
+    ]),
+  });
+  rankCard.setChart(trackChart(createChart(rankBox, rankSpec())), rankSpec);
+  rankCard.setMeta([`${data.stops.length} paradas`, `${data.teams.length} equipos`]);
+  rankCard.setNote(data.unavailable.stationary);
+  wrap.append(rankCard.node);
+
+  const head = ["Vuelta", "Piloto", "Tránsito", "Coste neto", "Cambio", "Pos.", "Hueco al salir"]
+    .map((label, i) => ({ label, sticky: i === 0, align: i === 1 || i === 4 ? "left" : "right" }));
+  const rows = data.stops.map((s) => [
+    el("td.col-driver", {}, `V${s.lap}`),
+    driverCell(s.driver, { color: s.color, team: s.team, sticky: false }),
+    isNum(s.transit) ? `${s.transit.toFixed(1)} s` : el("td.none", {}, DASH),
+    isNum(s.netLoss) ? `${s.netLoss.toFixed(1)} s` : el("td.none", {}, DASH),
+    el("td", { style: { textAlign: "left" } },
+      compoundPill(s.fromCompound),
+      el("span", { style: { margin: "0 4px", color: "var(--text-3)" } }, "→"),
+      compoundPill(s.toCompound)),
+    el("td", {}, `${s.posBefore ? `P${s.posBefore}` : DASH} → ${s.posAfter ? `P${s.posAfter}` : DASH}`),
+    isNum(s.rejoinGapAhead) ? `${s.rejoinGapAhead.toFixed(1)} s` : el("td.none", {}, DASH),
+  ]);
+  const stopsCard = chartCard({
+    id: "pit-stops",
+    title: "Todas las paradas",
+    filename: "paradas",
+    methodology: data.methodology,
+    context: () => exportContext(),
+    csv: () => data.stops.map((s) => ({
+      vuelta: s.lap, piloto: s.driver, equipo: s.team, transito: s.transit,
+      costeNeto: s.netLoss, de: s.fromCompound, a: s.toCompound,
+      vidaAlParar: s.tyreAgeAtStop, posAntes: s.posBefore, posDespues: s.posAfter,
+      huecoAlSalir: s.rejoinGapAhead,
+    })),
+  });
+  stopsCard.setBody(dataTable({ head, rows }));
+  stopsCard.setMeta([`${data.stops.length} paradas`, "tránsito, coste y reincorporación"]);
+  stopsCard.setExportSpec(() => tableSpec({
+    columns: [
+      { label: "Vuelta", width: 0.7 }, { label: "Piloto", width: 1.1, align: "left" },
+      { label: "Tránsito" }, { label: "Coste neto" }, { label: "Cambio", align: "left" },
+      { label: "Pos." }, { label: "Hueco" },
+    ],
+    rows: data.stops.map((s) => ({
+      accent: s.color,
+      cells: [
+        { text: `V${s.lap}` }, { text: s.driver, bold: true },
+        { text: isNum(s.transit) ? `${s.transit.toFixed(1)} s` : DASH },
+        { text: isNum(s.netLoss) ? `${s.netLoss.toFixed(1)} s` : DASH, dim: !isNum(s.netLoss) },
+        { text: `${s.fromCompoundShort || "?"}→${s.toCompoundShort || "?"}`, mono: false },
+        { text: `${s.posBefore ? "P" + s.posBefore : DASH}→${s.posAfter ? "P" + s.posAfter : DASH}` },
+        { text: isNum(s.rejoinGapAhead) ? `${s.rejoinGapAhead.toFixed(1)} s` : DASH, dim: !isNum(s.rejoinGapAhead) },
+      ],
+    })),
+    note: "Paradas · RLO·TELEMETRY",
+  }));
+  stopsCard.setNote("Coste neto = vuelta de entrada + vuelta de salida menos dos vueltas al ritmo del propio piloto. Bajo Safety Car el coste real es mucho menor que el estimado aquí.");
+  wrap.append(stopsCard.node);
+
+  if (data.duels.length) {
+    const dHead = ["Vuelta", "Piloto", "Rival", "Paró en", "Resultado", "Margen"]
+      .map((label, i) => ({ label, sticky: i === 0, align: i >= 1 && i <= 4 ? "left" : "right" }));
+    const dRows = data.duels.map((d) => [
+      el("td.col-driver", {}, `V${d.stopLap}`),
+      driverCell(d.driver, { color: d.color, sticky: false }),
+      textCell(d.rival),
+      el("td", { style: { textAlign: "left" } }, `V${d.rivalStopLap}`),
+      textCell(d.outcome),
+      el("td", { class: d.gained > 0 ? "best" : d.gained < 0 ? "none" : "" },
+        `${d.gained > 0 ? "+" : ""}${d.gained}`),
+    ]);
+    const duelCard = chartCard({
+      id: "pit-duels",
+      title: "Undercut y overcut",
+      filename: "undercut-overcut",
+      methodology: {
+        source: "Posiciones por vuelta y vueltas de parada del timing oficial.",
+        filtering: "Solo pares de coches que iban en posiciones consecutivas justo antes de la primera de las dos paradas: sin eso no estaban peleando entre sí.",
+        calculation: "Se compara el margen en posiciones antes de la primera parada con el margen dos vueltas después de la segunda. Si el orden se invierte a favor del que paró antes es un undercut; si se invierte a favor del que paró después, un overcut.",
+        assumptions: "Dos vueltas bastan para que el coche que sale de boxes esté a ritmo normal.",
+        limitations: "No distingue un undercut real de un adelantamiento en pista o del abandono del rival dentro de la ventana.",
+      },
+      context: () => exportContext(),
+      csv: () => data.duels.map((d) => ({
+        piloto: d.driver, rival: d.rival, paradaPiloto: d.stopLap, paradaRival: d.rivalStopLap,
+        posAntes: d.posBefore, rivalAntes: d.rivalPosBefore,
+        posDespues: d.posAfter, rivalDespues: d.rivalPosAfter,
+        margenGanado: d.gained, resultado: d.outcome,
       })),
-    body,
-    el("div.card-note", {},
-      "Modelo ajustado con las vueltas limpias reales de esta carrera: desplazamiento y degradación por compuesto más el efecto del combustible. "
-      + "El ajuste es relativo al ritmo de cada piloto, así que el modelo no predice un tiempo total de carrera: solo compara dos estrategias para el mismo coche. "
-      + "No incluye tráfico, Safety Car ni adelantamientos."));
-
-  render();
-  return card;
-
-  function clonePlan(strategy) {
-    if (!strategy) return [];
-    return strategy.stints.map((s) => ({ compound: s.compound, laps: s.laps }));
+    });
+    duelCard.setBody(dataTable({ head: dHead, rows: dRows }));
+    duelCard.setMeta([`${data.duels.length} duelos detectados`]);
+    duelCard.setExportSpec(() => tableSpec({
+      columns: [
+        { label: "Vuelta", width: 0.7 }, { label: "Piloto", align: "left" },
+        { label: "Rival", align: "left" }, { label: "Paró en", width: 0.8 },
+        { label: "Resultado", width: 1.8, align: "left" }, { label: "Margen", width: 0.8 },
+      ],
+      rows: data.duels.map((d) => ({
+        accent: d.color,
+        cells: [
+          { text: `V${d.stopLap}` }, { text: d.driver, bold: true }, { text: d.rival },
+          { text: `V${d.rivalStopLap}` },
+          { text: d.outcome, mono: false },
+          { text: `${d.gained > 0 ? "+" : ""}${d.gained}` },
+        ],
+      })),
+      note: "Undercut y overcut · RLO·TELEMETRY",
+    }));
+    duelCard.setNote("Margen = posiciones ganadas o perdidas respecto al rival entre el momento de parar y dos vueltas después de que el rival parase.");
+    wrap.append(duelCard.node);
   }
 
-  function totalFor(stints) {
-    // Sum the modelled lap times of every stint, plus a pit loss per change.
-    let total = 0;
-    let lap = 0;
-    for (const stint of stints) {
-      const spec = model.compounds[stint.compound];
-      if (!spec) return null;
-      for (let i = 0; i < stint.laps; i++) {
-        lap += 1;
-        total += spec.offset + spec.slope * (i + 1) + model.fuelPerLap * lap;
-      }
-    }
-    return total + model.pitLoss * Math.max(0, stints.length - 1);
-  }
-
-  function render() {
-    const real = drivers.find((d) => d.driver === driver);
-    const realPlan = clonePlan(real);
-    const realTotal = totalFor(realPlan);
-    const planLaps = plan.reduce((a, s) => a + s.laps, 0);
-    const planTotal = planLaps === model.laps ? totalFor(plan) : null;
-    // The model is fitted on lap times demeaned per driver, so a total has no
-    // absolute meaning — only the difference between two strategies for the
-    // same car does. That difference is the only number published.
-    const diff = planTotal != null && realTotal != null ? planTotal - realTotal : null;
-
-    mount(body,
-      el("div", { style: { display: "flex", flexDirection: "column", gap: "var(--s-3)" } },
-        el("div.micro", {}, `Estrategia real de ${driver}`),
-        el("div.chip-row", realPlan.map((s) => el("span.chip", { "aria-pressed": "true" },
-          el("span.swatch", { style: { background: compoundColor(s.compound) } }),
-          `${compoundShort(s.compound)} · ${s.laps} v`))),
-
-        el("div.micro", { style: { marginTop: "var(--s-2)" } }, "Estrategia alternativa"),
-        el("div", { style: { display: "flex", flexWrap: "wrap", gap: "var(--s-2)" } },
-          plan.map((stint, index) => el("div", {
-            style: {
-              display: "flex", gap: "6px", alignItems: "center", padding: "6px",
-              border: "1px solid var(--border)", borderRadius: "var(--r-sm)", background: "var(--surface-2)",
-            },
-          },
-            el("select", {
-              onchange: (e) => { stint.compound = e.target.value; render(); },
-            }, compounds.map((c) => el("option", { value: c, selected: c === stint.compound }, compoundShort(c)))),
-            el("input", {
-              type: "number", min: "1", max: String(model.laps), value: String(stint.laps),
-              style: { width: "62px", background: "var(--surface-3)", border: "1px solid var(--border)", borderRadius: "3px", padding: "4px" },
-              onchange: (e) => { stint.laps = Math.max(1, Number(e.target.value) || 1); render(); },
-            }),
-            el("span.micro", {}, "vueltas"),
-            plan.length > 1 ? el("button.tool-btn", {
-              type: "button",
-              onclick: () => { plan.splice(index, 1); render(); },
-            }, "✕") : null)),
-          el("button.btn.btn-ghost", {
-            type: "button",
-            onclick: () => { plan.push({ compound: compounds[0], laps: 10 }); render(); },
-          }, "+ tanda")),
-
-        planTotal == null
-          ? el("div.notice", el("span.dot"),
-            el("div", {}, `La estrategia alternativa debe sumar exactamente ${model.laps} vueltas para poder compararla. Ahora suma ${planLaps}.`))
-          : el("div.kpi-grid", { style: { marginBottom: 0 } },
-            el("div.kpi",
-              el("div.label", {}, "Paradas"),
-              el("div.value", {}, `${realPlan.length - 1} → ${plan.length - 1}`),
-              el("div.note", {}, "real → alternativa")),
-            el("div.kpi", { style: { borderLeftColor: diff <= 0 ? "var(--good)" : "var(--bad)" } },
-              el("div.label", {},
-                Math.abs(diff) < 0.05 ? "Sin diferencia" : (diff < 0 ? "Tiempo ganado" : "Tiempo perdido")),
-              el("div.value", {}, `${diff >= 0 ? "+" : "−"}${Math.abs(diff).toFixed(1)} s`),
-              el("span.badge-derived", {}, "modelado")),
-            el("div.kpi",
-              el("div.label", {}, "Vueltas"),
-              el("div.value", {}, String(planLaps)),
-              el("div.note", {}, `de ${model.laps}`)))));
-  }
+  return wrap;
 }
 
 function shortTeam(name) {
   return String(name || "").replace(/ F1 Team$/i, "").replace(/^Scuderia /i, "").slice(0, 14);
+}
+
+/* ========================================================================== */
+/* Strategy Lab                                                                */
+/* ========================================================================== */
+function strategyLab(model, trackChart) {
+  const compounds = Object.keys(model.compounds);
+  const drivers = model.strategies;
+  const ui = { driver: drivers[0] && drivers[0].driver, pitLoss: model.pitLoss, plan: null };
+  resetPlan();
+
+  const editor = el("div.stint-editor");
+  const verdict = el("div.verdict");
+  const chartBox = el("div.chart");
+  const realRow = el("div.chip-row");
+
+  const card = chartCard({
+    id: "strategy-lab",
+    title: "Strategy Lab",
+    filename: "strategy-lab",
+    methodology: {
+      source: "Vueltas limpias reales de esta carrera (FastF1).",
+      filtering: "Se ajusta sobre vueltas precisas fuera de los ciclos de parada, demediadas por piloto para quitar el ritmo base del coche.",
+      calculation: `Ajuste conjunto por mínimos cuadrados: tiempo = desplazamiento(compuesto) + degradación(compuesto) × vida + combustible × vuelta. Coste de parada estimado en ${num(model.pitLoss, 1)} s a partir de las paradas reales, y editable. El resultado es el delta acumulado entre las dos estrategias, vuelta a vuelta.`,
+      assumptions: "El modelo es RELATIVO al ritmo de cada piloto, así que solo compara dos estrategias para el mismo coche. No predice un tiempo total de carrera.",
+      limitations: "No incluye tráfico, Safety Car, adelantamientos ni el límite real de vueltas de un juego de neumáticos. Un plan agresivo puede parecer más rápido aquí y ser imposible en pista.",
+    },
+    context: () => exportContext(),
+    csv: () => cumulative().map((v, i) => ({ vuelta: i + 1, deltaAcumulado: v })),
+  });
+
+  card.setControls([
+    segmented({
+      label: "Comparar contra",
+      options: drivers.slice(0, 8).map((d) => ({
+        value: d.driver, label: `${d.driver}${d.position ? ` P${d.position}` : ""}`,
+      })),
+      value: ui.driver,
+      onChange: (v) => { ui.driver = v; resetPlan(); render(); },
+    }),
+  ]);
+
+  card.setBody(
+    el("div", { style: { display: "flex", flexDirection: "column", gap: "var(--s-4)" } },
+      el("div",
+        el("div.micro", { style: { marginBottom: "var(--s-2)" } }, "Estrategia real"),
+        realRow),
+      el("div",
+        el("div.micro", { style: { marginBottom: "var(--s-2)" } }, "Tu estrategia alternativa"),
+        editor,
+        el("div", {
+          style: {
+            display: "flex", gap: "var(--s-2)", marginTop: "var(--s-2)",
+            flexWrap: "wrap", alignItems: "center",
+          },
+        },
+          el("button.btn.btn-ghost", { type: "button", onclick: addStop }, "+ parada"),
+          el("button.btn.btn-ghost", { type: "button", onclick: removeStop }, "− parada"),
+          el("label", {
+            style: { display: "flex", gap: "6px", alignItems: "center", marginLeft: "auto" },
+          },
+            el("span.micro", {}, "Coste de parada"),
+            el("input", {
+              type: "number", step: "0.5", min: "10", max: "45", value: String(ui.pitLoss),
+              style: {
+                width: "70px", background: "var(--surface-3)",
+                border: "1px solid var(--border)", borderRadius: "3px", padding: "4px",
+              },
+              onchange: (e) => {
+                const v = parseFloat(e.target.value);
+                if (v >= 10 && v <= 45) { ui.pitLoss = v; render(); }
+              },
+            }),
+            el("span.micro", {}, "s")))),
+      verdict,
+      chartBox));
+
+  const chart = trackChart(createChart(chartBox, deltaSpec()));
+  card.setChart(chart, deltaSpec);
+  render();
+  return card.node;
+
+  function realPlan() {
+    const strategy = drivers.find((d) => d.driver === ui.driver) || drivers[0];
+    return ((strategy && strategy.stints) || []).map((s) => ({
+      compound: s.compound in model.compounds ? s.compound : compounds[0],
+      endLap: s.endLap,
+    }));
+  }
+
+  function resetPlan() {
+    ui.plan = realPlan().map((s) => ({ ...s }));
+  }
+
+  /* Modelled lap times for a plan, plus the laps it stops on. Editing by END
+     LAP is what keeps a plan always covering the whole race — asking for a
+     count of laps per stint lets it drift out of sync with the distance. */
+  function profile(plan) {
+    const rel = [];
+    const stopLaps = [];
+    let lap = 1;
+    plan.forEach((stint, i) => {
+      const end = i === plan.length - 1
+        ? model.laps
+        : Math.min(stint.endLap, model.laps - (plan.length - 1 - i));
+      const spec = model.compounds[stint.compound] || { offset: 0, slope: 0.05 };
+      for (let life = 1; lap <= end; lap++, life++) {
+        rel.push(spec.offset + spec.slope * life + model.fuelPerLap * lap);
+      }
+      if (i < plan.length - 1) stopLaps.push(end);
+    });
+    while (rel.length < model.laps) rel.push(rel.length ? rel[rel.length - 1] : 0);
+    return { rel, stopLaps };
+  }
+
+  function cumulative() {
+    const real = profile(realPlan());
+    const alt = profile(ui.plan);
+    let cum = 0;
+    const out = [];
+    for (let lap = 1; lap <= model.laps; lap++) {
+      cum += alt.rel[lap - 1] - real.rel[lap - 1];
+      if (alt.stopLaps.includes(lap)) cum += ui.pitLoss;
+      if (real.stopLaps.includes(lap)) cum -= ui.pitLoss;
+      out.push(+cum.toFixed(3));
+    }
+    return out;
+  }
+
+  function breakdown() {
+    const real = profile(realPlan());
+    const alt = profile(ui.plan);
+    const pace = alt.rel.reduce((a, v, i) => a + (v - real.rel[i]), 0);
+    const pit = (alt.stopLaps.length - real.stopLaps.length) * ui.pitLoss;
+    return { pace, pit, total: pace + pit, stops: alt.stopLaps.length, realStops: real.stopLaps.length };
+  }
+
+  function addStop() {
+    if (ui.plan.length >= 4) return;
+    const previousEnd = ui.plan.length > 1 ? ui.plan[ui.plan.length - 2].endLap : 1;
+    const mid = Math.floor((previousEnd + model.laps) / 2);
+    if (mid <= previousEnd + 1) return;
+    ui.plan[ui.plan.length - 1].endLap = mid;
+    ui.plan.push({ compound: compounds[0], endLap: model.laps });
+    render();
+  }
+
+  function removeStop() {
+    if (ui.plan.length <= 2) return;
+    ui.plan.splice(ui.plan.length - 2, 1);
+    ui.plan[ui.plan.length - 1].endLap = model.laps;
+    render();
+  }
+
+  function render() {
+    const real = realPlan();
+    mount(realRow, real.map((s, i) => {
+      const from = i === 0 ? 1 : real[i - 1].endLap + 1;
+      return el("span.chip", { "aria-pressed": "true" },
+        el("span.swatch", { style: { background: compoundColor(s.compound) } }),
+        `${compoundShort(s.compound)} · V${from}–${s.endLap}`);
+    }));
+
+    mount(editor, ui.plan.map((stint, i) => {
+      const isLast = i === ui.plan.length - 1;
+      const min = i === 0 ? 2 : ui.plan[i - 1].endLap + 1;
+      const max = model.laps - (ui.plan.length - 1 - i);
+      return el("div.stint-row",
+        el("span.idx", { style: { borderLeftColor: compoundColor(stint.compound) } }, `Tanda ${i + 1}`),
+        el("select", {
+          onchange: (e) => { stint.compound = e.target.value; render(); },
+        }, compounds.map((c) => el("option", { value: c, selected: c === stint.compound }, compoundLabel(c)))),
+        el("span.micro", {}, "hasta la vuelta"),
+        el("input", {
+          type: "number", value: String(isLast ? model.laps : stint.endLap),
+          min: String(min), max: String(max), disabled: isLast,
+          onchange: (e) => {
+            const v = Math.max(min, Math.min(max, Number(e.target.value) || min));
+            stint.endLap = v;
+            for (let j = i + 1; j < ui.plan.length - 1; j++) {
+              if (ui.plan[j].endLap <= ui.plan[j - 1].endLap) {
+                ui.plan[j].endLap = ui.plan[j - 1].endLap + 1;
+              }
+            }
+            render();
+          },
+        }));
+    }));
+
+    const b = breakdown();
+    const final = b.total;
+    verdict.className = `verdict ${final < -0.05 ? "good" : final > 0.05 ? "bad" : ""}`;
+    mount(verdict,
+      el("div", {},
+        el("b", {}, `${final > 0 ? "+" : "−"}${Math.abs(final).toFixed(1)} s`),
+        " · ",
+        final < -0.05 ? "tu estrategia habría sido más rápida"
+          : final > 0.05 ? "tu estrategia habría sido más lenta"
+            : "prácticamente empate"),
+      el("div.filter-summary", { style: { marginTop: "var(--s-2)" } },
+        el("span", {}, ["ritmo: ", el("b", {}, `${b.pace > 0 ? "+" : "−"}${Math.abs(b.pace).toFixed(1)} s`)]),
+        el("span", {}, ["paradas: ", el("b", {}, `${b.pit > 0 ? "+" : "−"}${Math.abs(b.pit).toFixed(1)} s`)]),
+        el("span", {}, `${b.stops} vs ${b.realStops} paradas`),
+        el("span", {}, `coste ${ui.pitLoss} s`)),
+      el("span.badge-derived", { style: { marginTop: "var(--s-2)", display: "inline-block" } }, "modelado"));
+
+    chart.update(deltaSpec());
+    card.setMeta([
+      `${model.laps} vueltas`,
+      `parada ${ui.pitLoss} s`,
+      ...compounds.map((c) => `${compoundShort(c)} ${delta(model.compounds[c].slope, 3)} s/v`),
+    ]);
+  }
+
+  function deltaSpec() {
+    const values = cumulative();
+    const final = values[values.length - 1];
+    return linesSpec({
+      series: [{
+        id: "delta", label: "Δ acumulado", highlight: true,
+        color: final <= 0 ? "#46c46a" : "#e2544a",
+        points: values.map((y, i) => ({ x: i + 1, y })),
+      }],
+      yLabel: "Δ acumulado vs estrategia real (s)",
+      xLabel: "Vuelta",
+      yFormat: (v) => `${v > 0 ? "+" : ""}${v.toFixed(0)}`,
+      xFormat: (v) => String(Math.round(v)),
+      zeroLine: true,
+      tooltip: ({ x }) => tipHtml(`Vuelta ${x}`, final <= 0 ? "#46c46a" : "#e2544a", [
+        ["Δ acumulado", `${values[x - 1] > 0 ? "+" : ""}${num(values[x - 1], 2)} s`],
+        ["Interpretación", values[x - 1] < 0 ? "tu plan va ganando" : "tu plan va perdiendo"],
+      ], "Modelado"),
+    });
+  }
 }

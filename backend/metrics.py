@@ -504,6 +504,52 @@ def full_throttle_share(tel: pd.DataFrame) -> dict | None:
     }
 
 
+def smooth(x, window):
+    """Centred moving average, length-preserving, edge-padded."""
+    arr = np.asarray(x, dtype=float)
+    if len(arr) < window or window < 2:
+        return arr
+    pad = window // 2
+    return np.convolve(np.pad(arr, pad, mode="edge"), np.ones(window) / window, mode="valid")[:len(arr)]
+
+
+def derived_accelerations(tel: pd.DataFrame) -> dict | None:
+    """Longitudinal and lateral acceleration in g, derived from the public feed.
+
+    Neither is transmitted: longitudinal comes from differentiating speed once,
+    lateral from the curvature of the logged racing line. Position is noisy and
+    gets differentiated twice for curvature, so the trace is smoothed before and
+    after — without it the noise dominates and produces impossible values (real
+    F1 peaks around 5-5.5 g). Longitudinal only gets a light 3-sample smooth,
+    because speed is a clean channel and heavier smoothing would flatten the
+    short braking peaks that are the interesting part.
+
+    These are ESTIMATES. They are consistent between drivers of the same
+    session, which is what makes a comparison meaningful, but they are not the
+    values on the team's own telemetry.
+    """
+    if tel is None or tel.empty or "Speed" not in tel or "Time" not in tel:
+        return None
+    t = tel["Time"].dt.total_seconds().to_numpy(dtype=float)
+    v = tel["Speed"].to_numpy(dtype=float) / 3.6
+    if t.size < 12:
+        return None
+    a_long = np.gradient(v, t, edge_order=1) / 9.81
+    a_long = np.clip(smooth(a_long, 3), -6, 6)
+
+    if "X" not in tel or "Y" not in tel or "Distance" not in tel:
+        return {"aLong": a_long, "aLat": None}
+    dist = tel["Distance"].to_numpy(dtype=float)
+    xs = smooth(tel["X"].to_numpy(dtype=float), 7)
+    ys = smooth(tel["Y"].to_numpy(dtype=float), 7)
+    heading = np.unwrap(np.arctan2(np.gradient(ys), np.gradient(xs)))
+    step = np.gradient(dist)
+    curvature = np.gradient(heading) / np.where(step == 0, np.nan, step)
+    a_lat = np.nan_to_num(v ** 2 * curvature / 9.81)
+    a_lat = np.clip(smooth(a_lat, 7), -6, 6)
+    return {"aLong": a_long, "aLat": a_lat}
+
+
 def resample_by_distance(tel: pd.DataFrame, grid_fraction: np.ndarray) -> dict | None:
     """Put one lap's channels on a shared normalised-distance grid.
 
@@ -626,5 +672,6 @@ __all__ = [
     "lap_frame", "clean_laps", "dist_stats", "kde", "linear_slope", "lap_payload",
     "ideal_lap", "detect_stints", "fuel_coefficient", "fuel_correct_stint",
     "full_throttle_share", "resample_by_distance", "mini_sector_dominance",
+    "smooth", "derived_accelerations",
     "team_aggregate", "order_by_results", "format_gap",
 ]

@@ -96,7 +96,7 @@ function paceDistributionCard(data, trackChart) {
   card.setBody(chartBox, legendRow(available));
 
   const chart = trackChart(createChart(chartBox, buildSpec()));
-  card.setChart(chart);
+  card.setChart(chart, buildSpec);
 
   card.setControls([
     segmented({
@@ -340,7 +340,7 @@ function consistencyCard(data, trackChart) {
   ]));
 
   const chart = trackChart(createChart(box, spec()));
-  card.setChart(chart);
+  card.setChart(chart, spec);
   card.setControls([
     segmented({
       label: "Vista",
@@ -442,7 +442,7 @@ function progressionCard(data, trackChart) {
   ]));
 
   const chart = trackChart(createChart(box, spec()));
-  card.setChart(chart);
+  card.setChart(chart, spec);
 
   card.setControls([
     segmented({
@@ -575,7 +575,7 @@ async function loadTruePace(slot, trackChart) {
   ]);
   card.setNote("Estimación modelada: no es un tiempo que nadie haya marcado. Sirve para comparar coches, no para leer un crono.");
 
-  const chart = trackChart(createChart(box, rankingSpec({
+  const truePaceSpec = () =>rankingSpec({
     rows: data.drivers.map((d) => ({
       id: d.driver, label: d.driver, team: d.team, color: d.color,
       value: d.truePace, delta: d.gap, payload: d,
@@ -589,8 +589,9 @@ async function loadTruePace(slot, trackChart) {
       ["Diferencia al mejor", delta(row.payload.gap)],
       ["Vueltas usadas", row.payload.laps],
     ], "Métrica modelada"),
-  })));
-  card.setChart(chart);
+  });
+  const chart = trackChart(createChart(box, truePaceSpec()));
+  card.setChart(chart, truePaceSpec);
   mount(slot,
     el("div.section-head", el("div", el("h2", {}, "Ritmo real de carrera")), el("div.rule")),
     card.node);
@@ -644,7 +645,7 @@ function longRunCard(data, trackChart) {
   const box = el("div.chart");
   card.setBody(box);
   const chart = trackChart(createChart(box, spec()));
-  card.setChart(chart);
+  card.setChart(chart, spec);
 
   card.setControls([
     segmented({
