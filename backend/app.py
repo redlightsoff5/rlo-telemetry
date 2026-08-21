@@ -127,11 +127,31 @@ def index():
     # Version the entry points so a deploy can never be served half-old. The
     # ES modules they pull in are covered by the no-cache header below, which
     # makes the browser revalidate each one (a cheap 304 when unchanged).
+    # Serve the whole asset tree from a per-deploy path prefix.
+    #
+    # A Cache-Control header is not enough on its own: the CDN in front of the
+    # custom domain rewrites the origin's "no-cache" into its own browser TTL,
+    # so a visitor can hold stale modules for hours after a deploy and end up
+    # running new markup against old code. A changed URL cannot hit a stale
+    # entry, and because ES module imports resolve relatively, versioning the
+    # entry point moves the entire graph with it — no build step needed.
     v = _asset_version()
     for asset in ("css/tokens.css", "css/base.css", "css/components.css"):
-        html = html.replace(f'href="{asset}"', f'href="{asset}?v={v}"')
-    html = html.replace('src="js/main.js"', f'src="js/main.js?v={v}"')
+        html = html.replace(f'href="{asset}"', f'href="/v/{v}/{asset}"')
+    html = html.replace('src="js/main.js"', f'src="/v/{v}/js/main.js"')
     return _revalidate(app.response_class(html, mimetype="text/html"))
+
+
+@app.route("/v/<ver>/<path:filename>")
+def versioned_files(ver, filename):
+    """Assets under a per-deploy prefix.
+
+    The prefix already guarantees freshness, so these can be cached hard and
+    for a long time — a new deploy simply asks for different URLs.
+    """
+    resp = send_from_directory(FRONTEND_DIR, filename)
+    resp.headers["Cache-Control"] = "public, max-age=31536000, immutable"
+    return resp
 
 
 @app.route("/<path:filename>")
