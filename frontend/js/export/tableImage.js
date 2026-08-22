@@ -170,6 +170,13 @@ function plateMark(ctx, rect, t, font) {
   ctx.restore();
 }
 
+/* The mark needs its own line at the foot of the plate. Drawn at the plate's
+   bottom edge without one, it lands on top of the last row of the table —
+   which on a table sized to fill its plate is every table. The band is bought
+   before the rows are laid out, the same way the chart engine buys one before
+   it sets its margins. */
+const MARK_BAND = 1.25;   // multiples of the font size
+
 /**
  * Draw a table into a rectangle. Pure rendering: the caller has already decided
  * the font size and which columns and rows this image carries.
@@ -184,6 +191,10 @@ function drawTable(ctx, rect, { head, rows, units, font, t, fill = true }) {
 
   const headH = font * HEAD_H;
   const padX = font * PAD_X;
+  const markBand = font * MARK_BAND;
+  // Everything below lays out inside the rectangle MINUS the mark's band, so
+  // the signature has somewhere to go that is not on top of a driver's name.
+  rect = { ...rect, h: Math.max(headH, rect.h - markBand) };
   let heights = rowLineCounts(head, rows, units, font, rect.w, t)
     .map((lines) => rowHeightFor(lines, font));
 
@@ -272,7 +283,7 @@ function drawTable(ctx, rect, { head, rows, units, font, t, fill = true }) {
     y += rowH;
   });
 
-  plateMark(ctx, rect, t, font);
+  plateMark(ctx, { ...rect, h: rect.h + markBand }, t, font);
 }
 
 /**
@@ -306,7 +317,8 @@ export function tableImages(opts) {
   const inner = { w: probe.plate.w - inset * 2, h: probe.plate.h - inset * 2 };
 
   const totalUnits = units.reduce((a, b) => a + b, 0);
-  let font = Math.min(maxFont, inner.w / totalUnits, inner.h / (rows.length * ROW_H + HEAD_H));
+  let font = Math.min(maxFont, inner.w / totalUnits,
+                      inner.h / (rows.length * ROW_H + HEAD_H + MARK_BAND));
   font = Math.min(maxFont, Math.max(font, minFont));
 
   // Every column, every time. A table is split by ROWS or not at all: the
@@ -320,7 +332,7 @@ export function tableImages(opts) {
   // taller than a lap time, and pretending otherwise overflows the plate.
   const heights = rowLineCounts(head, rows, units, font, inner.w, t)
     .map((lines) => rowHeightFor(lines, font));
-  const slices = splitRows(heights, inner.h - font * HEAD_H);
+  const slices = splitRows(heights, inner.h - font * (HEAD_H + MARK_BAND));
 
   // The split is settled; now take back the type size it bought. Rows spread
   // evenly across pages, so a page usually carries fewer rows than the
@@ -330,7 +342,7 @@ export function tableImages(opts) {
   font = Math.max(widthFloor, Math.min(
     maxFont,
     inner.w / totalUnits,
-    inner.h / (perPage * tallest + HEAD_H),
+    inner.h / (perPage * tallest + HEAD_H + MARK_BAND),
   ));
 
   const pages = [];
@@ -347,7 +359,7 @@ export function tableImages(opts) {
     // A short table gets a short plate. The panel is a frame around the data,
     // not a room the data is left standing in.
     const messageH = opts.message ? font * 4.9 : 0;
-    const contentH = font * HEAD_H
+    const contentH = font * (HEAD_H + MARK_BAND)
       + heights.slice(page.from, page.to).reduce((a, h) => a + h, 0)
       + messageH + inset * 2;
     const frame = brandFrame(canvas, {
@@ -402,8 +414,9 @@ function fullImage(opts, head, rows, units, t) {
   const inset = Math.round(W * 0.008);
   const usable = W - Math.round(W * 0.055) * 2 - inset * 2;
   const font = Math.min(BASE_FONT, usable / totalUnits);
-  const tableH = font * HEAD_H + rowLineCounts(head, rows, units, font, usable, t)
-    .reduce((a, lines) => a + rowHeightFor(lines, font), 0);
+  const tableH = font * (HEAD_H + MARK_BAND)
+    + rowLineCounts(head, rows, units, font, usable, t)
+      .reduce((a, lines) => a + rowHeightFor(lines, font), 0);
 
   // The frame's furniture scales with the canvas it is drawn on, so the height
   // is settled by measuring it rather than by estimating it.
