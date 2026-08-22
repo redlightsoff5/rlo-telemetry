@@ -12,5 +12,9 @@ __pycache__/
 # Editor / tool local state
 .claude/settings.local.json
 
-# Export artefacts generated for review, not source.
+# Images generated to review or to evidence a build. Always regenerate these
+# from the current tree — a committed screenshot is a screenshot that will be
+# out of date the next time the renderer changes, and stale evidence is worse
+# than none.
 export-review/
+audit-evidence/
