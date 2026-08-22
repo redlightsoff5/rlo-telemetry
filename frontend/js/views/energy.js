@@ -29,6 +29,7 @@ import { chartCard, openPanel } from "../ui/card.js";
 import { dataTable } from "../ui/table.js";
 import { segmented, legend, searchableMulti, groupByTeam } from "../ui/controls.js";
 import { createChart } from "../charts/engine.js";
+import { composeSocial } from "../export/social.js";
 import { energyTraceSpec, stateColor, STATE_COLORS } from "../charts/energyTrace.js";
 import { waterfallSpec } from "../charts/waterfall.js";
 import { trackMapSpec } from "../charts/trackmap.js";
@@ -266,10 +267,43 @@ function traceCard(data, drivers, ui, rerender, trackChart) {
     csv: () => traceCsv(drivers),
   });
 
+  // A social card is a different picture, not the same one squeezed.
+  //
+  // On screen this chart carries up to five panels and there is room for all of
+  // them. Composed into a 16:9 plate each panel ends up 40 px high, the traces
+  // flatten into bands and the axes thin themselves down to one label. So the
+  // share image gets the two panels the story is actually about — the store and
+  // the MGU-K — at a height where they read.
+  card.setSocialLayout((format, frame) => {
+    const reduced = energyTraceSpec({
+      ...buildTraceOpts(data, drivers, ui),
+      panels: buildTraceOpts(data, drivers, ui).panels.slice(0, 2),
+    });
+    return withDetachedChart(reduced, (chart) => composeSocial(chart, frame));
+  });
+
   const host = el("div.chart");
   card.setBody(host);
   card.setChart(trackChart(createChart(host, spec())), spec);
   return card.node;
+}
+
+/** Build a chart offscreen, render from it, throw it away. */
+function withDetachedChart(spec, fn) {
+  const holder = el("div", {
+    style: {
+      position: "absolute", left: "-100000px", top: "0",
+      width: "1200px", pointerEvents: "none",
+    },
+  });
+  document.body.append(holder);
+  const chart = createChart(holder, spec);
+  try {
+    return fn(chart);
+  } finally {
+    chart.destroy();
+    holder.remove();
+  }
 }
 
 function buildTraceOpts(data, drivers, ui) {

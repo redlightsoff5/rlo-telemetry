@@ -110,10 +110,33 @@ export function energyTraceSpec(opts) {
 
         const domain = panel.domain || panelDomain(panel, series);
         const yScale = scaleLinear(domain, [bottom, top]);
-        const tickValues = panel.ticks || ticks(domain[0], domain[1], 4, { maxCount: 5 });
-        for (const t of tickValues) {
+        const wanted = panel.ticks || ticks(domain[0], domain[1], 4, { maxCount: 5 });
+
+        // Thin the ticks to what the panel is actually tall enough to show.
+        //
+        // This chart stacks up to five panels, and a social card renders it
+        // into a 16:9 plate — so each panel can end up 40 px high while its
+        // scale still wants five labels. Five labels in 40 px is not a scale,
+        // it is a smudge. Whichever ones cannot be drawn a line-height apart
+        // are dropped, outermost values kept, so what survives is readable and
+        // still says where the axis starts and ends.
+        const minGap = g.s(TYPE.tick) * 1.35;
+        const ordered = [...wanted].sort((a, b) => yScale(a) - yScale(b));
+        const tickValues = [];
+        let lastY = -Infinity;
+        for (const t of ordered) {
           const ty = yScale(t);
           if (ty < top - 0.5 || ty > bottom + 0.5) continue;
+          if (ty - lastY < minGap) continue;
+          tickValues.push(t);
+          lastY = ty;
+        }
+        // A panel too short for even two labels still gets one, so the reader
+        // is never looking at an unlabelled band.
+        if (!tickValues.length && ordered.length) tickValues.push(ordered[0]);
+
+        for (const t of tickValues) {
+          const ty = yScale(t);
           g.line(p.x0, ty, p.x1, ty, { color: g.t.grid });
           g.text(panel.format ? panel.format(t) : String(t), p.x0 - g.s(8), ty, {
             size: TYPE.tick, mono: true, color: g.t.text2, align: "right",
