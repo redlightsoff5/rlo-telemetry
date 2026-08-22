@@ -1898,8 +1898,16 @@ _ENERGY_CTX: OrderedDict[tuple, object] = OrderedDict()
 _ENERGY_CTX_MAX = 4
 
 
-def _energy_context(ctx, drivers=None):
-    """The session's energy model, built once and re-used."""
+def _energy_context(ctx):
+    """The session's energy model, built once and re-used.
+
+    Every team is calibrated, always, even when the request only asks about two
+    cars. The context is shared between the detail, ranking and race endpoints
+    and keyed only by the session, so building a two-driver context first would
+    leave the ranking endpoint reading a model in which twenty cars have no
+    calibration at all — and it would do it silently, because an uncalibrated
+    car still produces numbers, just worse ones.
+    """
     key = (ctx["year"], ctx["round"], ctx["code"],
            ENERGY_MODEL_VERSION, REGULATION_VERSION)
     hit = _ENERGY_CTX.get(key)
@@ -1912,7 +1920,7 @@ def _energy_context(ctx, drivers=None):
 
     built = prepare_session(
         ctx["session"], ctx["year"], ctx["round"], ctx["code"],
-        ctx["meta"].get("event"), load_session_fn=loader, drivers=drivers)
+        ctx["meta"].get("event"), load_session_fn=loader)
     _ENERGY_CTX[key] = built
     _ENERGY_CTX.move_to_end(key)
     while len(_ENERGY_CTX) > _ENERGY_CTX_MAX:
@@ -1964,7 +1972,7 @@ def energy_detail():
             return None, err
         session, df = ctx["session"], ctx["df"]
         picks = _energy_picks(df)
-        model = _energy_context(ctx, [a for a, _ in picks])
+        model = _energy_context(ctx)
         if model.regulation.version == "unsupported":
             return None, api_error(
                 "El modelo energético cubre el reglamento de 2026. "
@@ -2127,7 +2135,7 @@ def energy_race():
             return None, api_error(
                 "La evolución por vuelta sólo tiene sentido en carrera o sprint.", 400)
         picks = _energy_picks(df, limit=4)
-        model = _energy_context(ctx, [a for a, _ in picks])
+        model = _energy_context(ctx)
         if model.regulation.version == "unsupported":
             return None, api_error("El modelo energético cubre el reglamento de 2026.", 404)
 
