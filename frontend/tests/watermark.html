@@ -1,0 +1,80 @@
+<!doctype html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>RLO·TELEMETRY — conformidad de marca de agua</title>
+<link rel="stylesheet" href="/css/tokens.css">
+<link rel="stylesheet" href="/css/base.css">
+<link rel="stylesheet" href="/css/components.css">
+<style>
+  body { padding: 28px; max-width: 1100px; margin: 0 auto; }
+  h1 { font-size: 22px; margin: 0 0 4px; }
+  .lede { color: var(--text-2); max-width: 70ch; margin: 0 0 20px; }
+  table.wm { border-collapse: collapse; width: 100%; font-variant-numeric: tabular-nums; }
+  table.wm th, table.wm td { border-bottom: 1px solid var(--border); padding: 7px 10px; text-align: left; font-size: 13px; }
+  table.wm th { color: var(--text-2); font-weight: 700; text-transform: uppercase; letter-spacing: .05em; font-size: 11px; }
+  td.ok { color: #52E252; }
+  td.bad { color: #e8302a; font-weight: 700; }
+  td.skip { color: var(--text-3); }
+  .verdict { font-size: 20px; font-weight: 800; padding: 14px 18px; border-radius: 8px; margin: 20px 0; }
+  .verdict.pass { background: rgba(82,226,82,.12); color: #52E252; border: 1px solid rgba(82,226,82,.4); }
+  .verdict.fail { background: rgba(232,48,42,.12); color: #ff6b66; border: 1px solid rgba(232,48,42,.4); }
+  .why { color: var(--text-3); font-size: 11px; }
+</style>
+</head>
+<body>
+<h1>Conformidad de marca de agua</h1>
+<p class="lede">
+  Cada tipo de componente, por cada salida que produce. Una celda pasa cuando
+  <code>@RedLightsOff5</code> se dibujó de verdad en ese lienzo, con una opacidad
+  dentro del rango, o cuando el nodo de firma existe y es visible para los
+  componentes que no producen lienzo. No se inspecciona el código: se lee lo que
+  se pintó.
+</p>
+<div id="out">Ejecutando…</div>
+
+<script type="module">
+import { run } from "./watermark.js";
+
+const result = run();
+window.__watermarkResult = result;
+
+const out = document.getElementById("out");
+const table = document.createElement("table");
+table.className = "wm";
+const head = document.createElement("tr");
+head.innerHTML = "<th>Componente</th>" + result.columns.map((c) => `<th>${c}</th>`).join("");
+table.append(head);
+for (const row of result.results) {
+  const tr = document.createElement("tr");
+  const cells = result.columns.map((c) => {
+    const cell = row.cells[c] || {};
+    const cls = cell.skipped ? "skip" : cell.pass ? "ok" : "bad";
+    const mark = cell.skipped ? "—" : cell.pass ? "PASS" : "FAIL";
+    return `<td class="${cls}">${mark}<div class="why">${cell.why || ""}</div></td>`;
+  }).join("");
+  tr.innerHTML = `<td><b>${row.name}</b></td>${cells}`;
+  table.append(tr);
+}
+out.replaceChildren(table);
+
+const verdict = document.createElement("div");
+verdict.className = `verdict ${result.pass ? "pass" : "fail"}`;
+verdict.textContent = result.pass
+  ? `PASS · ${result.results.length} componentes × ${result.columns.length} salidas, todo firmado`
+  : `FAIL · ${result.failures.length} sin firma`;
+out.prepend(verdict);
+
+if (!result.pass) {
+  const list = document.createElement("ul");
+  for (const f of result.failures) {
+    const li = document.createElement("li");
+    li.textContent = f;
+    list.append(li);
+  }
+  out.append(list);
+}
+</script>
+</body>
+</html>

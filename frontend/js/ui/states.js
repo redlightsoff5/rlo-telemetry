@@ -4,19 +4,27 @@
  * shows fifteen empty boxes, and it never shows a raw HTTP status. */
 
 import { el } from "../dom.js";
+import { WATERMARK_HANDLE } from "../charts/engine.js";
+
+/* An empty or failed analysis is still something a reader can screenshot, so it
+   is signed like everything else. Inside a ChartCard the card's own signature
+   already covers it and CSS hides this one, so the mark never appears twice. */
+const sign = () => el("div.state-sign", {}, WATERMARK_HANDLE);
 
 export function emptyState(headline, detail, action) {
   return el("div.state",
     el("div.headline", {}, headline),
     detail ? el("div.detail", {}, detail) : null,
-    action || null);
+    action || null,
+    sign());
 }
 
 export function errorState(message, retry) {
   return el("div.state.error",
     el("div.headline", {}, "No se pudo cargar este análisis"),
     el("div.detail", {}, humanise(message)),
-    retry ? el("button.btn.btn-ghost", { type: "button", onclick: retry }, "Reintentar") : null);
+    retry ? el("button.btn.btn-ghost", { type: "button", onclick: retry }, "Reintentar") : null,
+    sign());
 }
 
 /** Turn whatever came back into something a human can act on. */

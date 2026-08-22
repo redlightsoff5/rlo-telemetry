@@ -12,7 +12,7 @@ import {
   composeSocial, composeSplit, chartPNG, SOCIAL_FORMATS, downloadCanvas, downloadCanvases, downloadCSV,
 } from "../export/social.js";
 import { tableImages } from "../export/tableImage.js";
-import { hideTip, createChart } from "../charts/engine.js";
+import { hideTip, createChart, WATERMARK_HANDLE } from "../charts/engine.js";
 
 export class ChartCard {
   /**
@@ -37,11 +37,13 @@ export class ChartCard {
     this.body = el("div.card-body");
     this.noteNode = el("div.card-note");
 
-    // Charts carry the signature on their canvas; a card whose body is a table
-    // or a block of text has no canvas, so it gets one in the footer. Applied
-    // here rather than by each view, so nothing can ship unsigned.
-    this.signNode = el("div.card-sign.hidden", {},
-      el("span.handle", {}, "@RedLightsOff5"));
+    // Charts carry the signature on their canvas; a card whose body is a table,
+    // a block of text or an empty state has no canvas, so it gets one in the
+    // footer. It starts VISIBLE and is switched off by `setChart`, which is the
+    // only thing that can put a signed canvas in the body — so the default for
+    // anything else is signed, and a view has to do nothing to be correct.
+    this.signNode = el("div.card-sign", {},
+      el("span.handle", {}, WATERMARK_HANDLE));
 
     this.node = el("section.card", { dataset: { card: opts.id || "" } },
       el("header.card-head",
@@ -154,7 +156,6 @@ export class ChartCard {
    */
   setTableExport(factory) {
     this.tableFactory = factory;
-    this.signNode.classList.toggle("hidden", !!this.chart);
     this._buildTools();
     return this;
   }

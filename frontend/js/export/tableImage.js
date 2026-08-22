@@ -13,7 +13,7 @@
    no image is ever a list of anonymous numbers.
    ========================================================================== */
 
-import { theme } from "../charts/engine.js";
+import { theme, WATERMARK_HANDLE } from "../charts/engine.js";
 import { readable, getContrastText } from "../format.js";
 import { SOCIAL_FORMATS, brandFrame, createExportCanvas } from "./social.js";
 
@@ -151,6 +151,26 @@ function splitRows(heights, available) {
 }
 
 /**
+ * The quiet mark inside a table's plate.
+ *
+ * A table image already carries the handle in the frame's footer, so this is
+ * the same arrangement the charts use: bottom LEFT of the plate, handle only,
+ * so the two never stack in one corner. It is drawn by the table renderer
+ * rather than by the callers, for the same reason the chart engine draws its
+ * own — so a new table cannot ship unsigned.
+ */
+function plateMark(ctx, rect, t, font) {
+  ctx.save();
+  ctx.globalAlpha = 0.16;
+  ctx.font = `800 ${Math.round(font * 0.72)}px ${t.font}`;
+  ctx.fillStyle = t.text;
+  ctx.textAlign = "left";
+  ctx.textBaseline = "bottom";
+  ctx.fillText(WATERMARK_HANDLE, rect.x, rect.y + rect.h);
+  ctx.restore();
+}
+
+/**
  * Draw a table into a rectangle. Pure rendering: the caller has already decided
  * the font size and which columns and rows this image carries.
  */
@@ -251,6 +271,8 @@ function drawTable(ctx, rect, { head, rows, units, font, t, fill = true }) {
 
     y += rowH;
   });
+
+  plateMark(ctx, rect, t, font);
 }
 
 /**

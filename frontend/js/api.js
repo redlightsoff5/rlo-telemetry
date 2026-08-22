@@ -93,6 +93,11 @@ export const api = {
   longruns: (base, minLaps) => get(`/api/v2/longruns?${base}${minLaps ? `&minLaps=${minLaps}` : ""}`),
   lapsCatalogue: (base) => get(`/api/v2/laps?${base}`),
   lapCompare: (base, drivers) => get(`/api/v2/lapcompare?${base}&drivers=${encodeURIComponent(drivers)}`),
+  energy: (base, drivers) =>
+    get(`/api/v2/energy?${base}${drivers ? `&drivers=${encodeURIComponent(drivers)}` : ""}`),
+  energyRanking: (base) => get(`/api/v2/energyranking?${base}`),
+  energyRace: (base, drivers, laps) =>
+    get(`/api/v2/energyrace?${base}${drivers ? `&drivers=${encodeURIComponent(drivers)}` : ""}${laps ? `&laps=${laps}` : ""}`),
   dominance: (base, drivers, threshold) =>
     get(`/api/v2/dominance?${base}&drivers=${encodeURIComponent(drivers)}${threshold != null ? `&threshold=${threshold}` : ""}`),
 

@@ -72,3 +72,59 @@ siguiente a una clasificación o una carrera.
 **Para cerrarla.** Envolver también `lap_frame` en el mismo `except`. Es un
 cambio de una línea; está sin hacer porque las iteraciones en las que apareció
 tenían el alcance cerrado a otra cosa.
+
+---
+
+## TD-03 · El reparto instantáneo ICE / MGU-K no está identificado
+
+**Observado.** El modelo energético estima la potencia del MGU-K como el residuo
+de lo que el ICE no explica, y el mapa del ICE está casi **confundido** con el
+área resistiva efectiva: un coche con más resistencia y un motor más eficiente
+produce la misma traza de velocidad que uno con menos de las dos cosas.
+
+**Medido el 2026-08-22.** Ajustando el área **por piloto** en el GP de Hungría
+2026 salen **1,01 m² para NOR y 1,45 m² para PIA** — compañeros de equipo, mismo
+coche, un 44 % de diferencia. Ajustando **por equipo** en Zandvoort los dos
+coches caen dentro del 2–10 % en diez de once equipos.
+
+**Consecuencia.** La energía **desplegada** queda a ±24–29 %, mientras que la
+**recuperada** queda a ±11–12 % porque la limita el reglamento y no los
+supuestos. El nivel absoluto del SoC no queda determinado en una vuelta de
+clasificación.
+
+**No es un fallo silencioso.** El parámetro se llama `cda_eff` y nunca «CdA», la
+banda se publica por vuelta, el SoC se dibuja a trazos cuando sólo es relativo,
+y una calibración que no se identifica baja la confianza. Ver
+`docs/MODELO_ENERGETICO.md` § C y § G.
+
+**Para cerrarla.** Haría falta una fuente independiente del reparto: potencia de
+la unidad de potencia publicada por la FIA, un canal de par, o telemetría de
+equipo. Con el feed público actual no se puede, y ampliar el modelo sin esa
+fuente sólo produciría números más precisos, no más ciertos.
+
+---
+
+## TD-04 · La calibración energética de Hungría 2026 no generaliza
+
+**Observado.** En el GP de Hungría 2026 el área resistiva efectiva ajustada sale
+implausiblemente grande (1,4–2,0 m², frente a 0,85–1,15 en Zandvoort), la
+simulación libre de NOR diverge 37,6 km/h de RMSE, y en varios equipos el
+residual de validación es 3–8 veces el de ajuste.
+
+**Dónde.** `backend/energy.py::calibrate_team`, aplicado a las vueltas de
+carrera de esa prueba.
+
+**Por qué se sospecha.** Las vueltas de carrera de Hungría están gestionadas
+—tráfico, cuidado de neumáticos, levantamientos— y el cierre energético las
+satisface inflando la resistencia en vez de reconociendo que el piloto estaba
+ahorrando. La densidad del aire (31 °C, 980 hPa) explica un 8 %, no un 70 %.
+
+**No es un fallo silencioso.** La validación cruzada lo detecta, `identified`
+vuelve `False`, la confianza de esas vueltas baja a LOW y el informe lo dice.
+
+**Para cerrarla.** Probablemente hay que seleccionar mejor las vueltas de
+calibración —excluir las que el detector de lift & coast marca como gestionadas,
+o exigir un ritmo dentro de un margen de la mejor vuelta limpia del piloto— y
+volver a medir la dispersión entre compañeros. **No tocado a propósito** en esta
+iteración: cambiar el criterio de selección sin un plan de validación propio
+movería todos los números energéticos a la vez.

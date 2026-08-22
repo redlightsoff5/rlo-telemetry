@@ -64,6 +64,16 @@ from metrics import (
     team_aggregate,
 )
 
+from energy import (
+    ENERGY_MODEL_VERSION,
+    ENERGY_THRESHOLDS,
+    STATE_LABELS,
+    analyse_driver_lap,
+    methodology as energy_methodology,
+    prepare_session,
+)
+from regulatory_energy import REGULATION_VERSION, regulation_card
+
 bp = Blueprint("v2", __name__, url_prefix="/api/v2")
 
 # The telemetry workspace compares as many cars as the session has. 22 is the
@@ -1869,3 +1879,310 @@ def _sector_bounds(session, tel, lap_distance):
         return marks
     except Exception:  # noqa: BLE001
         return []
+
+
+# --------------------------------------------------------------------------- #
+# 10. Energy & ERS — estimated 2026 energy management
+#
+# The whole section runs off ONE model evaluation per session, driver and lap.
+# `energy.prepare_session` resolves the regulation, calibrates every team and
+# builds every deployment baseline once; each lap analysis then reads from that.
+# Recomputing it per chart would cost a FastF1 telemetry assembly per chart,
+# which is the expensive call in the entire application.
+#
+# The cache key carries the model version AND the regulation version, so
+# changing either invalidates every stored payload without anybody having to
+# remember to clear anything.
+# --------------------------------------------------------------------------- #
+_ENERGY_CTX: OrderedDict[tuple, object] = OrderedDict()
+_ENERGY_CTX_MAX = 4
+
+
+def _energy_context(ctx, drivers=None):
+    """The session's energy model, built once and re-used."""
+    key = (ctx["year"], ctx["round"], ctx["code"],
+           ENERGY_MODEL_VERSION, REGULATION_VERSION)
+    hit = _ENERGY_CTX.get(key)
+    if hit is not None:
+        _ENERGY_CTX.move_to_end(key)
+        return hit
+
+    def loader(year, rnd, code):
+        return load_session(year, rnd, code, laps=True, telemetry=True)
+
+    built = prepare_session(
+        ctx["session"], ctx["year"], ctx["round"], ctx["code"],
+        ctx["meta"].get("event"), load_session_fn=loader, drivers=drivers)
+    _ENERGY_CTX[key] = built
+    _ENERGY_CTX.move_to_end(key)
+    while len(_ENERGY_CTX) > _ENERGY_CTX_MAX:
+        _ENERGY_CTX.popitem(last=False)
+    return built
+
+
+def _energy_cache_key(name: str) -> str:
+    return f"{name}|m{ENERGY_MODEL_VERSION}|r{REGULATION_VERSION}"
+
+
+def _energy_picks(df, limit=MAX_COMPARE_DRIVERS):
+    """The (driver, lap) pairs asked for, or the two fastest cars by default."""
+    wanted = [d.strip().upper() for d in (request.args.get("drivers") or "").split(",") if d.strip()]
+    picks = []
+    for item in wanted[:limit]:
+        abbr, _, lap_txt = item.partition(":")
+        try:
+            lap_no = int(lap_txt) if lap_txt else None
+        except ValueError:
+            lap_no = None
+        picks.append((abbr, lap_no))
+    if not picks:
+        fastest = df.dropna(subset=["secs"]).sort_values("secs").drop_duplicates("Driver")
+        picks = [(d, None) for d in fastest["Driver"].head(2)]
+    return picks
+
+
+def _pick_lap(session, abbr, lap_no):
+    laps = session.laps.pick_drivers(abbr)
+    if laps is None or laps.empty:
+        return None
+    if lap_no:
+        sub = laps[laps["LapNumber"] == lap_no]
+        if not sub.empty:
+            return sub.iloc[0]
+    try:
+        return laps.pick_fastest()
+    except Exception:  # noqa: BLE001
+        return None
+
+
+@bp.route("/energy")
+def energy_detail():
+    """Full energy analysis for the selected laps: traces, states, balance, map."""
+    def build():
+        ctx, err = _prepare(telemetry=True, weather=True)
+        if err:
+            return None, err
+        session, df = ctx["session"], ctx["df"]
+        picks = _energy_picks(df)
+        model = _energy_context(ctx, [a for a, _ in picks])
+        if model.regulation.version == "unsupported":
+            return None, api_error(
+                "El modelo energético cubre el reglamento de 2026. "
+                f"{ctx['year']} usa una unidad de potencia distinta y no se estima.", 404)
+
+        corners = _corners(session)
+        lap_distance = _lap_distance(session)
+        drivers, dropped = [], []
+        bounds_cache = None
+        for abbr, lap_no in picks:
+            lap = _pick_lap(session, abbr, lap_no)
+            if lap is None:
+                dropped.append(abbr)
+                continue
+            if bounds_cache is None:
+                try:
+                    bounds_cache = _sector_bounds(session, lap.get_telemetry(),
+                                                  lap_distance or 0.0)
+                except Exception:  # noqa: BLE001
+                    bounds_cache = []
+            payload = analyse_driver_lap(session, model, abbr, lap,
+                                         corners=corners, sector_bounds=bounds_cache)
+            if payload is None:
+                dropped.append(abbr)
+                continue
+            info = ctx["colors"].get(abbr, {})
+            payload["color"] = info.get("color")
+            payload["styleIndex"] = info.get("styleIndex", 0)
+            payload["lapTime"] = secs_to_str(td_to_seconds(lap.get("LapTime")))
+            payload["compound"] = (lap.get("Compound")
+                                   if isinstance(lap.get("Compound"), str) else None)
+            drivers.append(payload)
+
+        if not drivers:
+            return None, api_error(
+                "No hay telemetría utilizable para estimar la energía de estas vueltas.", 404)
+
+        payload = {
+            **ctx["meta"],
+            "model": model.to_json(),
+            "regulationCard": regulation_card(model.regulation),
+            "drivers": drivers,
+            "excluded": dropped,
+            "corners": corners,
+            "sectorBounds": bounds_cache or [],
+            "lapDistance": num(lap_distance, 1),
+            "stateLabels": STATE_LABELS,
+            "thresholds": dict(ENERGY_THRESHOLDS),
+            "methodology": energy_methodology(model),
+        }
+        return (payload, session), None
+
+    return _cached(_energy_cache_key("energy"), build)
+
+
+@bp.route("/energyranking")
+def energy_ranking():
+    """One row per driver: how each car managed its energy on its best lap.
+
+    This is the view that answers "who clips, who superclips, who recovers
+    most". Every driver's fastest usable lap goes through the same model with
+    the same calibration, so the comparison is between cars rather than between
+    assumptions — and a driver the model cannot defend is listed as such rather
+    than dropped silently.
+    """
+    def build():
+        ctx, err = _prepare(telemetry=True, weather=True)
+        if err:
+            return None, err
+        session, df = ctx["session"], ctx["df"]
+        model = _energy_context(ctx)
+        if model.regulation.version == "unsupported":
+            return None, api_error(
+                "El modelo energético cubre el reglamento de 2026.", 404)
+
+        fastest = df.dropna(subset=["secs"]).sort_values("secs").drop_duplicates("Driver")
+        order = order_by_results(session, list(fastest["Driver"]))
+        rows, refused = [], []
+        for abbr in order[:MAX_COMPARE_DRIVERS]:
+            sub = fastest[fastest["Driver"] == abbr]
+            if sub.empty:
+                continue
+            lap = _pick_lap(session, abbr, int(sub.iloc[0]["LapNumber"]))
+            if lap is None:
+                continue
+            payload = analyse_driver_lap(session, model, abbr, lap,
+                                         with_traces=False, with_sensitivity=True)
+            if payload is None:
+                continue
+            info = ctx["colors"].get(abbr, {})
+            base = {
+                "driver": abbr, "team": payload.get("team"),
+                "color": info.get("color"), "styleIndex": info.get("styleIndex", 0),
+                "lap": payload.get("lap"),
+                "lapTime": secs_to_str(td_to_seconds(lap.get("LapTime"))),
+                "confidence": (payload.get("confidence") or {}).get("level"),
+            }
+            if not payload.get("available"):
+                base["available"] = False
+                base["reason"] = payload.get("reason")
+                refused.append(base)
+                continue
+            base.update({
+                "available": True,
+                "deployedMj": payload["deployment"]["totalMj"],
+                "recoveredMj": payload["recovery"]["totalMj"],
+                "bySource": payload["recovery"]["bySource"],
+                "clippingPct": payload["clipping"]["lapTimePct"],
+                "clippingSeconds": payload["clipping"]["seconds"],
+                "clippingEnergyMj": payload["clipping"]["energyMj"],
+                "superclipPct": payload["superclipping"]["lapTimePct"],
+                "superclipMj": payload["superclipping"]["energyMj"],
+                "superclipEvents": payload["superclipping"]["events"],
+                "taperPct": payload["taper"]["lapTimePct"],
+                "socStartPct": payload["soc"]["startPct"],
+                "socMinPct": payload["soc"]["minPct"],
+                "socEndPct": payload["soc"]["endPct"],
+                "socAbsolute": payload["soc"]["absolute"],
+                "socBandPct": payload["soc"]["bandPct"],
+                "peakDeployKw": payload["deployment"]["peakKw"],
+                "peakRegenKw": payload["recovery"]["peakKw"],
+                "deployBandMj": (payload.get("sensitivity") or {}).get("band", {}).get("deployedMj"),
+                "recoverBandMj": (payload.get("sensitivity") or {}).get("band", {}).get("recoveredMj"),
+                "states": {k: v["timePct"] for k, v in payload["states"].items()},
+            })
+            rows.append(base)
+
+        if not rows:
+            return None, api_error(
+                "Ninguna vuelta de esta sesión soporta una estimación energética.", 404)
+
+        payload = {
+            **ctx["meta"],
+            "model": model.to_json(),
+            "regulationCard": regulation_card(model.regulation),
+            "drivers": rows,
+            "refused": refused,
+            "stateLabels": STATE_LABELS,
+            "methodology": energy_methodology(model),
+        }
+        return (payload, session), None
+
+    return _cached(_energy_cache_key("energyranking"), build)
+
+
+@bp.route("/energyrace")
+def energy_race():
+    """Lap by lap through a stint: where the energy strategy changes.
+
+    A single lap says what a driver did once. A stint says what the team was
+    doing, and a change of pattern part-way through one is the interesting
+    thing — a car that stops superclipping on lap 12 has been told something.
+    """
+    def build():
+        ctx, err = _prepare(telemetry=True, weather=True)
+        if err:
+            return None, err
+        session, df = ctx["session"], ctx["df"]
+        if ctx["kind"] != "race":
+            return None, api_error(
+                "La evolución por vuelta sólo tiene sentido en carrera o sprint.", 400)
+        picks = _energy_picks(df, limit=4)
+        model = _energy_context(ctx, [a for a, _ in picks])
+        if model.regulation.version == "unsupported":
+            return None, api_error("El modelo energético cubre el reglamento de 2026.", 404)
+
+        max_laps = min(int(request.args.get("laps", 20) or 20), 40)
+        drivers = []
+        for abbr, _ in picks:
+            laps = session.laps.pick_drivers(abbr)
+            if laps is None or laps.empty:
+                continue
+            usable = laps[laps["LapTime"].notna() & laps["PitInTime"].isna()
+                          & laps["PitOutTime"].isna()].sort_values("LapNumber")
+            rows = []
+            for _, lap in usable.head(max_laps).iterrows():
+                payload = analyse_driver_lap(session, model, abbr, lap,
+                                             with_traces=False, with_sensitivity=False)
+                if payload is None:
+                    continue
+                entry = {
+                    "lap": payload.get("lap"),
+                    "lapTime": secs_to_str(td_to_seconds(lap.get("LapTime"))),
+                    "compound": lap.get("Compound") if isinstance(lap.get("Compound"), str) else None,
+                    "confidence": (payload.get("confidence") or {}).get("level"),
+                    "available": bool(payload.get("available")),
+                }
+                if payload.get("available"):
+                    entry.update({
+                        "socStartPct": payload["soc"]["startPct"],
+                        "socEndPct": payload["soc"]["endPct"],
+                        "socMinPct": payload["soc"]["minPct"],
+                        "deployMj": payload["deployment"]["totalMj"],
+                        "recoverMj": payload["recovery"]["totalMj"],
+                        "bySource": payload["recovery"]["bySource"],
+                        "clippingPct": payload["clipping"]["lapTimePct"],
+                        "superclipPct": payload["superclipping"]["lapTimePct"],
+                    })
+                rows.append(entry)
+            if not rows:
+                continue
+            info = ctx["colors"].get(abbr, {})
+            drivers.append({
+                "driver": abbr, "color": info.get("color"),
+                "styleIndex": info.get("styleIndex", 0),
+                "team": rows and None, "laps": rows,
+            })
+
+        if not drivers:
+            return None, api_error("No hay vueltas utilizables para la evolución energética.", 404)
+        payload = {
+            **ctx["meta"],
+            "model": model.to_json(),
+            "regulationCard": regulation_card(model.regulation),
+            "drivers": drivers,
+            "stateLabels": STATE_LABELS,
+            "methodology": energy_methodology(model),
+        }
+        return (payload, session), None
+
+    return _cached(_energy_cache_key("energyrace"), build)

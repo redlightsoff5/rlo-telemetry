@@ -29,9 +29,14 @@ The top-left switch chooses between them, and they never mix.
 
 | Session | Sections |
 | --- | --- |
-| FP1 / FP2 / FP3 | Resumen · Ritmo · Sectores y velocidad · Telemetría · Neumáticos |
-| Qualifying / Sprint Qualifying | Resumen · Ritmo · Sectores y velocidad · Telemetría · Neumáticos |
-| Race / Sprint | Resumen · Carrera · Estrategia · Ritmo · Sectores y velocidad · Telemetría |
+| FP1 / FP2 / FP3 | Resumen · Ritmo · Sectores y velocidad · Telemetría · Energía · Neumáticos |
+| Qualifying / Sprint Qualifying | Resumen · Ritmo · Sectores y velocidad · Telemetría · Energía · Neumáticos |
+| Race / Sprint | Resumen · Carrera · Estrategia · Ritmo · Sectores y velocidad · Telemetría · Energía |
+
+**Energía** only appears from 2026 onward. The model transcribes one rule set,
+and a 2025 car has a different power unit, a different Energy Store window and
+no 350 kW MGU-K — so offering the tab for it would promise an analysis the
+backend correctly refuses to give.
 
 A practice session never shows race-only tools, and a race never offers the
 practice long-run projection — the tab simply isn't there, so nothing ever says
@@ -79,6 +84,27 @@ every mini-sector belongs to exactly one driver, decided on transit time at full
 precision, with no tie threshold — by speed, or by where time is gained and
 lost.
 
+**Energía** — how each car manages the 4 MJ window the regulations give it.
+Nothing in this section is measured: the public feed publishes no state of
+charge, no MGU-K power, no ICE torque and no friction/regen split, so every
+number is modelled — and the section is built so a reader cannot mistake one for
+the other.
+
+The *regulation* is not an estimate. Article C5.2.8 makes the deployment ceiling
+a closed-form function of car speed, and the speed is measured, so "the ceiling
+here was 200 kW, not 350" is exact. It is drawn behind the estimate and labelled
+OFICIAL. The *state of charge* never appears as a bare line: it carries a band,
+and when the constraints do not pin its absolute level the chart shows the
+relative trace, dashed, and says so. A lap the model cannot defend produces no
+numbers at all — a card that names the check that failed, and stops.
+
+The section holds the regulation card, a summary per car, the SoC and MGU-K
+traces with the envelope behind them, the energy waterfall, the recovery
+breakdown by source, the circuit coloured by energy state and by clipping, the
+per-sector table, the session rankings, the management fingerprint, and — in a
+race — lap-by-lap evolution through a stint. Methodology, calibrated parameters
+and the full accuracy report are in [docs/MODELO_ENERGETICO.md](docs/MODELO_ENERGETICO.md).
+
 **Carrera / Estrategia** — position evolution, gaps against any reference,
 detected key moments, duels, the tyre plan, pit-stop cost, degradation against
 tyre age, and a strategy simulator fitted to the race's own clean laps.
@@ -100,6 +126,12 @@ tyre age, and a strategy simulator fitted to the race's own clean laps.
 - **Quartiles are never called Q1 and Q3.** In Formula 1 those are qualifying
   phases. The UI says "50 % central" and "variación central"; the Methodology
   panel says percentile 75 − percentile 25.
+- **Nothing renders unsigned.** `@RedLightsOff5` is applied by the renderer, not
+  by the thing being rendered: the chart engine draws it after the spec has had
+  the canvas, so a new chart cannot forget it and no chart can turn it off. A
+  card with no canvas — a table, an empty state — gets it in the footer by
+  default. `frontend/tests/watermark.html` drives every component through every
+  output size and fails if any of them comes back unmarked.
 - **Every analytical component exports.** The same menu everywhere: PNG at high
   resolution, 16:9, Instagram 4:5, square 1:1, and CSV of the view on screen.
   Images are re-rendered at the target size, never scaled up from the screen,
@@ -135,6 +167,21 @@ timing-table row really comes from one lap, that team aggregation pools laps
 instead of averaging medians, that long-run laps exist with the times claimed,
 and that the telemetry delta closes exactly on the real lap-time gap.
 
+`backend/validate_driving.py` does the same for the driving-state metrics, and
+`backend/validate_energy.py` for the energy model — 205 checks: twelve synthetic
+laps with a known answer, every regulatory constraint re-checked against the
+published output, the calibration cross-validated on laps it was not fitted on,
+and the uncertainty band measured rather than asserted.
+
+```bat
+.venv\Scripts\python backendalidate_energy.py
+```
+
+The watermark matrix is a browser test, because a watermark is only real if it
+was actually painted: open `/tests/watermark.html` with the app running. It
+wraps the canvas text calls, follows composition through `drawImage`, and checks
+20 component types against 6 output sizes.
+
 ## Layout
 
 ```
@@ -142,8 +189,11 @@ backend/
   app.py        Flask app, static serving, season + race endpoints
   core.py       session loading & in-process cache, JSON conversion, colours
   metrics.py    every metric definition, in one place
+  regulatory_energy.py  the 2026 energy envelope, resolved per session
+  energy.py     the estimated energy model: dynamics, ICE, MGU-K, ES, states
   api_v2.py     the session-analysis API the UI runs on
   validate.py   cross-checks the API against FastF1
+  validate_energy.py  synthetic laps, regulatory checks, cross-validation
 frontend/
   index.html
   css/          tokens · base · components  (design system)
@@ -154,6 +204,9 @@ frontend/
     views/      one module per section
     export/     social.js  the shared branded frame, CSV, downloads
                 tableImage.js  tables re-drawn for export, with pagination
+  tests/        watermark.html  every component x every output size
+docs/
+  MODELO_ENERGETICO.md  methodology, calibration, validation, uncertainty
 cache/          FastF1's local data cache (auto-created)
 ```
 

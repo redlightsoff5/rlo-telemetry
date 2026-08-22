@@ -35,6 +35,7 @@ const VIEWS = {
   pace: () => import("./views/pace.js").then((m) => m.renderPace),
   sectors: () => import("./views/sectors.js").then((m) => m.renderSectors),
   telemetry: () => import("./views/telemetry.js").then((m) => m.renderTelemetry),
+  energy: () => import("./views/energy.js").then((m) => m.renderEnergy),
   tyres: () => import("./views/strategy.js").then((m) => m.renderTyres),
   strategy: () => import("./views/strategy.js").then((m) => m.renderStrategy),
   race: () => import("./views/race.js").then((m) => m.renderRace),

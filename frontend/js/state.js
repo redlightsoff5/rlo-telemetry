@@ -35,16 +35,22 @@ export const SESSION_SHORT = {
 
 /** Which section families exist for each kind of session (spec-driven order). */
 const SESSION_SECTIONS = {
-  practice: ["overview", "pace", "sectors", "telemetry", "tyres"],
-  quali: ["overview", "pace", "sectors", "telemetry", "tyres"],
-  race: ["overview", "race", "strategy", "pace", "sectors", "telemetry"],
+  practice: ["overview", "pace", "sectors", "telemetry", "energy", "tyres"],
+  quali: ["overview", "pace", "sectors", "telemetry", "energy", "tyres"],
+  race: ["overview", "race", "strategy", "pace", "sectors", "telemetry", "energy"],
 };
+
+/* The energy model transcribes ONE rule set. A 2025 car has a different power
+   unit, a different Energy Store window and no 350 kW MGU-K, so offering the
+   tab for it would promise an analysis the backend correctly refuses to give. */
+const ENERGY_FIRST_YEAR = 2026;
 
 export const SECTION_LABELS = {
   overview: "Resumen",
   pace: "Ritmo",
   sectors: "Sectores y velocidad",
   telemetry: "Telemetría",
+  energy: "Energía",
   tyres: "Neumáticos",
   race: "Carrera",
   strategy: "Estrategia",
@@ -74,7 +80,11 @@ export function sectionsFor(kind) {
 export function currentSections() {
   if (state.context === "season") return SEASON_SECTIONS;
   if (!state.loaded) return [];
-  return sectionsFor(state.kind);
+  const sections = sectionsFor(state.kind);
+  if (!state.year || state.year < ENERGY_FIRST_YEAR) {
+    return sections.filter((s) => s !== "energy");
+  }
+  return sections;
 }
 
 export function labelFor(section) {

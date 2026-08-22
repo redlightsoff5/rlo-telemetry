@@ -600,6 +600,16 @@ table.data td.pos { color: var(--text-3); text-align: left; width: 2.4em; }
 }
 .card-note + .card-sign { margin-top: calc(-1 * var(--s-1)); }
 
+/* The same signature on a state that is standing on its own. Inside a card the
+   card already carries one, so this is suppressed rather than stacked. */
+.state-sign {
+  margin-top: var(--s-3);
+  font-size: var(--fs-micro); font-weight: 800; letter-spacing: 0.06em;
+  color: var(--text); opacity: 0.16;
+  pointer-events: none;
+}
+.card .state-sign { display: none; }
+
 /* ---------- Telemetry HUD --------------------------------------------------
    A pit-wall readout for the point of the lap under the cursor. Fixed columns
    so the numbers stay in place while the values change: a readout that
@@ -676,3 +686,71 @@ table.data td.pos { color: var(--text-3); text-align: left; width: 2.4em; }
 .analysed .row .bar { width: 3px; height: 13px; border-radius: 2px; }
 .analysed .row .name { font-family: var(--font-mono); font-weight: 700; }
 .analysed .row .val { font-family: var(--font-mono); color: var(--text-2); }
+
+
+/* ---------- Energy section ------------------------------------------------
+   Two small components the energy view needs and nothing else does: the
+   per-driver summary tile, and the regulation card. Both are deliberately
+   plain — the point of this section is that the reader can tell an estimate
+   from a regulation at a glance, and decoration would work against that. */
+.esum-grid {
+  display: grid; gap: var(--s-3);
+  grid-template-columns: repeat(auto-fit, minmax(230px, 1fr));
+}
+.esum {
+  border: 1px solid var(--border);
+  border-radius: var(--r);
+  background: var(--surface-2);
+  overflow: hidden;
+}
+.esum-head {
+  display: flex; align-items: baseline; justify-content: space-between;
+  gap: var(--s-2);
+  padding: var(--s-2) var(--s-3);
+  border-bottom: 1px solid var(--border);
+  background: rgba(255,255,255,0.02);
+}
+.esum-driver { font-weight: 800; font-size: var(--fs-md); letter-spacing: 0.04em; }
+.esum-lap { font-size: var(--fs-micro); color: var(--text-3); font-variant-numeric: tabular-nums; }
+.esum-body { padding: var(--s-2) var(--s-3); font-variant-numeric: tabular-nums; }
+.esum-row {
+  display: flex; justify-content: space-between; gap: var(--s-3);
+  font-size: var(--fs-sm); padding: 1px 0;
+}
+.esum-row span { color: var(--text-2); }
+.esum-row strong { color: var(--text); font-weight: 650; }
+.esum-sep { height: 1px; background: var(--border); margin: var(--s-2) 0; }
+.esum-foot {
+  display: flex; align-items: center; gap: var(--s-2); flex-wrap: wrap;
+  padding: var(--s-2) var(--s-3);
+  border-top: 1px solid var(--border);
+}
+
+/* A label that says "this number came out of a model". It is a different
+   shape from anything that carries a measurement, on purpose. */
+.badge-est {
+  font-size: var(--fs-micro); font-weight: 800; letter-spacing: 0.08em;
+  padding: 1px 6px; border-radius: 3px;
+  background: rgba(178,75,167,0.18); color: #e3a9dc;
+  border: 1px solid rgba(178,75,167,0.4);
+}
+
+.reg-grid { display: grid; gap: 2px; }
+.reg-row {
+  display: grid; grid-template-columns: 1fr auto auto; gap: var(--s-3);
+  align-items: baseline;
+  padding: var(--s-2) 0;
+  border-bottom: 1px solid var(--border);
+  font-size: var(--fs-sm);
+}
+.reg-row:last-child { border-bottom: 0; }
+.reg-label { color: var(--text-2); }
+.reg-value { font-weight: 700; font-variant-numeric: tabular-nums; color: var(--text); }
+/* A limit the FIA sets per competition and does not publish is shown as a
+   range, and it is shown differently, so it can never be read as a fact. */
+.reg-unknown { color: var(--text-3); font-weight: 600; font-style: italic; }
+.reg-art { font-size: var(--fs-micro); color: var(--text-3); font-family: var(--mono, monospace); }
+.reg-notes { margin-top: var(--s-3); }
+.reg-notes p { margin: 0 0 var(--s-2); color: var(--text-3); }
+.model-detail { margin-top: var(--s-3); }
+.model-detail p { margin: 0 0 var(--s-2); color: var(--text-2); }

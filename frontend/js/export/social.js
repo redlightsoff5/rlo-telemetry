@@ -12,7 +12,7 @@
    source. Charts and tables differ only in what fills the plate.
    ========================================================================== */
 
-import { theme, exportPixelRatio } from "../charts/engine.js";
+import { theme, exportPixelRatio, WATERMARK_HANDLE } from "../charts/engine.js";
 
 export const SOCIAL_FORMATS = {
   "16:9": { w: 1920, h: 1080, label: "16:9 · 1920×1080", scale: 1.7 },
@@ -21,7 +21,7 @@ export const SOCIAL_FORMATS = {
 };
 
 export const DATA_SOURCE = "Datos: FastF1 · timing oficial de F1";
-export const HANDLE = "@RedLightsOff5";
+export const HANDLE = WATERMARK_HANDLE;
 
 /* ---------------- Download plumbing ---------------- */
 export function download(filename, blobOrUrl) {
@@ -231,10 +231,14 @@ export function composeSocial(chart, opts) {
   const { ctx, plate, W } = frame;
 
   const inset = Math.round(W * 0.012);
+  // "quiet", not unsigned. The frame's footer carries the handle bottom-right,
+  // so the chart signs itself bottom-LEFT and without the product name: both
+  // marks are present, neither lands on top of the other, and a plate cropped
+  // out of its frame still travels with the handle on it.
   const chartCanvas = chart.render(plate.w - inset * 2, plate.h - inset * 2, {
     scale: fmt.scale,
     background: "#14171c",
-    noBrand: true,
+    brandStyle: "quiet",
   });
   ctx.save();
   roundRect(ctx, plate.x + inset, plate.y + inset, plate.w - inset * 2, plate.h - inset * 2, Math.round(W * 0.008));
@@ -285,7 +289,7 @@ export function composeSplit(main, companion, opts) {
   [[main, boxes[0]], [companion, boxes[1]]].forEach(([chart, box]) => {
     if (!chart) return;
     const rendered = chart.render(box.w, box.h, {
-      scale: fmt.scale, background: "#14171c", noBrand: true,
+      scale: fmt.scale, background: "#14171c", brandStyle: "quiet",
     });
     ctx.save();
     roundRect(ctx, box.x, box.y, box.w, box.h, Math.round(W * 0.008));

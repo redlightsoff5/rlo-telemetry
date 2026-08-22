@@ -1,0 +1,431 @@
+"""The 2026 energy envelope, resolved per session — never hard-coded per number.
+
+The 2026 rules do not give Formula 1 one energy envelope. They give it a
+*framework*, and the numbers that actually apply to a car on a given Saturday
+come from three different places:
+
+* **Section C (Technical)** carries the limits that hold everywhere and always:
+  350 kW of ERS-K DC power, a 4 MJ Energy Store window, the deployment power
+  curve as a function of car speed, the 500 Nm MGU-K torque cap.
+* **Section B (Sporting), Article B7.2.1(b)** hands the FIA the right to publish
+  a *per-Competition* set of limits four weeks before each event — adjusted
+  deployment curves, the recharge cap for that circuit, the sectors where the
+  Race/Sprint power-limited curve applies, the Detection and Activation lines.
+* **Article C5.2.10(i)–(ii)** then lets that per-Competition document cut the
+  recharge cap from 8.5 MJ to 7 MJ, and cut it again — to no less than 4 MJ —
+  for Sprint Qualifying and Qualifying only.
+
+Two consequences drive the whole design of this module.
+
+**Hard-coding "8.5 MJ" would be wrong.** It is the ceiling of a range whose
+applied value changes by circuit and by session. Article B7.2.1(c) even caps how
+often it may be cut: twelve Competitions a season, of which at most four below
+5 MJ. So a qualifying session at an unknown circuit has a recharge limit of
+"between 4 and 8.5 MJ", and saying 8.5 would be inventing a fact.
+
+**The per-Competition document is not public.** B7.2.1(b) provides it to
+Competitors, not to the world. So for any specific event this module can resolve
+the *framework* exactly and the *applied value* only as a range. Every limit it
+returns therefore carries a ``basis``:
+
+    REGULATION          written in the regulations, applies universally
+    REGULATION_DEFAULT  the regulation's own default, which a per-event FIA
+                        document is permitted to reduce
+    NOT_PUBLISHED       decided per Competition in a document that is not public
+
+The UI is expected to show a NOT_PUBLISHED limit as a range, or not at all —
+never as a number with a decimal point.
+
+Source documents, both read on 2026-08-22 from fia.com:
+
+    FIA 2026 Formula 1 Regulations — Section C [Technical], Issue 20,
+        published 5 August 2026.
+    FIA 2026 Formula 1 Regulations — Section B [Sporting], Issue 08,
+        published 5 August 2026.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field, asdict
+
+import numpy as np
+
+# --------------------------------------------------------------------------- #
+# Provenance
+# --------------------------------------------------------------------------- #
+REGULATION_VERSION = "2026-C20-B08"
+
+DOCUMENTS = {
+    "technical": {
+        "title": "FIA 2026 Formula 1 Regulations — Section C [Technical]",
+        "issue": "20",
+        "published": "2026-08-05",
+        "url": ("https://www.fia.com/system/files/documents/"
+                "fia_2026_f1_regulations_-_section_c_technical_-_iss_20_-_2026-08-05.pdf"),
+    },
+    "sporting": {
+        "title": "FIA 2026 Formula 1 Regulations — Section B [Sporting]",
+        "issue": "08",
+        "published": "2026-08-05",
+        "url": ("https://www.fia.com/system/files/documents/"
+                "fia_2026_f1_regulations_-_section_b_sporting_-_iss_08_-_2026-08-05_7.pdf"),
+    },
+}
+
+# How a number got here.
+REGULATION = "REGULATION"                   # universal, written in the regs
+REGULATION_DEFAULT = "REGULATION_DEFAULT"   # the default a per-event doc may cut
+NOT_PUBLISHED = "NOT_PUBLISHED"             # per-Competition, not public
+
+
+@dataclass(frozen=True)
+class Limit:
+    """One limit, with where it came from and how much to trust it.
+
+    ``value`` is None exactly when the applied number is not knowable from
+    public documents. In that case ``low``/``high`` bound it, and any caller
+    that renders a single number instead of the range is lying.
+    """
+    value: float | None
+    unit: str
+    basis: str
+    article: str
+    document: str = "technical"
+    low: float | None = None
+    high: float | None = None
+    note: str = ""
+
+    @property
+    def known(self) -> bool:
+        return self.value is not None
+
+    def to_json(self) -> dict:
+        doc = DOCUMENTS[self.document]
+        return {
+            "value": self.value, "unit": self.unit, "basis": self.basis,
+            "article": self.article, "low": self.low, "high": self.high,
+            "note": self.note,
+            "source": f"{doc['title']} · Issue {doc['issue']} · {doc['published']}",
+            "url": doc["url"],
+        }
+
+
+# --------------------------------------------------------------------------- #
+# C5.2.8 — the deployment power envelope, as a function of car speed
+#
+# Written verbatim as the regulation writes it: a list of (upper speed bound in
+# km/h, intercept kW, slope kW per km/h). Below the first bound the first row
+# applies. This is transcribed rather than fitted, so a change of Issue is a
+# change of one table.
+# --------------------------------------------------------------------------- #
+# C5.2.8(i) — Overtake not active. Note the 350 kW absolute cap of C5.2.7 is
+# what holds below 290 km/h: 1800 - 5*290 = 350.
+ENVELOPE_NORMAL = ((340.0, 1800.0, -5.0), (345.0, 6900.0, -20.0), (np.inf, 0.0, 0.0))
+# C5.2.8(ii) — Overtake active. 7100 - 20*337.5 = 350, so full power holds to
+# 337.5 km/h before the taper begins.
+ENVELOPE_OVERTAKE = ((355.0, 7100.0, -20.0), (np.inf, 0.0, 0.0))
+# C5.2.8(iii) — Race/Sprint, on specified circuit sectors, during a power
+# limited period. Which sectors those are is B7.2.1(b)(xii): not public.
+ENVELOPE_POWER_LIMITED = ((310.0, 250.0, 0.0), (340.0, 1800.0, -5.0),
+                          (345.0, 6900.0, -20.0), (np.inf, 0.0, 0.0))
+
+ENVELOPES = {
+    "normal": (ENVELOPE_NORMAL, "C5.2.8(i)"),
+    "overtake": (ENVELOPE_OVERTAKE, "C5.2.8(ii)"),
+    "power_limited": (ENVELOPE_POWER_LIMITED, "C5.2.8(iii)"),
+}
+
+# C5.2.7 — the absolute DC power of the ERS-K, in BOTH directions. It is what
+# caps recovery too: the regulation says "absolute", not "propulsive".
+MAX_ERSK_DC_KW = 350.0
+
+# C5.2.9 — the Energy Store window this whole model lives inside.
+ES_WINDOW_MJ = 4.0
+
+# C5.2.10 — recharge per lap, measured at the CU-K HV DC Bus.
+RECHARGE_DEFAULT_MJ = 8.5           # the regulation's own default
+RECHARGE_CIRCUIT_REDUCED_MJ = 7.0   # C5.2.10(i)
+RECHARGE_QUALI_FLOOR_MJ = 4.0       # C5.2.10(ii), "no less than"
+RECHARGE_OVERTAKE_BONUS_MJ = 0.5    # C5.2.10(iii)
+
+# C5.2.11 — MGU-K mechanical torque, referred to crankshaft speed. Below roughly
+# 6 700 rpm this binds harder than the 350 kW cap, which is why it is in the
+# model rather than in a footnote.
+MAX_MGUK_TORQUE_NM = 500.0
+
+# C5.2.12 — no MGU-K propulsion below this speed from a standing start.
+MGUK_START_SPEED_KMH = 50.0
+
+# C5.2.3 / C5.2.4 — the fuel energy flow ceiling, which is what bounds the ICE.
+FUEL_ENERGY_FLOW_MAX_MJ_H = 3000.0
+FUEL_FLOW_RPM_KNEE = 10500.0
+FUEL_FLOW_SLOPE = 0.27              # MJ/h per rpm
+FUEL_FLOW_INTERCEPT = 165.0         # MJ/h
+
+# C5.12.3 — the floor of the driver torque demand map, i.e. how much the engine
+# is allowed to brake the car. Nm as a function of engine speed.
+ICE_MIN_TORQUE_SLOPE = -0.0027
+ICE_MIN_TORQUE_INTERCEPT = -30.0
+
+# C4.1 — minimum mass, in kg, PLUS the Nominal Tyre Mass. The tyre mass is
+# published by the tyre supplier each season (C4.7) and is not in the
+# regulations, so it is carried separately and labelled as an estimate.
+MIN_MASS_QUALI_KG = 726.0
+MIN_MASS_OTHER_KG = 724.0
+NOMINAL_TYRE_MASS_KG = 44.0         # ESTIMATE: gives the widely quoted 768 kg
+
+
+def envelope_kw(speed_kmh, mode: str = "normal"):
+    """Maximum ERS-K DC power that may propel the car, in kW, at these speeds.
+
+    Vectorised over ``speed_kmh``. The 350 kW cap of C5.2.7 is applied on top,
+    because C5.2.8 is written as an *additional* limit, not a replacement.
+    """
+    v = np.asarray(speed_kmh, dtype=float)
+    rows, _ = ENVELOPES.get(mode, ENVELOPES["normal"])
+    out = np.zeros_like(v)
+    lower = -np.inf
+    for upper, intercept, slope in rows:
+        band = (v >= lower) & (v < upper)
+        out[band] = intercept + slope * v[band]
+        lower = upper
+    return np.clip(out, 0.0, MAX_ERSK_DC_KW)
+
+
+def taper_onset_kmh(mode: str = "normal") -> float:
+    """Speed at which the envelope stops being a flat 350 kW and starts falling.
+
+    Solved from the table rather than written down twice, so it cannot drift out
+    of step with it.
+    """
+    rows, _ = ENVELOPES.get(mode, ENVELOPES["normal"])
+    for _, intercept, slope in rows:
+        if slope < 0:
+            v = (MAX_ERSK_DC_KW - intercept) / slope
+            if np.isfinite(v):
+                return float(v)
+    return float("inf")
+
+
+def mguk_torque_power_kw(rpm):
+    """The 500 Nm torque cap expressed as a power, in kW, at these engine speeds.
+
+    C5.2.11 refers the torque to crankshaft speed, and C5.18.2 makes the MGU-K
+    permanently linked to the crankshaft at a fixed ratio — so engine rpm, which
+    the public feed does publish, is the right speed to use.
+    """
+    n = np.asarray(rpm, dtype=float)
+    omega = n * 2.0 * np.pi / 60.0
+    return MAX_MGUK_TORQUE_NM * omega / 1000.0
+
+
+def fuel_energy_flow_max_mj_h(rpm):
+    """Fuel energy flow ceiling, MJ/h, from C5.2.3 and C5.2.4."""
+    n = np.asarray(rpm, dtype=float)
+    below = FUEL_FLOW_SLOPE * n + FUEL_FLOW_INTERCEPT
+    return np.minimum(FUEL_ENERGY_FLOW_MAX_MJ_H,
+                      np.where(n < FUEL_FLOW_RPM_KNEE, below, FUEL_ENERGY_FLOW_MAX_MJ_H))
+
+
+def ice_min_power_kw(rpm):
+    """Most negative power the ICE may produce (engine braking), from C5.12.3."""
+    n = np.asarray(rpm, dtype=float)
+    torque = ICE_MIN_TORQUE_SLOPE * n + ICE_MIN_TORQUE_INTERCEPT
+    omega = n * 2.0 * np.pi / 60.0
+    return torque * omega / 1000.0
+
+
+# --------------------------------------------------------------------------- #
+# The resolved envelope for one session
+# --------------------------------------------------------------------------- #
+@dataclass
+class EnergyRegulation:
+    year: int
+    event: str | None
+    session: str
+    session_kind: str
+    version: str = REGULATION_VERSION
+    limits: dict = field(default_factory=dict)
+    envelope_modes: tuple = ("normal",)
+    notes: list = field(default_factory=list)
+
+    def limit(self, name: str) -> Limit | None:
+        return self.limits.get(name)
+
+    def value(self, name: str, default=None):
+        lim = self.limits.get(name)
+        return lim.value if (lim and lim.known) else default
+
+    def deploy_envelope_kw(self, speed_kmh, mode: str = "normal"):
+        return envelope_kw(speed_kmh, mode)
+
+    def to_json(self) -> dict:
+        return {
+            "version": self.version,
+            "year": self.year, "event": self.event,
+            "session": self.session, "sessionKind": self.session_kind,
+            "limits": {k: v.to_json() for k, v in self.limits.items()},
+            "envelopeModes": list(self.envelope_modes),
+            "notes": list(self.notes),
+            "documents": DOCUMENTS,
+            "envelopeCurve": _envelope_curve_json(self.envelope_modes),
+        }
+
+
+def _envelope_curve_json(modes) -> dict:
+    """The envelope as points, so the UI can draw it behind the power trace."""
+    speeds = np.arange(0.0, 361.0, 2.5)
+    out = {"speed": [round(float(v), 1) for v in speeds]}
+    for mode in modes:
+        out[mode] = [round(float(p), 1) for p in envelope_kw(speeds, mode)]
+    return out
+
+
+def get_energy_regulation(year: int, event: str | None = None,
+                          session: str = "R") -> EnergyRegulation:
+    """Resolve the energy envelope that applies to one session.
+
+    ``session`` is the RLO session code (FP1/FP2/FP3/SQ/S/Q/R). The result is
+    session-aware in three ways the regulations actually are:
+
+    * the recharge cap has a different floor in Qualifying and Sprint
+      Qualifying (C5.2.10(ii)) than in every other session;
+    * Overtake exists only in a Race or Sprint (B7.2.2), so a qualifying lap
+      cannot use the C5.2.8(ii) envelope;
+    * the C5.2.8(iii) power-limited curve applies only in a Race or Sprint, and
+      only on sectors the FIA names per Competition.
+
+    Years other than 2026 are refused rather than approximated: this module
+    transcribes one rule set, and pretending it describes 2025 would be the
+    exact failure mode it exists to prevent.
+    """
+    code = str(session or "R").upper()
+    if code in ("R", "S"):
+        kind = "race"
+    elif code in ("Q", "SQ"):
+        kind = "quali"
+    else:
+        kind = "practice"
+
+    if int(year) != 2026:
+        return EnergyRegulation(
+            year=int(year), event=event, session=code, session_kind=kind,
+            version="unsupported",
+            limits={},
+            notes=[f"El modelo energético sólo cubre el reglamento 2026. "
+                   f"{year} usa una unidad de potencia distinta y no se estima."],
+        )
+
+    limits: dict[str, Limit] = {}
+
+    limits["mguk_dc_power"] = Limit(
+        value=MAX_ERSK_DC_KW, unit="kW", basis=REGULATION, article="C5.2.7",
+        note="Potencia DC absoluta del ERS-K, en despliegue y en recuperación.")
+
+    limits["recovery_power"] = Limit(
+        value=MAX_ERSK_DC_KW, unit="kW", basis=REGULATION, article="C5.2.7",
+        note="C5.2.7 dice «absolute», así que el mismo techo aplica cargando.")
+
+    limits["es_window"] = Limit(
+        value=ES_WINDOW_MJ, unit="MJ", basis=REGULATION, article="C5.2.9",
+        note="Diferencia máxima entre el estado de carga máximo y el mínimo "
+             "con el coche en pista. NO es la capacidad de la batería.")
+
+    limits["mguk_torque"] = Limit(
+        value=MAX_MGUK_TORQUE_NM, unit="Nm", basis=REGULATION, article="C5.2.11",
+        note="Referido al régimen del cigüeñal. Por debajo de ~6.700 rpm "
+             "limita más que los 350 kW.")
+
+    # The one that genuinely cannot be resolved from public documents.
+    if kind == "quali":
+        recharge = Limit(
+            value=None, unit="MJ", basis=NOT_PUBLISHED, article="C5.2.10(i)(ii)",
+            low=RECHARGE_QUALI_FLOOR_MJ, high=RECHARGE_DEFAULT_MJ,
+            note="En Clasificación y Clasificación Sprint la FIA puede bajar el "
+                 "límite hasta no menos de 4 MJ (C5.2.10ii). El valor aplicado a "
+                 "esta prueba se publica sólo a los equipos (B7.2.1b), así que "
+                 "aquí es un rango, no un número.")
+    else:
+        recharge = Limit(
+            value=None, unit="MJ", basis=NOT_PUBLISHED, article="C5.2.10(i)",
+            low=RECHARGE_CIRCUIT_REDUCED_MJ, high=RECHARGE_DEFAULT_MJ,
+            note="8,5 MJ por defecto, reducible a 7 MJ en los circuitos donde la "
+                 "FIA determina que no puede recuperarse más (C5.2.10i). El valor "
+                 "aplicado se publica sólo a los equipos (B7.2.1b).")
+    limits["recharge_per_lap"] = recharge
+
+    if kind == "race":
+        limits["overtake_bonus"] = Limit(
+            value=RECHARGE_OVERTAKE_BONUS_MJ, unit="MJ", basis=REGULATION_DEFAULT,
+            article="C5.2.10(iii)", note="Recarga adicional por vuelta cuando "
+            "Overtake está habilitado y activado al cruzar la línea.")
+        modes = ("normal", "overtake", "power_limited")
+    else:
+        modes = ("normal",)
+
+    limits["min_mass"] = Limit(
+        value=(MIN_MASS_QUALI_KG if kind == "quali" else MIN_MASS_OTHER_KG),
+        unit="kg", basis=REGULATION, article="C4.1",
+        note="Más la Masa Nominal de Neumáticos, que publica el suministrador "
+             f"(C4.7) y no está en el reglamento. Se estima en "
+             f"{NOMINAL_TYRE_MASS_KG:.0f} kg.")
+
+    notes = []
+    if kind == "race":
+        notes.append(
+            "En Carrera y Sprint existe Overtake (B7.2.2) y la curva de "
+            "C5.2.8(iii) en los sectores que la FIA designa. El feed público de "
+            "2026 no publica ni el estado de Overtake ni esos sectores, así que "
+            "el modelo usa la envolvente normal y lo dice.")
+    else:
+        notes.append(
+            "Overtake no existe fuera de Carrera y Sprint (B7.2.2), así que la "
+            "envolvente aplicable es la de C5.2.8(i) sin excepciones.")
+    notes.append(
+        "El documento por competición del artículo B7.2.1(b) — curvas ajustadas, "
+        "límite de recarga aplicado, sectores, línea de detección — se entrega a "
+        "los equipos y no es público. Lo que no se puede leer, aquí no se inventa.")
+
+    return EnergyRegulation(
+        year=int(year), event=event, session=code, session_kind=kind,
+        limits=limits, envelope_modes=modes, notes=notes)
+
+
+def regulation_card(reg: EnergyRegulation) -> dict:
+    """The small "ENERGY REGULATION" card, ready to render.
+
+    A limit whose applied value is not published comes back as a range with the
+    reason attached, never as a number.
+    """
+    rows = []
+    for key, label in (
+        ("es_window", "Ventana utilizable del ES"),
+        ("mguk_dc_power", "Potencia MGU-K (pico)"),
+        ("recovery_power", "Recuperación (pico)"),
+        ("recharge_per_lap", "Recarga por vuelta"),
+        ("mguk_torque", "Par MGU-K"),
+        ("min_mass", "Masa mínima"),
+    ):
+        lim = reg.limits.get(key)
+        if lim is None:
+            continue
+        if lim.known:
+            text = f"{lim.value:g} {lim.unit}"
+        elif lim.low is not None and lim.high is not None:
+            text = f"{lim.low:g}–{lim.high:g} {lim.unit}"
+        else:
+            text = "no publicado"
+        rows.append({
+            "label": label, "text": text, "article": lim.article,
+            "basis": lim.basis, "note": lim.note,
+            "known": lim.known,
+        })
+    doc = DOCUMENTS["technical"]
+    return {
+        "rows": rows,
+        "session": reg.session,
+        "sessionKind": reg.session_kind,
+        "version": reg.version,
+        "source": f"FIA · {doc['title'].split('—')[-1].strip()} · Issue {doc['issue']} · {doc['published']}",
+        "notes": reg.notes,
+    }

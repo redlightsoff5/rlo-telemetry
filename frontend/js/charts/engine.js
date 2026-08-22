@@ -15,6 +15,11 @@
 
 import { el } from "../dom.js";
 
+/* The handle, written once. Canvas charts, exported tables, social frames and
+   the DOM signature under a table all read it from here, so the app cannot end
+   up publishing two different spellings of its own name. */
+export const WATERMARK_HANDLE = "@RedLightsOff5";
+
 /* ---------------- Theme ---------------- */
 let themeCache = null;
 
@@ -150,9 +155,10 @@ class Graphics {
     this.exporting = !!opts.exporting;
     this.scale = opts.scale || 1;         // type scale for large exports
     this.active = opts.active || null;    // currently hovered payload
-    // A social card carries the brand in its own header and footer, so the
-    // chart inside must not repeat it.
-    this.noBrand = !!opts.noBrand;
+    // How loudly this drawing is signed — never WHETHER it is. A social card
+    // already carries the handle in its footer, so the chart inside it signs
+    // itself quietly and on the opposite side; it does not go unsigned.
+    this.brandStyle = opts.brandStyle || "full";
     this.regions = [];
     this.margin = { top: 16, right: 16, bottom: 30, left: 44 };
   }
@@ -433,32 +439,48 @@ class Graphics {
   }
 
   /**
-   * The signature. Bottom-right, in the margin, on every visual the app draws.
-   * It is applied by the renderer rather than by the specs, so a new chart
-   * cannot forget it and no chart can decide to put it somewhere else.
+   * The signature. On every visual the app draws, without exception.
+   *
+   * It is applied by the RENDERER, after the spec has had the canvas, rather
+   * than by the specs themselves. That is the whole design: a new chart cannot
+   * forget it, an old chart cannot move it, and there is no argument that turns
+   * it off. `brandStyle` chooses how loud it is and which corner it takes; it
+   * does not choose whether it appears.
+   *
+   * `reserve()` has already set aside a band at the foot of every chart for it,
+   * so it never lands on a tick, a value, a legend or an axis title.
+   *
+   * "quiet" is for a chart composed inside a social frame that already carries
+   * the handle in its footer. It moves to the bottom LEFT and drops the product
+   * name, so the two marks do not stack on top of each other in the same corner
+   * \u2014 the duplication the brief warns about \u2014 while the picture still travels
+   * signed if it is ever cropped out of its frame.
    */
-  watermark({ corner = "br", strength = null } = {}) {
-    if (this.noBrand) return;
-    const opacity = strength ?? (this.exporting ? 0.24 : 0.18);
+  watermark({ strength = null } = {}) {
+    const quiet = this.brandStyle === "quiet";
+    const opacity = strength ?? (quiet ? 0.16 : this.exporting ? 0.24 : 0.16);
     const size = Math.max(TYPE.micro, Math.min(this.width * 0.016, 13.5));
     const pad = this.s(9);
-    const x = corner === "br" ? this.width - pad : pad;
+    const right = !quiet;
+    const x = right ? this.width - pad : pad;
     const y = this.height - this.s(3);
-    const align = corner === "br" ? "right" : "left";
+    const align = right ? "right" : "left";
 
     this.ctx.save();
     this.ctx.globalAlpha = opacity;
-    const handleW = this.text("@RedLightsOff5", x, y, {
+    const handleW = this.text(WATERMARK_HANDLE, x, y, {
       size, weight: 800, color: this.t.text, align, baseline: "bottom",
     });
-    // The product name stays, one notch quieter: the handle is the identifier
-    // people are meant to walk away with.
-    this.ctx.globalAlpha = opacity * 0.6;
-    this.text("RLO\u00b7TELEMETRY",
-      corner === "br" ? x - handleW - this.s(8) : x + handleW + this.s(8), y, {
+    if (!quiet) {
+      // The product name stays, one notch quieter: the handle is the identifier
+      // people are meant to walk away with.
+      this.ctx.globalAlpha = opacity * 0.6;
+      this.text("RLO\u00b7TELEMETRY", x - handleW - this.s(8), y, {
         size: size * 0.85, weight: 700, color: this.t.text, align, baseline: "bottom",
       });
+    }
     this.ctx.restore();
+    this.signed = true;
   }
 }
 
@@ -664,15 +686,18 @@ export class Chart {
   /** Re-render at an arbitrary size onto a fresh canvas (used by exports).
    *  `pixelRatio` multiplies the backing store without changing the layout, so
    *  a chart composed into a social card is drawn at the card's real device
-   *  pixels rather than upscaled from the screen. */
-  render(width, height, { scale = 1, background, noBrand = false, pixelRatio = 1 } = {}) {
+   *  pixels rather than upscaled from the screen.
+   *
+   *  `brandStyle` picks "full" or "quiet". There is no third option, and in
+   *  particular there is no "none": every path out of this engine is signed. */
+  render(width, height, { scale = 1, background, brandStyle = "full", pixelRatio = 1 } = {}) {
     const canvas = document.createElement("canvas");
     canvas.width = Math.round(width * pixelRatio);
     canvas.height = Math.round(height * pixelRatio);
     const ctx = canvas.getContext("2d");
     ctx.setTransform(pixelRatio, 0, 0, pixelRatio, 0, 0);
     if (background) { ctx.fillStyle = background; ctx.fillRect(0, 0, width, height); }
-    const g = new Graphics(ctx, width, height, { exporting: true, scale, noBrand });
+    const g = new Graphics(ctx, width, height, { exporting: true, scale, brandStyle });
     this.spec.draw(g);
     g.watermark();
     return canvas;
