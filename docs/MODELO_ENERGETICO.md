@@ -233,9 +233,16 @@ El umbral está medido, no elegido.
 | Alpine | 0,932 | 0,89–0,98 | COL 0,88 · GAS 0,97 | 0,707 MJ | 0,457 MJ | sí |
 | **Audi** | 1,113 | 0,91–1,32 | BOR 1,05 · **HUL 1,46** | 0,516 MJ | 1,930 MJ | **NO** |
 
-Diez de once equipos con los dos coches dentro del 10 %. El que no —Audi— se
-marca `identificado NO`, su umbral de ruido sube a 117 kW y la confianza de sus
-vueltas baja. El modelo se delata a sí mismo en vez de esconderlo.
+Diez de once equipos con los dos coches dentro del 12 % (siete de ellos dentro
+del 10 %). El que no —Audi, 1,05 frente a 1,46 m²— se marca `identificado NO`,
+su umbral de ruido sube a 117 kW y la confianza de sus vueltas baja. El modelo
+se delata a sí mismo en vez de esconderlo.
+
+`identificado` mira dos cosas, y hacen falta las dos. Que los dos coches del
+equipo coincidan, que dice si el parámetro está absorbiendo estilo de
+conducción. Y que el ajuste cierre las vueltas que **no** vio, que dice si lo ha
+identificado o simplemente memorizado. En el GP de Hungría 2026 hay equipos que
+pasan la primera y fallan la segunda.
 
 **Una vuelta de clasificación no cierra energéticamente**: el piloto llega con
 el ES cargado y lo vacía. Por eso la calibración se toma del Sprint o la Carrera
