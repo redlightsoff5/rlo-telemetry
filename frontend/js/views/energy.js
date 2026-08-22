@@ -328,6 +328,7 @@ function buildTraceOpts(data, drivers, ui) {
 
   return {
     distance: grid,
+    series,
     corners: data.corners,
     sectors: data.sectorBounds,
     panels: [

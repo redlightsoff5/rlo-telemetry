@@ -191,28 +191,36 @@ function panelDomain(panel, series) {
 
 /** MGU-K power: regulatory envelope behind, estimate in front, state-coloured. */
 function drawPowerPanel(g, panel, series, x, yScale, top, bottom) {
+  // The envelope is drawn ONCE, from the first car that has one.
+  //
+  // It is a function of car speed, and two cars on the same lap of the same
+  // circuit are within a few km/h of each other almost everywhere — so drawing
+  // it per driver stacks two nearly identical dashed curves on top of a trace
+  // that is already carrying eight state colours. The reader gains nothing and
+  // loses the ability to see the trace.
+  const withEnvelope = series.find((s) => s.ceiling && s.emphasis !== false);
+  if (withEnvelope) {
+    drawEnvelope(g, withEnvelope.ceiling, withEnvelope.floor, x, yScale,
+                 top, bottom, withEnvelope.grid);
+  }
+  // Same for the empirical baseline that clipping is measured against: it is
+  // one more dashed line, and past a single car it stops being a reference and
+  // becomes texture.
+  const solo = series.filter((s) => s.values?.[panel.key]).length === 1;
+  if (solo && withEnvelope?.expected) {
+    const pts = [];
+    for (let i = 0; i < withEnvelope.expected.length; i++) {
+      const v = withEnvelope.expected[i];
+      if (Number.isFinite(v)) pts.push([x(withEnvelope.grid[i]), yScale(v)]);
+    }
+    g.path(pts, { color: g.t.text3, width: g.s(1), dash: [3, 4], alpha: 0.5 });
+  }
+
   for (const s of series) {
     const values = s.values?.[panel.key];
     if (!values) continue;
     const dim = s.emphasis === false;
     const op = dim ? 0.35 : 1;
-
-    // The envelope. Not an estimate: the regulation, evaluated at a measured
-    // speed. Drawn as a faint filled ceiling so the taper above 290 km/h is a
-    // shape rather than a footnote.
-    if (s.ceiling && !dim) {
-      const pts = s.ceiling.map((v, i) => [x(s.distanceAt ? s.distanceAt(i) : i), yScale(v)]);
-      drawEnvelope(g, s.ceiling, s.floor, x, yScale, top, bottom, s.grid);
-      void pts;
-    }
-    if (s.expected && !dim) {
-      const pts = [];
-      for (let i = 0; i < s.expected.length; i++) {
-        const v = s.expected[i];
-        if (Number.isFinite(v)) pts.push([x(s.grid[i]), yScale(v)]);
-      }
-      g.path(pts, { color: g.t.text3, width: g.s(1), dash: [3, 4], alpha: 0.5 * op });
-    }
 
     // The estimate, one coloured segment per state.
     const states = s.states || [];
@@ -261,6 +269,17 @@ function drawEnvelope(g, ceiling, floor, x, yScale, top, bottom, grid) {
 
 /** State of charge: band first, line inside it, never a bare line. */
 function drawSocPanel(g, panel, series, x, yScale, distance) {
+  // With one car the band is a filled region, which is the clearest way to say
+  // "somewhere in here". With two it cannot be: two translucent team colours
+  // laid over each other mix to a single muddy third colour that belongs to
+  // neither car, and the reader can no longer tell whose uncertainty is whose.
+  // So past one car the band becomes its own two dashed edges, in the car's
+  // colour, which stack without blending.
+  const banded = series.filter((s) => Number.isFinite(s.band?.[panel.key])
+                                      && s.band[panel.key] > 0
+                                      && s.emphasis !== false);
+  const fillBand = banded.length <= 1;
+
   for (const s of series) {
     const values = s.values?.[panel.key];
     if (!values) continue;
@@ -276,10 +295,14 @@ function drawSocPanel(g, panel, series, x, yScale, distance) {
         upper.push([x(s.grid[i]), yScale(values[i] + band)]);
         lower.push([x(s.grid[i]), yScale(values[i] - band)]);
       }
-      if (upper.length > 1) {
+      if (upper.length > 1 && fillBand) {
         g.path([...upper, ...lower.reverse()], {
           close: true, fill: alpha(colour, 0.16), color: null,
         });
+      } else if (upper.length > 1) {
+        for (const edge of [upper, lower]) {
+          g.path(edge, { color: colour, width: g.s(1), dash: [4, 4], alpha: 0.45 });
+        }
       }
     }
 
