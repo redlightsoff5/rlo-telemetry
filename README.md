@@ -49,26 +49,35 @@ the session's weather trace and the Grand Prix's recent history. A session that
 may still be running also gets a live timing tower here, instead of a permanent
 tab that would be empty for every past session.
 
-**Ritmo** — the signature view. A horizontal distribution per driver or team:
-a density ridge, every individual lap as a dot coloured by compound, the Q1–Q3
-span, and the median as the headline marker. Then peak pace vs consistency on a
-quadrant scatter, the whole session's lap progression with the excluded laps
-still visible, and real long-run detection with degradation slopes and an
-optional (clearly labelled) fuel correction. A race additionally gets the
+**Ritmo** — the signature view. A horizontal ranking, one row per driver or
+team, carrying exactly three marks: the median as a filled dot, the best lap as
+an outlined diamond, and the middle 50 % of the laps as a thin line through
+them. Sorted by median, with the gap to the best median in the right column.
+Individual laps are one toggle away, never the default. Then peak pace vs
+consistency on a quadrant scatter, the whole session's lap progression with the
+excluded laps still visible, and real long-run detection with degradation slopes
+and an optional (clearly labelled) fuel correction. A race additionally gets the
 fuel-corrected pace ranking, which is what makes two cars comparable once the
 fuel effect is removed.
 
 **Sectores y velocidad** — an interactive sector matrix with the theoretical
-ideal lap, sector distributions, a timing table in two deliberately separate
-modes (one lap per row, or session bests flagged as coming from different laps),
-speed distributions per measurement point, a speed ranking, full-throttle share
-and a comparative speed profile that is explicit about *not* measuring downforce.
+ideal lap, per-sector consistency in the same three-mark form, a timing table in
+two deliberately separate modes (one lap per row, or session bests flagged as
+coming from different laps), a speed ranking, speed consistency per measurement
+point, full-throttle share, and a speed profile plotting real km/h against real
+km/h — average lap speed against speed-trap speed — that is explicit about *not*
+measuring downforce.
 
-**Telemetría** — any lap against any lap, resampled onto a shared
+**Telemetría** — from one car to the whole grid, resampled onto a shared
 fraction-of-lap grid so the delta at the line equals the real lap-time
-difference. Corner markers and sector boundaries run through every channel.
-Track maps colour the circuit by mini-sector dominance (decided by time, with
-ties drawn neutral), by speed, or by where time is gained and lost.
+difference. Selection is explicit: a searchable reference, a searchable
+multi-select for the field, and a lap rule per car (fastest, best representative,
+or a specific lap). Past a handful of cars the ones not in focus recede to a low
+opacity rather than being thrown away. Corner markers and sector boundaries run
+through every channel. Track maps colour the circuit by mini-sector dominance —
+every mini-sector belongs to exactly one driver, decided on transit time at full
+precision, with no tie threshold — by speed, or by where time is gained and
+lost.
 
 **Carrera / Estrategia** — position evolution, gaps against any reference,
 detected key moments, duels, the tyre plan, pit-stop cost, degradation against
@@ -88,6 +97,17 @@ tyre age, and a strategy simulator fitted to the race's own clean laps.
   degradation slopes and the speed profile carry their assumptions with them.
 - **Every derived chart explains itself.** The ⓘ Método button shows source,
   filtering, calculation, assumptions and limitations.
+- **Quartiles are never called Q1 and Q3.** In Formula 1 those are qualifying
+  phases. The UI says "50 % central" and "variación central"; the Methodology
+  panel says percentile 75 − percentile 25.
+- **Every analytical component exports.** The same menu everywhere: PNG at high
+  resolution, 16:9, Instagram 4:5, square 1:1, and CSV of the view on screen.
+  Images are re-rendered at the target size, never scaled up from the screen,
+  and a table too long to stay legible becomes a numbered package rather than
+  an unreadable one.
+- **Contrast is measured, not judged.** `frontend/js/format.js` carries the WCAG
+  relative-luminance maths; every ink token clears AA against every surface, and
+  team colours are used for markers, lines and bars — not for text.
 
 ## Run it
 
@@ -132,7 +152,8 @@ frontend/
     charts/     the canvas chart engine and every renderer
     ui/         ChartCard, controls, tables, states
     views/      one module per section
-    export/     PNG · CSV · social compositions (16:9, 4:5, 1:1)
+    export/     social.js  the shared branded frame, CSV, downloads
+                tableImage.js  tables re-drawn for export, with pagination
 cache/          FastF1's local data cache (auto-created)
 ```
 

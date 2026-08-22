@@ -10,6 +10,8 @@ assumptions and limitations. That block is what the ⓘ buttons in the UI show.
 
 from __future__ import annotations
 
+from collections import OrderedDict
+
 import numpy as np
 import pandas as pd
 from flask import Blueprint, jsonify, request
@@ -58,6 +60,10 @@ from metrics import (
 
 bp = Blueprint("v2", __name__, url_prefix="/api/v2")
 
+# The telemetry workspace compares as many cars as the session has. 22 is the
+# size of a modern grid; it is a ceiling on the request, not a design limit.
+MAX_COMPARE_DRIVERS = 22
+
 
 # --------------------------------------------------------------------------- #
 # Request plumbing
@@ -72,6 +78,53 @@ def _args():
 def _cache_key(name: str) -> str:
     extra = "&".join(f"{k}={v}" for k, v in sorted(request.args.items()))
     return f"{name}?{extra}"
+
+
+# Telemetry for one lap is the expensive call in the whole app: FastF1 merges
+# car data with position data and integrates the distance channel every time.
+# A 22-car comparison asks for the same 22 laps twice — once for the channels,
+# once for the dominance map — so the result is memoised for the request pair.
+_TEL_CACHE: OrderedDict[tuple, object] = OrderedDict()
+_TEL_CACHE_MAX = 64
+
+
+def _lap_telemetry(session, abbr, lap_no, key):
+    """The telemetry of one lap, or (None, None) when it cannot be used.
+
+    Returns ``(lap, telemetry)``. A lap whose trace is too short or has no
+    distance channel is unusable for any distance-synchronised comparison, and
+    saying so here means every caller drops the same laps for the same reason.
+    """
+    cache_key = (key, abbr, lap_no)
+    hit = _TEL_CACHE.get(cache_key)
+    if hit is not None:
+        _TEL_CACHE.move_to_end(cache_key)
+        return hit
+
+    result = (None, None)
+    d_laps = session.laps.pick_drivers(abbr)
+    if d_laps is not None and not d_laps.empty:
+        lap = None
+        if lap_no:
+            sub = d_laps[d_laps["LapNumber"] == lap_no]
+            if not sub.empty:
+                lap = sub.iloc[0]
+        if lap is None:
+            lap = d_laps.pick_fastest()
+        try:
+            tel = lap.get_telemetry()
+        except Exception:  # noqa: BLE001
+            tel = None
+        if tel is not None and not tel.empty and "Distance" in tel:
+            dist = tel["Distance"].to_numpy(dtype=float)
+            if dist.size >= 20 and dist[-1] > 0:
+                result = (lap, tel)
+
+    _TEL_CACHE[cache_key] = result
+    _TEL_CACHE.move_to_end(cache_key)
+    while len(_TEL_CACHE) > _TEL_CACHE_MAX:
+        _TEL_CACHE.popitem(last=False)
+    return result
 
 
 def _prepare(code_default=None, *, telemetry=False, weather=False):
@@ -326,8 +379,8 @@ def _insights(ctx, cleaned, teams, session_best) -> list[dict]:
         tight = min(consistent, key=lambda t: t["stats"]["iqr"])
         out.append({
             "id": "consistency",
-            "text": f"{tight['team']} es el equipo con menor dispersión: {tight['stats']['iqr']:.3f} s entre Q1 y Q3 ({tight['stats']['n']} vueltas).",
-            "how": "Rango intercuartílico (Q3−Q1) de las vueltas representativas. Robusto frente a una vuelta arruinada por tráfico.",
+            "text": f"{tight['team']} presenta la menor variación de ritmo: {tight['stats']['iqr']:.3f} s en el 50 % central de sus vueltas ({tight['stats']['n']} vueltas).",
+            "how": "Calculado como percentil 75 − percentil 25 de las vueltas representativas. Robusto frente a una vuelta arruinada por tráfico.",
             "metric": tight["stats"]["iqr"],
         })
 
@@ -558,7 +611,7 @@ def pace():
                     f"{report['threshold']:.0%} de la {report['basis']} "
                     f"({report['cutoff']:.3f} s)." if report.get("cutoff") else "Vueltas representativas."
                 ),
-                "calculation": "Distribución por piloto: KDE gaussiano (regla de Silverman) sobre las vueltas restantes, con puntos individuales, mediana, Q1 y Q3. En vista por equipos se agrupan las vueltas de ambos coches en una única muestra — no es la media de dos medianas.",
+                "calculation": "Por piloto se publican la mediana, la mejor vuelta y el 50 % central de sus vueltas (percentil 25 a percentil 75), además de cada vuelta individual. En vista por equipos se agrupan las vueltas de ambos coches en una única muestra — no es la media de dos medianas.",
                 "assumptions": "Cada vuelta que pasa el filtro cuenta como un intento representativo del coche.",
                 "limitations": "No se puede detectar tráfico ni rebufo con los datos públicos; en libres las cargas de combustible son desconocidas y distintas entre equipos.",
             },
@@ -863,12 +916,11 @@ def speed():
             "channels": channels,
             "defaultChannel": "ST" if channels.get("ST", {}).get("available") else next(
                 (k for k, v in channels.items() if v.get("available")), None),
-            "aeroProxy": _aero_proxy(ctx, cleaned),
             "filtering": report,
             "methodology": {
                 "source": "Velocidades de paso publicadas por el timing de F1 (SpeedI1, SpeedI2, SpeedFL, SpeedST) vía FastF1.",
                 "filtering": "Una muestra por vuelta representativa. Las vueltas sin lectura no cuentan: no se sustituyen por cero.",
-                "calculation": "Para cada piloto (o equipo, agrupando las vueltas de ambos coches) se muestra la distribución completa: mediana, Q1–Q3, máximo y P90/P95 cuando hay muestras suficientes.",
+                "calculation": "Para cada piloto (o equipo, agrupando las vueltas de ambos coches) se publican la mediana, el 50 % central de las lecturas (percentil 25 a percentil 75), el máximo y P90/P95 cuando hay muestras suficientes.",
                 "assumptions": "Todas las lecturas de un mismo canal proceden del mismo punto del circuito, así que son comparables entre coches.",
                 "limitations": "La velocidad depende de rebufo, DRS, despliegue eléctrico y carga de combustible. SpeedST NO es lo mismo que la punta máxima de telemetría: son puntos de medición distintos.",
             },
@@ -878,68 +930,111 @@ def speed():
     return _cached("speed", build)
 
 
-def _aero_proxy(ctx, cleaned):
-    """Comparative speed profile — explicitly NOT a downforce measurement.
+# --------------------------------------------------------------------------- #
+# 4b. Speed profile — real values, one point per team
+# --------------------------------------------------------------------------- #
+@bp.route("/speedprofile")
+def speed_profile():
+    def build():
+        # Telemetry is needed for exactly one number — the lap distance — which
+        # is what turns a lap time into a speed in km/h. The session cache means
+        # this is free once any other telemetry analysis has run.
+        ctx, err = _prepare(telemetry=True)
+        if err:
+            return None, err
+        session, df, kind = ctx["session"], ctx["df"], ctx["kind"]
+        cleaned, _ = clean_laps(df, kind)
+        if cleaned.empty or "SpeedST" not in cleaned:
+            return None, api_error("Sin lecturas de speed trap para esta sesión.", 404)
 
-    X: how fast the car is around the whole lap, expressed as a percentage
-       difference in average speed vs the field median. Because every car covers
-       the same track, average-speed ratio is exactly the inverse lap-time
-       ratio, so no assumption about circuit length is needed.
-    Y: straight-line speed vs the field median, in km/h.
-    """
-    if cleaned.empty or "SpeedST" not in cleaned:
+        lap_distance = _lap_distance(session)
+        rows = []
+        for team, grp in cleaned.groupby("Team"):
+            if not isinstance(team, str):
+                continue
+            lap_secs = grp["secs"].dropna()
+            st = grp["SpeedST"].dropna()
+            if len(lap_secs) < 3 or st.empty:
+                continue
+            median_lap = float(lap_secs.median())
+            rows.append({
+                "team": team,
+                "color": next((ctx["colors"].get(d, {}).get("color") for d in grp["Driver"].unique()
+                               if ctx["colors"].get(d)), None),
+                "drivers": sorted(grp["Driver"].unique().tolist()),
+                "lapSeconds": num(median_lap, 3),
+                # Average speed over the whole lap: the distance the car covers
+                # divided by the time it takes. Same distance for everyone, so
+                # the ranking is exactly the lap-time ranking — but the number
+                # on the axis is a real speed, not an index.
+                "avgLapSpeed": num(lap_distance / median_lap * 3.6, 1) if lap_distance else None,
+                "speedTrapMedian": num(float(st.median()), 1),
+                "speedTrapMax": num(float(st.max()), 1),
+                "speedTrapP95": num(float(np.percentile(st, 95)), 1),
+                "n": int(len(lap_secs)),
+            })
+        if len(rows) < 3:
+            return None, api_error("Se necesitan al menos tres equipos con vueltas representativas.", 404)
+
+        med_lap = float(np.median([r["lapSeconds"] for r in rows]))
+        med_speed = float(np.median([r["avgLapSpeed"] for r in rows])) if lap_distance else None
+        med_trap = float(np.median([r["speedTrapMedian"] for r in rows]))
+        for r in rows:
+            # Expert view only: the same two axes expressed against the grid
+            # median. Average-speed ratio is the lap-time ratio inverted.
+            r["avgSpeedDelta"] = num((med_lap / r["lapSeconds"] - 1) * 100, 3)
+            r["straightDelta"] = num(r["speedTrapMedian"] - med_trap, 1)
+        rows.sort(key=lambda r: -r["avgSpeedDelta"])
+
+        payload = {
+            **ctx["meta"],
+            "rows": rows,
+            "lapDistance": num(lap_distance, 1) if lap_distance else None,
+            "grid": {
+                "avgLapSpeed": num(med_speed, 1) if med_speed else None,
+                "speedTrapMedian": num(med_trap, 1),
+                "lapSeconds": num(med_lap, 3),
+            },
+            "axisLabels": {
+                "x": "Velocidad media de vuelta (km/h)",
+                "y": "Velocidad Speed Trap (km/h)",
+                "xNormalised": "Δ velocidad media de vuelta (%)",
+                "yNormalised": "Δ Speed Trap (km/h)",
+            },
+            "quadrants": {
+                "xPositive": "Más velocidad media de vuelta",
+                "yPositive": "Más velocidad en recta",
+            },
+            "disclaimer": (
+                "Indicador comparativo. No mide directamente drag, downforce ni eficiencia "
+                "aerodinámica. La velocidad en recta y la velocidad media de vuelta también "
+                "dependen de neumáticos, carga de combustible, despliegue eléctrico, DRS, "
+                "rebufo, tráfico y de la ejecución del piloto."
+            ),
+            "methodology": {
+                "source": "Tiempos por vuelta y SpeedST de las vueltas representativas, más la distancia de vuelta medida en la telemetría de posición.",
+                "filtering": "Se agrupan las vueltas representativas de ambos coches de cada equipo; se necesitan al menos 3 vueltas por equipo.",
+                "calculation": "Eje X: distancia de vuelta dividida entre la mediana del tiempo por vuelta del equipo, en km/h. Eje Y: mediana de SpeedST del equipo. Las líneas centrales son la mediana de la parrilla en cada eje. La vista Expert resta esas medianas para mostrar las mismas dos magnitudes como diferencias.",
+                "assumptions": "Todos los coches recorren la misma distancia de vuelta, la medida en la vuelta rápida de la sesión.",
+                "limitations": "No separa el efecto del motor, el rebufo, el DRS ni la carga de combustible. SpeedST es el punto de medición del circuito, no la punta máxima de la telemetría.",
+            },
+        }
+        return (payload, session), None
+
+    return _cached("speedprofile", build)
+
+
+def _lap_distance(session) -> float | None:
+    """Length of a lap, in metres, as the telemetry actually measures it."""
+    try:
+        lap = session.laps.pick_fastest()
+        tel = lap.get_telemetry()
+        if tel is None or tel.empty or "Distance" not in tel:
+            return None
+        d = float(tel["Distance"].to_numpy(dtype=float)[-1])
+        return d if d > 500 else None
+    except Exception:  # noqa: BLE001
         return None
-    rows = []
-    for team, grp in cleaned.groupby("Team"):
-        if not isinstance(team, str):
-            continue
-        lap_secs = grp["secs"].dropna()
-        st = grp["SpeedST"].dropna()
-        if len(lap_secs) < 3 or st.empty:
-            continue
-        rows.append({
-            "team": team,
-            "color": next((ctx["colors"].get(d, {}).get("color") for d in grp["Driver"].unique()
-                           if ctx["colors"].get(d)), None),
-            "drivers": sorted(grp["Driver"].unique().tolist()),
-            "lapSeconds": num(lap_secs.median(), 3),
-            "straightLine": num(np.percentile(st, 95), 1),
-            "straightLineMax": num(st.max(), 1),
-            "n": int(len(lap_secs)),
-        })
-    if len(rows) < 3:
-        return None
-    med_lap = float(np.median([r["lapSeconds"] for r in rows]))
-    med_st = float(np.median([r["straightLine"] for r in rows]))
-    for r in rows:
-        # Average speed ratio = lap-time ratio inverted; expressed as a percentage.
-        r["avgSpeedDelta"] = num((med_lap / r["lapSeconds"] - 1) * 100, 3)
-        r["straightDelta"] = num(r["straightLine"] - med_st, 1)
-    rows.sort(key=lambda r: -r["avgSpeedDelta"])
-    return {
-        "rows": rows,
-        "reference": {"lapSeconds": num(med_lap, 3), "straightLine": num(med_st, 1)},
-        "axisLabels": {"x": "Δ velocidad media de vuelta (%)", "y": "Δ velocidad en recta (km/h)"},
-        "quadrants": {
-            "xPositive": "Mayor velocidad media de vuelta",
-            "xNegative": "Menor velocidad media de vuelta",
-            "yPositive": "Mayor velocidad en recta",
-            "yNegative": "Menor velocidad en recta",
-        },
-        "disclaimer": (
-            "Es un indicador comparativo de rendimiento, no una medición aerodinámica. "
-            "La velocidad en recta y la velocidad media de vuelta también dependen de neumáticos, "
-            "carga de combustible, despliegue eléctrico, DRS, rebufo, tráfico y de la ejecución del piloto. "
-            "No mide directamente la resistencia ni la carga aerodinámica."
-        ),
-        "methodology": {
-            "source": "Tiempos por vuelta y SpeedST de las vueltas representativas.",
-            "filtering": "Se agrupan las vueltas representativas de ambos coches de cada equipo; se necesitan al menos 3 vueltas por equipo.",
-            "calculation": "Eje X: mediana del tiempo por vuelta del equipo comparada con la mediana de la parrilla, convertida a diferencia porcentual de velocidad media (la relación de velocidades medias es la inversa de la relación de tiempos). Eje Y: percentil 95 de SpeedST del equipo menos la mediana de la parrilla.",
-            "assumptions": "Todos los coches recorren la misma distancia de vuelta, así que la relación de tiempos equivale a la relación de velocidades medias.",
-            "limitations": "No separa el efecto del motor, el rebufo, el DRS ni la carga de combustible. No es una medida de downforce ni de drag.",
-        },
-    }
 
 
 # --------------------------------------------------------------------------- #
@@ -1074,7 +1169,7 @@ def longruns():
             "methodology": {
                 "source": "Tiempos por vuelta, compuesto y vida del neumático del timing oficial vía FastF1.",
                 "filtering": f"Una tanda cuenta como long run con {min_laps} o más vueltas utilizables: se quitan entradas/salidas de boxes, vueltas anuladas, SC/VSC/roja y todo lo que esté más de un 5 % por encima de la mediana de la propia tanda (tráfico, vuelta de enfriamiento).",
-                "calculation": "Por tanda: mediana, media, Q1–Q3 y pendiente de degradación por mínimos cuadrados sobre (vida del neumático, tiempo por vuelta). La pendiente solo se ajusta con 4 muestras o más.",
+                "calculation": "Por tanda: mediana, media, variación central (percentil 75 − percentil 25) y pendiente de degradación por mínimos cuadrados sobre (vida del neumático, tiempo por vuelta). La pendiente solo se ajusta con 4 muestras o más.",
                 "assumptions": f"La corrección de combustible es un MODELO: se supone un efecto de {coeff:.3f} s por vuelta de combustible ({coeff_source}) y se lleva cada vuelta al nivel de combustible de la primera vuelta de la tanda.",
                 "limitations": "En libres la carga inicial de combustible es desconocida, así que las tandas de equipos distintos no son directamente comparables. Degradación y combustible están confundidos dentro de una tanda; separarlos exige un supuesto externo.",
             },
@@ -1131,11 +1226,9 @@ def dominance():
             return None, err
         session, df = ctx["session"], ctx["df"]
         wanted = [d.strip().upper() for d in (request.args.get("drivers") or "").split(",") if d.strip()]
-        threshold = request.args.get("threshold", type=float)
-        threshold = 0.01 if threshold is None else max(0.0, min(threshold, 0.5))
 
         picks = []
-        for item in wanted[:3]:
+        for item in wanted[:MAX_COMPARE_DRIVERS]:
             abbr, _, lap_txt = item.partition(":")
             try:
                 lap_no = int(lap_txt) if lap_txt else None
@@ -1146,23 +1239,14 @@ def dominance():
             fastest = df.dropna(subset=["secs"]).sort_values("secs").drop_duplicates("Driver")
             picks = [(d, None) for d in fastest["Driver"].head(2)]
 
-        tels, meta = [], []
+        tel_key = (ctx["year"], ctx["round"], ctx["code"])
+        tels, meta, dropped = [], [], []
         for abbr, lap_no in picks:
-            d_laps = session.laps.pick_drivers(abbr)
-            if d_laps is None or d_laps.empty:
-                continue
-            lap = None
-            if lap_no:
-                sub = d_laps[d_laps["LapNumber"] == lap_no]
-                if not sub.empty:
-                    lap = sub.iloc[0]
-            if lap is None:
-                lap = d_laps.pick_fastest()
-            try:
-                tel = lap.get_telemetry()
-            except Exception:  # noqa: BLE001
-                continue
-            if tel is None or tel.empty:
+            lap, tel = _lap_telemetry(session, abbr, lap_no, tel_key)
+            if tel is None:
+                # One unusable trace must not take the map down with it: the
+                # car is reported as excluded and the other 21 still get a map.
+                dropped.append(abbr)
                 continue
             tels.append(tel)
             info = ctx["colors"].get(abbr, {})
@@ -1178,7 +1262,7 @@ def dominance():
         ref = tels[0]
         dist = ref["Distance"].to_numpy(dtype=float)
         n_seg = _mini_sector_count(float(dist[-1]))
-        dom = mini_sector_dominance(tels, n_seg, threshold)
+        dom = mini_sector_dominance(tels, n_seg)
         if dom is None:
             return None, api_error("No se pudo calcular la dominancia por mini-sectores.", 404)
 
@@ -1212,14 +1296,15 @@ def dominance():
             "delta": [num(v, 3) for v in delta[idx]],
             "miniSectors": dom,
             "miniSectorCount": n_seg,
+            "excluded": dropped,
             "lapDistance": num(float(dist[-1]), 1),
             "corners": corners,
             "methodology": {
                 "source": "Telemetría de posición y tiempo de FastF1 para las vueltas seleccionadas.",
                 "filtering": "Se comparan las vueltas elegidas (por defecto la más rápida de cada piloto).",
-                "calculation": f"El trazado se divide en {n_seg} mini-sectores de igual distancia. En cada uno se compara el TIEMPO empleado, no la velocidad máxima. Las vueltas se interpolan sobre la fracción de vuelta recorrida, no sobre el índice de muestra.",
-                "assumptions": "Ambas vueltas cubren el mismo recorrido; la distancia medida se normaliza a 0–1 para que la comparación sea justa aunque el trazado registrado difiera unos metros.",
-                "limitations": f"Diferencias por debajo de {threshold:.3f} s se marcan como empate: por debajo de ese margen el ganador está dentro del ruido de la señal de posición.",
+                "calculation": f"El trazado se divide en {n_seg} mini-sectores de igual distancia. En cada uno se compara el TIEMPO empleado, no la velocidad máxima, con la máxima precisión disponible y antes de redondear. Cada mini-sector se adjudica siempre al piloto con menor tiempo de tránsito: no se usa umbral de empate. Si dos tiempos resultaran exactamente iguales, gana quien llega antes al final del mini-sector (menor tiempo acumulado).",
+                "assumptions": "Todas las vueltas cubren el mismo recorrido; la distancia medida se normaliza a 0–1 para que la comparación sea justa aunque el trazado registrado difiera unos metros.",
+                "limitations": "Un margen muy pequeño sigue siendo un margen: en mini-sectores decididos por milésimas el resultado depende de la resolución de la señal de posición, así que el margen se publica junto al ganador.",
             },
         }
         return (payload, session), None
@@ -1555,7 +1640,7 @@ def lapcompare():
         session, df = ctx["session"], ctx["df"]
         wanted = [d.strip().upper() for d in (request.args.get("drivers") or "").split(",") if d.strip()]
         picks = []
-        for item in wanted[:3]:
+        for item in wanted[:MAX_COMPARE_DRIVERS]:
             abbr, _, lap_txt = item.partition(":")
             try:
                 lap_no = int(lap_txt) if lap_txt else None
@@ -1568,27 +1653,14 @@ def lapcompare():
 
         n = 600
         frac = np.linspace(0.0, 1.0, n)
-        entries = []
+        tel_key = (ctx["year"], ctx["round"], ctx["code"])
+        entries, dropped = [], []
         for abbr, lap_no in picks:
-            d_laps = session.laps.pick_drivers(abbr)
-            if d_laps is None or d_laps.empty:
-                continue
-            lap = None
-            if lap_no:
-                sub = d_laps[d_laps["LapNumber"] == lap_no]
-                if not sub.empty:
-                    lap = sub.iloc[0]
-            if lap is None:
-                lap = d_laps.pick_fastest()
-            try:
-                tel = lap.get_telemetry()
-            except Exception:  # noqa: BLE001
-                continue
-            if tel is None or tel.empty or "Distance" not in tel:
+            lap, tel = _lap_telemetry(session, abbr, lap_no, tel_key)
+            if tel is None:
+                dropped.append(abbr)
                 continue
             dist = tel["Distance"].to_numpy(dtype=float)
-            if dist.size < 20 or dist[-1] <= 0:
-                continue
             d = dist / dist[-1]
             info = ctx["colors"].get(abbr, {})
             secs = td_to_seconds(lap.get("LapTime"))
@@ -1640,6 +1712,7 @@ def lapcompare():
         payload = {
             **ctx["meta"],
             "reference": ref["driver"],
+            "excluded": dropped,
             "distance": [num(v, 1) for v in grid],
             "lapDistance": num(float(ref["lapDistance"]), 1),
             "referenceTime": [num(v, 3) for v in ref_time],

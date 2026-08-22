@@ -189,7 +189,8 @@ def clean_laps(df: pd.DataFrame, kind: str, *, exclude_yellow: bool = True,
 def dist_stats(values) -> dict | None:
     """Robust summary of a sample. ``None`` when there is nothing to summarise.
 
-    ``iqr`` (Q3-Q1) is the consistency measure used across the app: unlike the
+    ``iqr`` — the width of the middle 50 % of the sample, presented in the UI as
+    "variación central" — is the consistency measure used across the app: unlike the
     standard deviation it is not destroyed by a single traffic-ruined lap.
     ``std`` is still reported for reference.
     """
@@ -579,19 +580,23 @@ def resample_by_distance(tel: pd.DataFrame, grid_fraction: np.ndarray) -> dict |
     return out
 
 
-def mini_sector_dominance(tels: list[pd.DataFrame], n_sectors: int,
-                          threshold: float = 0.01) -> dict | None:
+def mini_sector_dominance(tels: list[pd.DataFrame], n_sectors: int) -> dict | None:
     """Who is quickest through each mini-sector, decided by TIME.
 
     The lap is cut into ``n_sectors`` equal-distance slices and each driver's
-    elapsed time through a slice is compared. Differences below ``threshold``
-    seconds are reported as a tie rather than painted as a win — at 1/100 s the
-    winner is inside the noise of the position trace.
+    transit time through a slice is compared at full float precision, before any
+    rounding. Every slice is awarded to exactly one driver — there is no tie
+    threshold, because a threshold turns a real (if small) advantage into a grey
+    segment that belongs to nobody.
+
+    Should two transit times come out bit-for-bit identical — which resampling
+    onto a shared grid can produce — the slice goes to whoever reached its end
+    first, i.e. the smaller cumulative time from the start of the lap.
     """
     if not tels or len(tels) < 2:
         return None
     bounds = np.linspace(0.0, 1.0, n_sectors + 1)
-    times = []
+    transit, cumulative = [], []
     for tel in tels:
         if tel is None or tel.empty or "Distance" not in tel:
             return None
@@ -599,19 +604,32 @@ def mini_sector_dominance(tels: list[pd.DataFrame], n_sectors: int,
         if d.size < 10 or d[-1] <= 0:
             return None
         t = tel["Time"].dt.total_seconds().to_numpy(dtype=float)
-        times.append(np.diff(np.interp(bounds, d / d[-1], t)))
-    mat = np.vstack(times)
-    winner = np.argmin(mat, axis=0)
-    best = mat.min(axis=0)
-    second = np.sort(mat, axis=0)[1] if mat.shape[0] > 1 else best
+        at = np.interp(bounds, d / d[-1], t)
+        at = at - at[0]                      # elapsed from the start of the lap
+        transit.append(np.diff(at))
+        cumulative.append(at[1:])            # cumulative time at each slice's end
+    mat = np.vstack(transit)
+    cum = np.vstack(cumulative)
+
+    # Lexicographic ranking down each column: transit time first, cumulative
+    # time at the end of the slice as the tie-break. np.lexsort treats the LAST
+    # key as primary, hence the order of the tuple.
+    order = np.lexsort((cum, mat), axis=0)
+    winner = order[0]
+    best = np.take_along_axis(mat, order[:1], axis=0)[0]
+    second = np.take_along_axis(mat, order[1:2], axis=0)[0] if mat.shape[0] > 1 else best
     margin = second - best
-    tied = margin < threshold
+
+    wins = [int(np.count_nonzero(winner == i)) for i in range(mat.shape[0])]
     return {
         "bounds": [num(b, 4) for b in bounds],
-        "winner": [(-1 if tied[i] else int(w)) for i, w in enumerate(winner)],
-        "margin": [num(m, 3) for m in margin],
+        "winner": [int(w) for w in winner],
+        # Kept at higher precision than the display needs: the adjudication runs
+        # on the raw floats, and this is only the reported margin.
+        "margin": [num(m, 4) for m in margin],
         "times": [[num(v, 3) for v in row] for row in mat],
-        "threshold": threshold,
+        "cumulative": [[num(v, 3) for v in row] for row in cum],
+        "wins": wins,
     }
 
 

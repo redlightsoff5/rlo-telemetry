@@ -7,7 +7,7 @@
    ========================================================================== */
 
 import { scaleLinear, extent, padExtent } from "./engine.js";
-import { readable, alpha, markFor } from "../format.js";
+import { readable, readableText, alpha, markFor } from "../format.js";
 
 export function scatterSpec(opts) {
   const points = opts.points || [];
@@ -16,7 +16,7 @@ export function scatterSpec(opts) {
     height: (width) => Math.round(Math.min(Math.max(width * 0.56, 280), 520)),
     tooltip: opts.tooltip,
     draw(g) {
-      g.setMargin({ top: 22, right: 20, bottom: 46, left: 58 });
+      g.setMargin({ top: 22, right: 20, bottom: opts.xSubLabel ? 58 : 46, left: 58 });
       const p = g.plot;
       g.frame();
 
@@ -30,6 +30,22 @@ export function scatterSpec(opts) {
 
       g.axisY(y, { format: opts.yFormat, title: opts.yLabel, count: 5 });
       g.axisX(x, { format: opts.xFormat, title: opts.xLabel, count: 5 });
+
+      // Axis sub-labels say which direction is better, in words, so the reader
+      // never has to work out whether a scale was inverted.
+      if (opts.xSubLabel) {
+        g.text(opts.xSubLabel, (p.x0 + p.x1) / 2, g.height - g.s(4), {
+          size: 8.5, weight: 600, color: g.t.text3, align: "center", baseline: "bottom",
+        });
+      }
+      if (opts.ySubLabel) {
+        const ctx = g.ctx;
+        ctx.save();
+        ctx.translate(g.s(22), (p.y0 + p.y1) / 2);
+        ctx.rotate(-Math.PI / 2);
+        g.text(opts.ySubLabel, 0, 0, { size: 8.5, weight: 600, color: g.t.text3, align: "center" });
+        ctx.restore();
+      }
 
       // ---- quadrant guides ------------------------------------------- #
       const q = opts.quadrants;
@@ -45,6 +61,20 @@ export function scatterSpec(opts) {
         if (labels.xNeg) g.text(labels.xNeg, p.x0 + pad, p.y0 + g.s(10), { size: 9, weight: 650, color: g.t.text3, align: "left" });
         if (labels.yPos) g.text(labels.yPos, p.x0 + pad, p.y0 + g.s(24), { size: 9, weight: 650, color: g.t.text3, align: "left" });
         if (labels.yNeg) g.text(labels.yNeg, p.x0 + pad, p.y1 - g.s(10), { size: 9, weight: 650, color: g.t.text3, align: "left" });
+
+        // Corner captions name what each quadrant MEANS. Deliberately faint:
+        // they are a key to the plot, not a verdict printed over the cars.
+        const corners = q.corners || {};
+        const caption = (text, cx, cy, align, baseline) => {
+          if (!text) return;
+          g.text(text, cx, cy, {
+            size: 8.5, weight: 600, color: alpha(g.t.text3, 0.75), align, baseline,
+          });
+        };
+        caption(corners.topLeft, p.x0 + pad, p.y0 + g.s(9), "left", "middle");
+        caption(corners.topRight, p.x1 - pad, p.y0 + g.s(9), "right", "middle");
+        caption(corners.bottomLeft, p.x0 + pad, p.y1 - g.s(9), "left", "middle");
+        caption(corners.bottomRight, p.x1 - pad, p.y1 - g.s(9), "right", "middle");
       }
 
       // ---- points ------------------------------------------------------ #
@@ -86,7 +116,7 @@ export function scatterSpec(opts) {
           placed.push(box);
           g.text(point.label, lx, ly, {
             size: 9.5, weight: 700, mono: true,
-            color: active ? g.t.text : alpha(color, 0.92),
+            color: active ? g.t.text : readableText(point.color, g.t.bg),
           });
           break;
         }

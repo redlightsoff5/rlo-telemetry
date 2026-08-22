@@ -8,7 +8,10 @@
    ========================================================================== */
 
 import { el, mount, clear, dismissable } from "../dom.js";
-import { composeSocial, SOCIAL_FORMATS, downloadCanvas, downloadCSV } from "../export/social.js";
+import {
+  composeSocial, chartPNG, SOCIAL_FORMATS, downloadCanvas, downloadCanvases, downloadCSV,
+} from "../export/social.js";
+import { tableImages } from "../export/tableImage.js";
 import { hideTip, createChart } from "../charts/engine.js";
 
 export class ChartCard {
@@ -93,9 +96,24 @@ export class ChartCard {
     return this;
   }
 
+  /**
+   * Register the card's content as a TABLE for export. A table is not drawn
+   * through the chart engine: it goes to the table renderer, which sizes the
+   * image to the rows and splits a long table into a numbered package rather
+   * than shrinking it below a legible size.
+   *
+   * @param {() => {head, rows}} factory  read at export time, so the image
+   *        always reflects the mode and filters currently on screen
+   */
+  setTableExport(factory) {
+    this.tableFactory = factory;
+    this._buildTools();
+    return this;
+  }
+
   /** True when this card can produce an image at all. */
   get exportable() {
-    return !!(this.chart || this.specFactory);
+    return !!(this.chart || this.specFactory || this.tableFactory);
   }
 
   /**
@@ -140,7 +158,7 @@ export class ChartCard {
         onclick: () => openMethodology(this.opts.title, this.opts.methodology),
       }, "ⓘ Método"));
     }
-    if (this.specFactory) {
+    if (this.specFactory || this.tableFactory) {
       tools.push(el("button.tool-btn", {
         type: "button",
         title: "Ver a pantalla completa",
@@ -155,8 +173,9 @@ export class ChartCard {
     mount(this.toolsNode, tools);
   }
 
-  /** Full-screen view: the same spec, re-rendered into the space available. */
+  /** Full-screen view: the same content, re-rendered into the space available. */
   _expand() {
+    if (this.tableFactory && !this.specFactory) { this._expandTable(); return; }
     if (!this.specFactory) return;
     hideTip();
     const host = el("div.chart.expand-chart");
@@ -181,35 +200,62 @@ export class ChartCard {
     const chart = createChart(host, this.specFactory());
   }
 
+  /** A table at full screen is the export render, shown rather than saved. */
+  _expandTable() {
+    hideTip();
+    const [image] = tableImages({ ...this._imageOpts("png"), ...this.tableFactory() });
+    if (!image) return;
+    const close = () => { overlay.remove(); document.removeEventListener("keydown", onKey); };
+    const onKey = (event) => { if (event.key === "Escape") close(); };
+    const img = el("img", {
+      src: image.canvas.toDataURL("image/png"),
+      alt: this.opts.title || "",
+      style: { width: "100%", height: "auto", borderRadius: "6px" },
+    });
+    const panel = el("div.panel.expand-panel", { role: "dialog", "aria-modal": "true" },
+      el("header.panel-head",
+        el("h3", {}, this.opts.title || ""),
+        el("button.close-x", { type: "button", "aria-label": "Cerrar", onclick: close }, "✕")),
+      el("div.panel-body", { style: { padding: "12px" } }, img));
+    const overlay = el("div.overlay", {
+      onclick: (event) => { if (event.target === overlay) close(); },
+    }, panel);
+    document.body.append(overlay);
+    document.addEventListener("keydown", onKey);
+  }
+
   _openExport(anchor) {
     hideTip();
     if (this._menu) { this._closeMenu(); return; }
-    const items = [];
 
-    const hasChart = () => this.exportable;
+    // The same menu on every analytical component in the app: images first,
+    // then data. Nothing here is card-specific, so a reader who has exported
+    // one chart already knows how to export all of them.
+    const items = [];
+    const image = this.exportable;
+
+    items.push(el("div.micro.group-label", {}, "Imagen"));
     items.push(el("button", {
       type: "button",
+      disabled: !image,
       onclick: () => { this._closeMenu(); this._exportPNG(); },
-      disabled: !hasChart(),
-    }, "PNG — imagen a alta resolución"));
-
-    if (this.opts.csv) {
+    }, "PNG alta resolución"));
+    for (const [key, fmt] of Object.entries(SOCIAL_FORMATS)) {
       items.push(el("button", {
         type: "button",
-        onclick: () => { this._closeMenu(); this._exportCSV(); },
-      }, "CSV — datos del gráfico"));
+        disabled: !image,
+        onclick: () => { this._closeMenu(); this._exportSocial(key); },
+      }, fmt.label));
     }
 
-    if (hasChart()) {
-      items.push(el("div.sep"));
-      items.push(el("div.micro.group-label", {}, "Export social"));
-      for (const [key, fmt] of Object.entries(SOCIAL_FORMATS)) {
-        items.push(el("button", {
-          type: "button",
-          onclick: () => { this._closeMenu(); this._exportSocial(key); },
-        }, fmt.label));
-      }
-    }
+    items.push(el("div.sep"));
+    items.push(el("div.micro.group-label", {}, "Datos"));
+    items.push(el("button", {
+      type: "button",
+      disabled: !this.opts.csv,
+      title: this.opts.csv ? "Datos de la vista actual" : "Sin datos tabulables",
+      onclick: () => { this._closeMenu(); this._exportCSV(); },
+    }, "CSV"));
 
     const menu = el("div.menu", { role: "menu" }, items);
     this.node.style.position = "relative";
@@ -248,9 +294,28 @@ export class ChartCard {
     return slug || "rlo-telemetry";
   }
 
+  /** Title, subtitle and event line shared by every image this card produces. */
+  _imageOpts(format) {
+    const ctx = this.opts.context?.() || {};
+    return {
+      format,
+      title: this.opts.title,
+      subtitle: ctx.subtitle || (this.meta || []).join(" · "),
+      event: ctx.event,
+      session: ctx.session,
+      note: this.opts.socialNote,
+    };
+  }
+
   _exportPNG() {
+    if (this.tableFactory) {
+      const table = this.tableFactory();
+      const images = tableImages({ ...this._imageOpts("png"), ...table });
+      if (images.length) downloadCanvas(images[0].canvas, `${this._fileBase()}.png`);
+      return;
+    }
     this._withExportChart((chart) => {
-      downloadCanvas(chart.toPNG(2), `${this._fileBase()}.png`);
+      downloadCanvas(chartPNG(chart), `${this._fileBase()}.png`);
     });
   }
 
@@ -261,17 +326,17 @@ export class ChartCard {
   }
 
   _exportSocial(format) {
-    const ctx = this.opts.context?.() || {};
+    const base = `${this._fileBase()}-${format.replace(":", "x")}`;
+    if (this.tableFactory) {
+      // A table that does not fit legibly becomes several images, exported
+      // together as a carousel. It is never made unreadable to fit one frame.
+      const table = this.tableFactory();
+      const images = tableImages({ ...this._imageOpts(format), ...table });
+      downloadCanvases(images, base);
+      return;
+    }
     this._withExportChart((chart) => {
-      const canvas = composeSocial(chart, {
-        format,
-        title: this.opts.title,
-        subtitle: ctx.subtitle || (this.meta || []).join(" · "),
-        event: ctx.event,
-        session: ctx.session,
-        note: this.opts.socialNote,
-      });
-      downloadCanvas(canvas, `${this._fileBase()}-${format.replace(":", "x")}.png`);
+      downloadCanvas(composeSocial(chart, this._imageOpts(format)), `${base}.png`);
     });
   }
 }

@@ -18,11 +18,27 @@
   --grid:          #21262e;
   --grid-strong:   #2e343d;
 
-  /* ---- Ink --------------------------------------------------------- */
-  --text:      #eef0f3;
-  --text-2:    #98a1ad;
-  --text-3:    #6a727e;
+  /* ---- Ink ----------------------------------------------------------
+     Semantic, and measured. Every one of these clears WCAG AA (4.5:1) for
+     normal text against every surface above, including --surface-plot, which
+     is the darkest thing text ever lands on. --text-muted is the floor: it is
+     grey, but never so grey that a reader has to work for it.
+
+       on #15181d (plot)   text 16.6:1 · text-2 7.0:1 · text-3 5.2:1
+       on #1e2229 (chip)   text 14.9:1 · text-2 6.3:1 · text-3 4.6:1  */
+  --text:      #f2f5f8;
+  --text-2:    #aab3c0;
+  --text-3:    #838b96;
   --text-inv:  #0b0c0e;
+
+  /* Aliases used by anything that needs to say what the ink is FOR rather
+     than how bright it is. Same three values, no fourth source of truth. */
+  --text-primary:   var(--text);
+  --text-secondary: var(--text-2);
+  --text-muted:     var(--text-3);
+  /* Ink for a light surface — swatches, pills, export plates. */
+  --text-on-light:  #0b0c0e;
+  --text-on-dark:   #f2f5f8;
 
   /* ---- Brand ------------------------------------------------------- */
   --rlo-red:      #e10600;

@@ -340,7 +340,7 @@ function showWelcome() {
         el("p.lede", {}, "Selecciona temporada, Gran Premio y sesión, y pulsa Cargar. La aplicación mostrará solo los análisis que tienen sentido para ese tipo de sesión.")),
       el("div.rule")),
     el("div.snapshot-grid",
-      infoCard("Ritmo", "Distribución completa de cada piloto: no solo la mejor vuelta, sino la forma de su rendimiento — mediana, Q1–Q3 y cada vuelta con su compuesto."),
+      infoCard("Ritmo", "El ritmo de cada piloto en tres marcas: la mediana, la mejor vuelta y el 50 % central de sus vueltas — no solo el mejor crono, sino lo repetible que es."),
       infoCard("Sectores y velocidad", "Matriz por sectores, vuelta ideal teórica, tabla de tiempos y distribución de velocidades por punto de medición."),
       infoCard("Telemetría", "Comparación de vueltas sincronizada por distancia, dominancia por mini-sectores y mapas de velocidad."),
     ));

@@ -15,7 +15,11 @@ import { readable, alpha, dashFor } from "../format.js";
  *   distance  number[]  shared X grid (metres)
  *   panels    [{ key, label, format, weight, domain, type }]
  *             type: "line" | "step" | "fill" | "delta"
- *   series    [{ id, label, color, styleIndex, values: { key: number[] } }]
+ *   series    [{ id, label, color, styleIndex, alpha, emphasis, hidden,
+ *               values: { key: number[] } }]
+ *             alpha/emphasis carry the focus model: with more than a handful
+ *             of cars on screen, the ones not in focus stay visible but recede
+ *             rather than being removed.
  *   corners   [{ distance, label }]
  *   sectors   [{ distance, label }]
  *   tooltip   ({index}) => html
@@ -50,8 +54,12 @@ export function tracesSpec(opts) {
       for (const corner of opts.corners || []) guides.push({ ...corner, kind: "corner" });
       for (const sector of opts.sectors || []) guides.push({ ...sector, kind: "sector" });
 
+      // Hidden series leave the plot entirely, including the axis domain: a
+      // car you have switched off must not keep stretching the scale.
+      const visible = series.filter((s) => !s.hidden);
+
       for (const { panel, top: y0, bottom: y1 } of layout) {
-        const values = series.flatMap((s) => s.values[panel.key] || []).filter(Number.isFinite);
+        const values = visible.flatMap((s) => s.values[panel.key] || []).filter(Number.isFinite);
         const domain = panel.domain || padExtent(extent(values), 0.08, 0.01);
         const y = scaleLinear(domain, [y1, y0]);
 
@@ -110,10 +118,13 @@ export function tracesSpec(opts) {
         ctx.beginPath();
         ctx.rect(p.x0, y0, p.w, y1 - y0);
         ctx.clip();
-        series.forEach((s, si) => {
+        // Dimmed first, emphasised last: whatever is in focus is drawn on top
+        // of the field rather than under it.
+        const order = [...series.entries()].sort((a, b) => (a[1].emphasis ? 1 : 0) - (b[1].emphasis ? 1 : 0));
+        for (const [si, s] of order) {
           const data = s.values[panel.key];
-          if (!data) return;
-          if (panel.key === "delta" && si === 0) return;   // the reference is the zero line
+          if (!data || s.hidden) continue;
+          if (panel.key === "delta" && si === 0) continue;   // the reference is the zero line
           const color = readable(s.color);
           const pts = [];
           for (let i = 0; i < data.length; i++) {
@@ -121,13 +132,16 @@ export function tracesSpec(opts) {
             pts.push([x(distance[i]), y(data[i])]);
             if (panel.type === "step" && i + 1 < data.length) pts.push([x(distance[i + 1]), y(data[i])]);
           }
+          if (!pts.length) continue;
+          const opacity = s.alpha ?? 1;
           if (panel.type === "fill") {
             g.path([[pts[0][0], y1], ...pts, [pts[pts.length - 1][0], y1]], {
-              fill: alpha(color, 0.16), color: null, close: true,
+              fill: alpha(color, 0.16 * opacity), color: null, close: true,
             });
           }
-          g.path(pts, { color, width: g.s(panel.key === "delta" ? 2 : 1.4), dash: dashFor(s.styleIndex) });
-        });
+          const width = (panel.key === "delta" ? 2 : 1.4) * (s.emphasis ? 1.15 : 1);
+          g.path(pts, { color, width: g.s(width), dash: dashFor(s.styleIndex), alpha: opacity });
+        }
         ctx.restore();
       }
 
@@ -161,15 +175,18 @@ export function tracesSpec(opts) {
         const cx = x(distance[cursorIndex]);
         g.line(cx, p.y0, cx, p.y1, { color: g.t.accent, width: 1, alpha: 0.85 });
         for (const { panel, top: y0, bottom: y1 } of layout) {
-          const values = series.flatMap((s) => s.values[panel.key] || []).filter(Number.isFinite);
+          const values = visible.flatMap((s) => s.values[panel.key] || []).filter(Number.isFinite);
           const domain = panel.domain || padExtent(extent(values), 0.08, 0.01);
           const y = scaleLinear(domain, [y1, y0]);
           series.forEach((s, si) => {
             const data = s.values[panel.key];
-            if (!data || (panel.key === "delta" && si === 0)) return;
+            if (!data || s.hidden || (panel.key === "delta" && si === 0)) return;
             const v = data[cursorIndex];
             if (!Number.isFinite(v)) return;
-            g.marker("circle", cx, y(v), g.s(3.2), { fill: readable(s.color), stroke: "#0b0c0e", lineWidth: g.s(1) });
+            g.marker("circle", cx, y(v), g.s(s.emphasis ? 3.4 : 2.6), {
+              fill: readable(s.color), stroke: "#0b0c0e", lineWidth: g.s(1),
+              alpha: s.alpha ?? 1,
+            });
           });
         }
       }

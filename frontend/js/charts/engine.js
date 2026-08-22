@@ -28,9 +28,12 @@ export function theme() {
     grid: v("--grid", "#21262e"),
     gridStrong: v("--grid-strong", "#2e343d"),
     border: v("--border", "#262b33"),
-    text: v("--text", "#eef0f3"),
-    text2: v("--text-2", "#98a1ad"),
-    text3: v("--text-3", "#6a727e"),
+    // Semantic ink. Every one of these clears WCAG AA against `bg`; a chart
+    // that needs a quieter grey uses text3, never a one-off hex.
+    text: v("--text", "#f2f5f8"),
+    text2: v("--text-2", "#aab3c0"),
+    text3: v("--text-3", "#838b96"),
+    onLight: v("--text-on-light", "#0b0c0e"),
     red: v("--rlo-red", "#e10600"),
     accent: v("--accent", "#46d5c8"),
     neutral: v("--neutral", "#7f8794"),
@@ -503,20 +506,23 @@ export class Chart {
     return bestDist < Infinity ? best : (bestColumn ?? best);
   }
 
-  /** Re-render at an arbitrary size onto a fresh canvas (used by exports). */
-  render(width, height, { scale = 1, background, noBrand = false } = {}) {
+  /** Re-render at an arbitrary size onto a fresh canvas (used by exports).
+   *  `pixelRatio` multiplies the backing store without changing the layout, so
+   *  a chart composed into a social card is drawn at the card's real device
+   *  pixels rather than upscaled from the screen. */
+  render(width, height, { scale = 1, background, noBrand = false, pixelRatio = 1 } = {}) {
     const canvas = document.createElement("canvas");
-    const dpr = 1;
-    canvas.width = Math.round(width * dpr);
-    canvas.height = Math.round(height * dpr);
+    canvas.width = Math.round(width * pixelRatio);
+    canvas.height = Math.round(height * pixelRatio);
     const ctx = canvas.getContext("2d");
+    ctx.setTransform(pixelRatio, 0, 0, pixelRatio, 0, 0);
     if (background) { ctx.fillStyle = background; ctx.fillRect(0, 0, width, height); }
     const g = new Graphics(ctx, width, height, { exporting: true, scale, noBrand });
     this.spec.draw(g);
     return canvas;
   }
 
-  toPNG(pixelRatio = 2) {
+  toPNG(pixelRatio = exportPixelRatio()) {
     const { width, height } = this.measure();
     const canvas = document.createElement("canvas");
     canvas.width = Math.round(width * pixelRatio);
@@ -531,6 +537,17 @@ export class Chart {
 
 export function createChart(container, spec) {
   return new Chart(container, spec);
+}
+
+/**
+ * Pixel ratio for an exported image. A "PNG at high resolution" has to be
+ * sharp on the screen it was made on AND on the phone it ends up on, so the
+ * floor is 2× regardless of the exporting display, and a HiDPI display raises
+ * it rather than being the only thing that decides it.
+ */
+export function exportPixelRatio(min = 2, max = 3) {
+  const dpr = (typeof window !== "undefined" && window.devicePixelRatio) || 1;
+  return Math.min(max, Math.max(min, Math.round(dpr * 2) / 2));
 }
 
 /* ---------------- Shared tooltip (hover on desktop, tap on touch) ------- */

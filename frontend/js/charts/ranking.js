@@ -20,13 +20,16 @@ import { readable, alpha, glyphFor } from "../format.js";
 export function rankingSpec(opts) {
   const rows = opts.rows || [];
   const baseBarH = opts.barHeight || 22;
-  const gutter = opts.gutter ?? 64;
 
   return {
     height: () => rows.length * baseBarH + 46,
     tooltip: opts.tooltip,
     draw(g) {
-      g.setMargin({ top: 10, right: 96, bottom: 34, left: gutter });
+      // Narrow screens give the bars the room instead of the two label columns.
+      const narrow = g.width < 460;
+      const gutter = opts.gutter ?? (narrow ? 48 : 64);
+      const showDelta = !!opts.deltaFormat && !narrow;
+      g.setMargin({ top: 10, right: narrow ? 58 : 96, bottom: 34, left: gutter });
       const p = g.plot;
       g.frame();
       const barH = rows.length ? p.h / rows.length : p.h;
@@ -74,7 +77,7 @@ export function rankingSpec(opts) {
         g.text(opts.format ? opts.format(row.value) : String(row.value), p.x1 + g.s(8), y + barH / 2, {
           size: 11, weight: 650, mono: true, color: g.t.text,
         });
-        if (row.delta != null && opts.deltaFormat) {
+        if (row.delta != null && showDelta) {
           g.text(opts.deltaFormat(row.delta), p.x1 + g.s(90), y + barH / 2, {
             size: 10, mono: true, color: g.t.text3, align: "right",
           });

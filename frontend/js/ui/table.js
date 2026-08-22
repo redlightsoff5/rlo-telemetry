@@ -7,7 +7,6 @@
 import { el } from "../dom.js";
 import { DASH, readable } from "../format.js";
 import { chartCard } from "./card.js";
-import { tableSpec } from "../charts/tableChart.js";
 
 /**
  * @param {object} opts
@@ -63,19 +62,28 @@ export function numCell(value, { best = false, format = String, title } = {}) {
 }
 
 
+/** Normalise a head definition to what the export renderer expects. */
+export function exportHead(head) {
+  return head.map((h, i) => {
+    const spec = typeof h === "string" ? { label: h } : h;
+    return { label: spec.label, align: spec.align || (i === 0 ? "left" : "right") };
+  });
+}
+
 /**
  * A table presented as a full card: standard header, methodology, and the same
- * PNG / CSV / Expand tools every chart has. The export is a real render of the
- * rows through the chart engine, not a screenshot of the DOM.
+ * Exportar menu every chart has. The image is a real render of the rows through
+ * the table renderer — never a screenshot of the DOM — and it is read at export
+ * time, so it always matches the mode and filters currently on screen.
  *
  * @param {object} opts
  *   head, rows      as for dataTable
- *   exportRows      [{ accent?, cells: [{text, bold?, dim?, pill?, mono?}] }]
+ *   exportRows      () => [{ accent?, cells: [{text, bold?, dim?, pill?, mono?}] }]
  *                   defaults to reading the rendered DOM
- *   columns         optional explicit export column widths
  */
 export function tableCard(opts) {
-  const table = dataTable({ head: opts.head, rows: opts.rows });
+  let head = opts.head;
+  const table = dataTable({ head, rows: opts.rows });
   const card = chartCard({
     id: opts.id,
     title: opts.title,
@@ -88,28 +96,22 @@ export function tableCard(opts) {
   if (opts.meta) card.setMeta(opts.meta);
   if (opts.note) card.setNote(opts.note);
   if (opts.controls) card.setControls(opts.controls);
-  card.setExportSpec(() => tableSpec({
-    columns: opts.columns || opts.head.map((h, i) => {
-      const spec = typeof h === "string" ? { label: h } : h;
-      return {
-        label: spec.label,
-        align: spec.align || (i === 0 ? "left" : "right"),
-        width: i === 0 ? 1.3 : 1,
-      };
-    }),
-    rows: opts.exportRows ? opts.exportRows() : rowsFromDom(table),
-    note: `${opts.title} · RLO·TELEMETRY`,
+  card.setTableExport(() => ({
+    head: exportHead(head),
+    rows: opts.exportRows ? opts.exportRows() : rowsFromDom(card.table),
   }));
   card.table = table;
-  card.refresh = (head, rows) => {
-    const next = dataTable({ head: head || opts.head, rows });
+  card.refresh = (nextHead, rows) => {
+    if (nextHead) head = nextHead;
+    const next = dataTable({ head, rows });
     card.setBody(next);
     card.table = next;
   };
   return card;
 }
 
-function rowsFromDom(wrapper) {
+/** Fallback export rows for a table whose view did not describe itself twice. */
+export function rowsFromDom(wrapper) {
   return [...wrapper.querySelectorAll("tbody tr")].map((tr) => {
     const bar = tr.querySelector(".driver-cell .bar");
     return {

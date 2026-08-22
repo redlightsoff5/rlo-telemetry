@@ -107,19 +107,28 @@ export function trackMapSpec(opts) {
 
       // Cars at the shared cursor: this is what makes the map part of the
       // workspace rather than a separate picture.
-      for (const marker of (opts.markers ? opts.markers() : [])) {
+      // Markers are drawn back to front so the emphasised cars sit on top of
+      // the field; with 22 on track, only those carry a label.
+      const markers = [...(opts.markers ? opts.markers() : [])]
+        .sort((a, b) => (a.emphasis ? 1 : 0) - (b.emphasis ? 1 : 0));
+      for (const marker of markers) {
         if (!Number.isFinite(marker.x) || !Number.isFinite(marker.y)) continue;
         const mx = px(marker.x);
         const my = py(marker.y);
-        g.marker("circle", mx, my, lineWidth * 0.62, {
-          fill: readable(marker.color), stroke: "#0b0c0e", lineWidth: g.s(2),
+        const opacity = marker.alpha ?? 1;
+        const r = lineWidth * (marker.emphasis === false ? 0.46 : 0.62);
+        g.marker("circle", mx, my, r, {
+          fill: readable(marker.color), stroke: "#0b0c0e", lineWidth: g.s(2), alpha: opacity,
         });
-        g.marker("circle", mx, my, lineWidth * 0.62, {
-          stroke: "rgba(255,255,255,0.9)", lineWidth: g.s(1),
+        g.marker("circle", mx, my, r, {
+          stroke: "rgba(255,255,255,0.9)", lineWidth: g.s(1), alpha: opacity,
         });
         if (marker.label) {
-          g.text(marker.label, mx, my - lineWidth * 1.35, {
-            size: 9.5, weight: 800, mono: true, color: readable(marker.color), align: "center",
+          // Ink on the map is a text token, not the team colour: the marker
+          // already carries the identity, and a dark livery as text would not
+          // be readable over the trace.
+          g.text(marker.label, mx, my - r * 2.2, {
+            size: 9.5, weight: 800, mono: true, color: g.t.text, align: "center",
           });
         }
       }

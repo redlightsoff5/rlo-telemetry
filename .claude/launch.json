@@ -4,8 +4,11 @@
     {
       "name": "f1-insights-hub",
       "runtimeExecutable": ".venv/Scripts/python.exe",
-      "runtimeArgs": ["backend/app.py"],
-      "port": 8000
+      "runtimeArgs": [
+        "backend/app.py"
+      ],
+      "port": 8000,
+      "autoPort": true
     }
   ]
 }

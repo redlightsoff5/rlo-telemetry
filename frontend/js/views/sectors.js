@@ -16,10 +16,10 @@ import { chartCard } from "../ui/card.js";
 import { tableCard, driverCell } from "../ui/table.js";
 import { segmented, legend } from "../ui/controls.js";
 import { createChart } from "../charts/engine.js";
-import { distributionSpec } from "../charts/distribution.js";
+import { spreadSpec } from "../charts/spread.js";
 import { rankingSpec } from "../charts/ranking.js";
 import { scatterSpec } from "../charts/scatter.js";
-import { tipHtml, compoundPill } from "./pace.js";
+import { tipHtml, compoundPill, spreadLegend } from "./pace.js";
 import {
   DASH, lapTime, delta, num, pct, isNum, readable,
   compoundColor, compoundLabel, compoundShort,
@@ -50,12 +50,16 @@ function build(data, speed, trackChart) {
 
   if (speed) {
     root.append(el("div.section-head", el("div", el("h2", {}, "Velocidad")), el("div.rule")));
-    root.append(speedDistributionCard(speed, trackChart).node);
     root.append(speedRankingCard(speed, trackChart).node);
+    root.append(speedConsistencyCard(speed, trackChart).node);
     const throttleSlot = el("div");
     root.append(throttleSlot);
     loadThrottle(throttleSlot, trackChart);
-    if (speed.aeroProxy) root.append(aeroProxyCard(speed.aeroProxy, trackChart).node);
+    // The speed profile needs the lap distance, which lives in the telemetry,
+    // so it loads on its own rather than holding up the whole section.
+    const profileSlot = el("div");
+    root.append(profileSlot);
+    loadSpeedProfile(profileSlot, trackChart);
   }
 
   return root;
@@ -106,13 +110,23 @@ function sectorMatrixCard(data) {
     rows: buildRows(),
     meta: [`${data.rows.length} pilotos`, "mejor sector personal de cada uno"],
     note: "La vuelta ideal suma los tres mejores sectores personales, que casi siempre proceden de vueltas distintas: es un techo teórico, no un resultado.",
+    // Exports what the table is showing: the selected representation leads,
+    // and the other one follows rather than being dropped.
     csv: () => data.rows.map((r) => ({
+      modo: mode === "delta" ? "delta al mejor sector" : "tiempo absoluto",
       piloto: r.driver, equipo: r.team,
-      s1: r.s1, s1Delta: r.s1Delta, s1Vuelta: r.s1Lap,
-      s2: r.s2, s2Delta: r.s2Delta, s2Vuelta: r.s2Lap,
-      s3: r.s3, s3Delta: r.s3Delta, s3Vuelta: r.s3Lap,
-      vueltaIdeal: r.ideal, vueltaRapida: r.fastest, potencial: r.potential,
-      sectoresMismaVuelta: r.sameLap,
+      ...(mode === "delta"
+        ? {
+          s1_delta_s: r.s1Delta, s2_delta_s: r.s2Delta, s3_delta_s: r.s3Delta,
+          s1_s: r.s1, s2_s: r.s2, s3_s: r.s3,
+        }
+        : {
+          s1_s: r.s1, s2_s: r.s2, s3_s: r.s3,
+          s1_delta_s: r.s1Delta, s2_delta_s: r.s2Delta, s3_delta_s: r.s3Delta,
+        }),
+      s1_vuelta: r.s1Lap, s2_vuelta: r.s2Lap, s3_vuelta: r.s3Lap,
+      vuelta_ideal_s: r.ideal, vuelta_rapida_s: r.fastest, potencial_s: r.potential,
+      sectores_misma_vuelta: r.sameLap,
     })),
     exportRows: () => data.rows.map((r) => ({
       accent: r.color,
@@ -171,26 +185,35 @@ function sectorCell(row, index, maxDelta, mode) {
 /* Sector distribution                                                         */
 /* ========================================================================== */
 function sectorDistributionCard(data, trackChart) {
-  let sector = "1";
+  const ui = { sector: "1", laps: false };
+
   const card = chartCard({
     id: "sector-distribution",
-    title: "Distribución por sector",
-    filename: "distribucion-sectores",
-    methodology: data.methodology,
+    title: "Consistencia por sector",
+    filename: "consistencia-sectores",
+    methodology: {
+      ...data.methodology,
+      calculation: "Se toman los tiempos del sector elegido en las vueltas representativas de cada piloto y se leen el mejor, la mediana y el 50 % central (percentil 25 a percentil 75). El listado se ordena por la mediana del sector seleccionado.",
+    },
     context: () => exportContext(),
-    csv: () => (data.distributions[sector] || []).flatMap((row) => row.samples.map((s) => ({
-      piloto: row.driver, equipo: row.team, sector: `S${sector}`,
-      vuelta: s.lap, tiempo: s.seconds, compuesto: s.compound || "", vidaNeumatico: s.tyreAge ?? "",
-    }))),
+    csv: () => (ui.laps
+      ? (data.distributions[ui.sector] || []).flatMap((row) => row.samples.map((sample) => ({
+        piloto: row.driver, equipo: row.team, sector: `S${ui.sector}`,
+        vuelta: sample.lap, tiempo_s: sample.seconds,
+        compuesto: sample.compound || "", vida_neumatico_vueltas: sample.tyreAge ?? "",
+      })))
+      : summaryRows().map((row) => ({
+        piloto: row.label, equipo: row.team, sector: `S${ui.sector}`,
+        mejor_s: row.best, mediana_s: row.median,
+        delta_vs_mejor_mediana_s: row.delta,
+        percentil25_s: row.p25, percentil75_s: row.p75,
+        variacion_central_s: row.spread, muestras: row.n,
+      }))),
   });
 
   const box = el("div.chart");
-  card.setBody(box, legend([
-    { color: compoundColor("SOFT"), label: "Blando", round: true },
-    { color: compoundColor("MEDIUM"), label: "Medio", round: true },
-    { color: compoundColor("HARD"), label: "Duro", round: true },
-    { color: "#eef0f3", label: "◆ mediana", round: true },
-  ]));
+  const legendBox = el("div");
+  card.setBody(box, legendBox);
   const chart = trackChart(createChart(box, spec()));
   card.setChart(chart, spec);
 
@@ -198,46 +221,77 @@ function sectorDistributionCard(data, trackChart) {
     segmented({
       label: "Sector",
       options: [{ value: "1", label: "S1" }, { value: "2", label: "S2" }, { value: "3", label: "S3" }],
-      value: sector,
-      onChange: (v) => { sector = v; chart.update(spec()); },
+      value: ui.sector,
+      onChange: (v) => { ui.sector = v; chart.update(spec()); },
+    }),
+    segmented({
+      label: "Sectores individuales",
+      options: [
+        { value: "off", label: "Ocultar" },
+        { value: "on", label: "Mostrar", title: "Cada sector cronometrado como un punto" },
+      ],
+      value: "off",
+      onChange: (v) => { ui.laps = v === "on"; chart.update(spec()); },
     }),
   ]);
   return card;
 
+  function summaryRows() {
+    const rows = (data.distributions[ui.sector] || []).map((r) => ({
+      id: r.driver,
+      label: r.driver,
+      team: r.team,
+      color: r.color,
+      styleIndex: r.styleIndex,
+      median: r.stats.median,
+      best: r.stats.min,
+      p25: r.stats.q1,
+      p75: r.stats.q3,
+      spread: +(r.stats.q3 - r.stats.q1).toFixed(3),
+      n: r.stats.n,
+      points: (r.samples || []).filter((sample) => isNum(sample.seconds)).map((sample) => ({
+        value: sample.seconds, color: sample.compoundColor, payload: sample,
+      })),
+    })).sort((a, b) => a.median - b.median);
+    if (rows.length) {
+      const bestMedian = Math.min(...rows.map((r) => r.median));
+      for (const row of rows) row.delta = +(row.median - bestMedian).toFixed(3);
+    }
+    return rows;
+  }
+
   function spec() {
-    const rows = data.distributions[sector] || [];
-    const best = data.bestSector[sector];
-    card.setMeta([`Sector ${sector}`, `${rows.reduce((a, r) => a + r.stats.n, 0)} sectores válidos`,
+    const rows = summaryRows();
+    const best = data.bestSector[ui.sector];
+    card.setMeta([`Sector ${ui.sector}`, `${rows.reduce((a, r) => a + r.n, 0)} sectores válidos`,
       best != null ? `mejor ${num(best, 3)} s` : null]);
+    card.setNote("Ordenado por la mediana del sector seleccionado. La matriz de sectores de arriba localiza el déficit; esto dice si es repetible.");
+    mount(legendBox, spreadLegend({ bestLabel: "mejor sector", spreadLabel: "50 % central de los sectores" }));
+
     if (!rows.length) {
       return { height: () => 180, draw(g) { g.frame(); g.text("Sin datos de este sector", g.width / 2, g.height / 2, { align: "center", color: g.t.text3 }); } };
     }
-    return distributionSpec({
-      rows: rows.map((r) => ({
-        id: r.driver, label: r.driver, color: r.color, styleIndex: r.styleIndex, team: r.team,
-        sublabel: `n=${r.stats.n}`,
-        stats: r.stats,
-        kde: r.kde,
-        points: r.samples.filter((s) => isNum(s.seconds)).map((s) => ({
-          value: s.seconds, color: s.compoundColor, payload: s,
-        })),
-        value: num(r.stats.median, 3),
-      })),
-      valueLabel: `Tiempo del sector ${sector} (s)`,
+    return spreadSpec({
+      rows: rows.map((r) => ({ ...r, sublabel: `${r.n} vueltas`, value: num(r.median, 3) })),
+      showPoints: ui.laps,
+      valueLabel: `Tiempo del sector ${ui.sector} (s)`,
       format: (v) => num(v, 2),
+      deltaFormat: (v) => (v === 0 ? DASH : delta(v)),
       reference: best != null ? { value: best, label: "mejor" } : null,
       tooltip: (payload) => (payload.kind === "lap"
         ? tipHtml(payload.row.label, payload.row.color, [
           ["Vuelta", payload.point.payload.lap ?? DASH],
-          [`Sector ${sector}`, `${num(payload.point.value, 3)} s`],
+          [`Sector ${ui.sector}`, `${num(payload.point.value, 3)} s`],
           ["Δ al mejor", best != null ? delta(payload.point.value - best) : DASH],
           ["Compuesto", payload.point.payload.compound ? compoundLabel(payload.point.payload.compound) : DASH],
         ])
         : tipHtml(payload.row.label, payload.row.color, [
-          ["Mejor", `${num(payload.row.stats.min, 3)} s`],
-          ["Mediana", `${num(payload.row.stats.median, 3)} s`],
-          ["Q1–Q3", `${num(payload.row.stats.q3 - payload.row.stats.q1, 3)} s`],
-          ["Muestras", payload.row.stats.n],
+          ["Mejor", `${num(payload.row.best, 3)} s`],
+          ["Mediana", `${num(payload.row.median, 3)} s`],
+          ["Δ vs mejor mediana", payload.row.delta === 0 ? "referencia" : delta(payload.row.delta)],
+          ["50 % central", `${num(payload.row.p25, 3)} – ${num(payload.row.p75, 3)} s`],
+          ["Variación central", `${num(payload.row.spread, 3)} s`],
+          ["Muestras", payload.row.n],
         ], payload.row.team)),
     });
   }
@@ -258,17 +312,25 @@ function timingTableCard(data) {
     head: headFor(),
     rows: rowsFor(),
     meta: ["vuelta rápida o mejores de sesión"],
+    // The CSV is whichever mode is on screen — the two are deliberately
+    // different statistics and must never be mixed in one file.
     csv: () => (mode === "fastestLap"
       ? data.timing.fastestLap.map((r) => ({
-        piloto: r.driver, equipo: r.team, vuelta: r.lap, tiempo: r.seconds, gap: r.gap,
-        s1: r.s1, s2: r.s2, s3: r.s3,
-        speedI1: r.speedI1, speedI2: r.speedI2, speedFL: r.speedFL, speedST: r.speedST,
-        compuesto: r.compound, vidaNeumatico: r.tyreAge,
+        modo: "vuelta rapida (una sola vuelta por fila)",
+        piloto: r.driver, equipo: r.team, vuelta: r.lap,
+        tiempo_s: r.seconds, tiempo_texto: lapTime(r.seconds), gap_s: r.gap,
+        s1_s: r.s1, s2_s: r.s2, s3_s: r.s3,
+        speed_i1_kmh: r.speedI1, speed_i2_kmh: r.speedI2,
+        speed_meta_kmh: r.speedFL, speed_trap_kmh: r.speedST,
+        compuesto: r.compound, vida_neumatico_vueltas: r.tyreAge,
       }))
       : data.timing.sessionBest.map((r) => ({
-        piloto: r.driver, equipo: r.team, mejorVuelta: r.best,
-        mejorS1: r.s1, mejorS2: r.s2, mejorS3: r.s3,
-        maxI1: r.speedI1, maxI2: r.speedI2, maxMeta: r.speedFL, maxTrap: r.speedST,
+        modo: "mejores de sesion (cada valor puede venir de una vuelta distinta)",
+        piloto: r.driver, equipo: r.team,
+        mejor_vuelta_s: r.best, mejor_vuelta_texto: lapTime(r.best),
+        mejor_s1_s: r.s1, mejor_s2_s: r.s2, mejor_s3_s: r.s3,
+        max_i1_kmh: r.speedI1, max_i2_kmh: r.speedI2,
+        max_meta_kmh: r.speedFL, max_trap_kmh: r.speedST,
       }))),
     exportRows: () => exportRowsFor(),
   });
@@ -373,37 +435,42 @@ function numCell2(value, best, digits) {
 /* ========================================================================== */
 /* Speed distribution                                                          */
 /* ========================================================================== */
-function speedDistributionCard(data, trackChart) {
-  const channels = Object.entries(data.channels).filter(([, c]) => c.available);
-  const ui = { channel: data.defaultChannel || channels[0]?.[0], view: "drivers" };
+function speedConsistencyCard(data, trackChart) {
+  const channels = orderedChannels(data);
+  const ui = { channel: data.defaultChannel || channels[0]?.[0], view: "drivers", samples: false };
 
   const card = chartCard({
-    id: "speed-distribution",
-    title: "Distribución de velocidad",
-    filename: "distribucion-velocidad",
-    methodology: data.methodology,
-    context: () => exportContext(),
-    csv: () => {
-      const ch = data.channels[ui.channel];
-      return (ch?.drivers || []).flatMap((d) => d.samples.map((s) => ({
-        piloto: d.driver, equipo: d.team, canal: ui.channel,
-        vuelta: s.lap, velocidad: s.speed, compuesto: s.compound || "",
-      })));
+    id: "speed-consistency",
+    title: "Consistencia de velocidad",
+    filename: "consistencia-velocidad",
+    methodology: {
+      ...data.methodology,
+      calculation: "Por piloto (o equipo, agrupando las lecturas de ambos coches) se leen la mediana, el máximo y el 50 % central de las lecturas del punto de medición elegido: el tramo entre el percentil 25 y el percentil 75. El listado se ordena por mediana, que es lo que distingue un coche rápido en recta de un coche con una sola lectura alta.",
     },
+    context: () => exportContext(),
+    csv: () => (ui.samples
+      ? (data.channels[ui.channel]?.drivers || []).flatMap((d) => d.samples.map((sample) => ({
+        piloto: d.driver, equipo: d.team, punto_medicion: channelLabel(data, ui.channel),
+        vuelta: sample.lap, velocidad_kmh: sample.speed, compuesto: sample.compound || "",
+      })))
+      : summaryRows().map((row) => ({
+        grupo: row.label, equipo: row.team || "", punto_medicion: channelLabel(data, ui.channel),
+        mediana_kmh: row.median, delta_vs_mejor_mediana_kmh: row.delta,
+        maxima_kmh: row.best, percentil25_kmh: row.p25, percentil75_kmh: row.p75,
+        variacion_central_kmh: row.spread, lecturas: row.n,
+      }))),
   });
 
   const box = el("div.chart");
-  card.setBody(box, legend([
-    { color: "#eef0f3", label: "◆ mediana", round: true },
-    { color: "#98a1ad", label: "barra = Q1–Q3" },
-  ]));
+  const legendBox = el("div");
+  card.setBody(box, legendBox);
   const chart = trackChart(createChart(box, spec()));
   card.setChart(chart, spec);
 
   card.setControls([
     segmented({
       label: "Punto de medición",
-      options: channels.map(([key, ch]) => ({ value: key, label: ch.label, title: ch.description })),
+      options: channels.map(([key, ch]) => ({ value: key, label: CHANNEL_SHORT[key] || ch.label, title: ch.description })),
       value: ui.channel,
       onChange: (v) => { ui.channel = v; chart.update(spec()); },
     }),
@@ -413,36 +480,70 @@ function speedDistributionCard(data, trackChart) {
       value: ui.view,
       onChange: (v) => { ui.view = v; chart.update(spec()); },
     }),
+    segmented({
+      label: "Lecturas individuales",
+      options: [
+        { value: "off", label: "Ocultar" },
+        { value: "on", label: "Mostrar", title: "Cada lectura de la sesión como un punto" },
+      ],
+      value: "off",
+      onChange: (v) => { ui.samples = v === "on"; chart.update(spec()); },
+    }),
   ]);
   return card;
+
+  function summaryRows() {
+    const ch = data.channels[ui.channel];
+    if (!ch?.available) return [];
+    const source = ui.view === "teams" ? ch.teams : ch.drivers;
+    const rows = source.map((r) => ({
+      id: r.driver || r.team,
+      label: r.driver || r.team,
+      team: r.team,
+      color: r.color,
+      styleIndex: r.styleIndex,
+      teamMates: r.drivers ? r.drivers.join(" / ") : null,
+      median: r.stats.median,
+      best: r.stats.max,
+      p25: r.stats.q1,
+      p75: r.stats.q3,
+      spread: +(r.stats.q3 - r.stats.q1).toFixed(1),
+      n: r.stats.n,
+      points: (r.samples || []).filter((sample) => isNum(sample.speed)).map((sample) => ({
+        value: sample.speed, color: sample.compoundColor, payload: sample,
+      })),
+    // Fastest first: on a speed axis "best" is the largest number.
+    })).sort((a, b) => b.median - a.median);
+    if (rows.length) {
+      const bestMedian = Math.max(...rows.map((r) => r.median));
+      for (const row of rows) row.delta = +(row.median - bestMedian).toFixed(1);
+    }
+    return rows;
+  }
 
   function spec() {
     const ch = data.channels[ui.channel];
     if (!ch?.available) {
       return { height: () => 180, draw(g) { g.frame(); g.text("Sin lecturas en este punto de medición", g.width / 2, g.height / 2, { align: "center", color: g.t.text3 }); } };
     }
-    const source = ui.view === "teams" ? ch.teams : ch.drivers;
-    card.setMeta([ch.label, `${source.reduce((a, r) => a + r.stats.n, 0)} lecturas`,
-      ui.view === "teams" ? "vueltas de ambos coches agrupadas" : null]);
+    const rows = summaryRows();
+    card.setMeta([ch.label, `${rows.reduce((a, r) => a + r.n, 0)} lecturas`,
+      ui.view === "teams" ? "lecturas de ambos coches agrupadas" : null]);
     card.setNote(ui.channel === "ST"
       ? "SpeedST es la lectura del punto de medición del circuito. No es lo mismo que la punta máxima de telemetría, que se mide en otro sitio de la vuelta."
-      : null);
+      : "Ordenado por mediana: una única lectura alta sube el máximo, no la mediana.");
+    mount(legendBox, spreadLegend({ bestLabel: "máximo", spreadLabel: "50 % central de las lecturas" }));
 
-    return distributionSpec({
-      rows: source.map((r) => ({
-        id: r.driver || r.team,
-        label: r.driver || r.team,
-        sublabel: r.drivers ? `${r.drivers.join(" / ")} · n=${r.stats.n}` : `n=${r.stats.n}`,
-        color: r.color, styleIndex: r.styleIndex, team: r.team,
-        stats: r.stats,
-        kde: r.kde,
-        points: (r.samples || []).filter((s) => isNum(s.speed)).map((s) => ({
-          value: s.speed, color: s.compoundColor, payload: s,
-        })),
-        value: `${Math.round(r.stats.max)}`,
+    return spreadSpec({
+      rows: rows.map((r) => ({
+        ...r,
+        sublabel: r.teamMates ? `${r.teamMates} · ${r.n}` : `${r.n} lecturas`,
+        value: `${Math.round(r.median)}`,
       })),
+      showPoints: ui.samples,
       valueLabel: `${ch.label} (km/h)`,
       format: (v) => String(Math.round(v)),
+      deltaFormat: (v) => (v === 0 ? DASH : `${v > 0 ? "+" : "−"}${Math.abs(v).toFixed(1)}`),
       tooltip: (payload) => (payload.kind === "lap"
         ? tipHtml(payload.row.label, payload.row.color, [
           ["Vuelta", payload.point.payload.lap ?? DASH],
@@ -450,21 +551,37 @@ function speedDistributionCard(data, trackChart) {
           ["Compuesto", payload.point.payload.compound ? compoundLabel(payload.point.payload.compound) : DASH],
         ])
         : tipHtml(payload.row.label, payload.row.color, [
-          ["Máxima", `${Math.round(payload.row.stats.max)} km/h`],
-          ["Mediana", `${Math.round(payload.row.stats.median)} km/h`],
-          ["Q1–Q3", `${num(payload.row.stats.q3 - payload.row.stats.q1, 1)} km/h`],
-          ["P95", payload.row.stats.p95 != null ? `${Math.round(payload.row.stats.p95)} km/h` : DASH],
-          ["Muestras", payload.row.stats.n],
-        ], payload.row.sublabel)),
+          ["Mediana", `${Math.round(payload.row.median)} km/h`],
+          ["Δ vs mejor mediana", payload.row.delta === 0 ? "referencia" : `${payload.row.delta.toFixed(1)} km/h`],
+          ["Máxima", `${Math.round(payload.row.best)} km/h`],
+          ["50 % central", `${Math.round(payload.row.p25)} – ${Math.round(payload.row.p75)} km/h`],
+          ["Variación central", `${num(payload.row.spread, 1)} km/h`],
+          ["Lecturas", payload.row.n],
+        ], payload.row.teamMates || payload.row.team)),
     });
   }
+}
+
+/* Measurement points, in the order the lap meets them, with the short labels
+   the controls use: Meta · I1 · I2 · Speed trap. */
+const CHANNEL_SHORT = { FL: "Meta", I1: "I1", I2: "I2", ST: "Speed trap" };
+const CHANNEL_ORDER = ["FL", "I1", "I2", "ST"];
+
+function orderedChannels(data) {
+  return CHANNEL_ORDER
+    .filter((key) => data.channels[key]?.available)
+    .map((key) => [key, data.channels[key]]);
+}
+
+function channelLabel(data, key) {
+  return data.channels[key]?.label || key;
 }
 
 /* ========================================================================== */
 /* Speed ranking — the quick read                                              */
 /* ========================================================================== */
 function speedRankingCard(data, trackChart) {
-  const channels = Object.entries(data.channels).filter(([, c]) => c.available);
+  const channels = orderedChannels(data);
   const ui = { channel: data.defaultChannel || channels[0]?.[0], stat: "max" };
 
   const card = chartCard({
@@ -473,7 +590,14 @@ function speedRankingCard(data, trackChart) {
     filename: "ranking-velocidad",
     methodology: data.methodology,
     context: () => exportContext(),
-    csv: () => rows().map((r) => ({ piloto: r.label, equipo: r.team, valor: r.value, delta: r.delta })),
+    csv: () => rows().map((r) => ({
+      piloto: r.label, equipo: r.team,
+      punto_medicion: channelLabel(data, ui.channel),
+      estadistico: ui.stat === "max" ? "maxima" : "mediana",
+      velocidad_kmh: r.value,
+      delta_vs_mejor_kmh: r.delta,
+      maxima_kmh: r.stats.max, mediana_kmh: r.stats.median, lecturas: r.stats.n,
+    })),
   });
 
   const box = el("div.chart");
@@ -483,8 +607,8 @@ function speedRankingCard(data, trackChart) {
 
   card.setControls([
     segmented({
-      label: "Punto",
-      options: channels.map(([key, ch]) => ({ value: key, label: ch.label })),
+      label: "Punto de medición",
+      options: channels.map(([key, ch]) => ({ value: key, label: CHANNEL_SHORT[key] || ch.label, title: ch.description })),
       value: ui.channel,
       onChange: (v) => { ui.channel = v; chart.update(spec()); },
     }),
@@ -626,57 +750,104 @@ async function loadThrottle(slot, trackChart) {
 }
 
 /* ========================================================================== */
-/* Aero / speed performance proxy                                              */
+/* Speed profile — two real speeds, plotted against each other                 */
 /* ========================================================================== */
-function aeroProxyCard(proxy, trackChart) {
+async function loadSpeedProfile(slot, trackChart) {
+  let data;
+  try {
+    data = await api.speedProfile(state.base);
+  } catch {
+    mount(slot, el("div"));                  // no speed trap, or too few teams
+    return;
+  }
+  if (!data.rows?.length) { mount(slot, el("div")); return; }
+  mount(slot, speedProfileCard(data, trackChart).node);
+}
+
+function speedProfileCard(data, trackChart) {
+  // Real km/h is the default. The normalised view is still available, but it
+  // is an Expert reading: a percentage against the grid median tells you the
+  // ranking and nothing about the car.
+  const hasReal = isNum(data.grid?.avgLapSpeed);
+  const ui = { scale: hasReal ? "real" : "normalised" };
+
   const card = chartCard({
-    id: "aero-proxy",
-    title: "Perfil de velocidad — indicador comparativo",
+    id: "speed-profile",
+    title: "Perfil de velocidad",
     filename: "perfil-velocidad",
-    methodology: proxy.methodology,
+    methodology: data.methodology,
     context: () => exportContext(),
-    csv: () => proxy.rows.map((r) => ({
-      equipo: r.team, pilotos: r.drivers.join(" "), medianaVuelta: r.lapSeconds,
-      rectaP95: r.straightLine, rectaMax: r.straightLineMax,
-      deltaVelocidadMedia: r.avgSpeedDelta, deltaRecta: r.straightDelta, muestras: r.n,
+    csv: () => data.rows.map((r) => ({
+      equipo: r.team, pilotos: r.drivers.join(" "),
+      velocidad_media_vuelta_kmh: r.avgLapSpeed,
+      speed_trap_mediana_kmh: r.speedTrapMedian,
+      speed_trap_maxima_kmh: r.speedTrapMax,
+      speed_trap_p95_kmh: r.speedTrapP95,
+      mediana_vuelta_s: r.lapSeconds,
+      delta_velocidad_media_pct: r.avgSpeedDelta,
+      delta_speed_trap_kmh: r.straightDelta,
+      vueltas: r.n,
     })),
   });
 
   const box = el("div.chart");
   card.setBody(box,
-    el("div.card-note", { style: { border: 0, padding: "12px 0 0" } }, proxy.disclaimer));
+    el("div.card-note", { style: { border: 0, padding: "12px 0 0" } }, data.disclaimer));
   const chart = trackChart(createChart(box, spec()));
   card.setChart(chart, spec);
-  card.setMeta([`${proxy.rows.length} equipos`, "normalizado a la mediana de la parrilla"]);
+
+  if (hasReal) {
+    card.setControls([
+      segmented({
+        label: "Escala",
+        options: [
+          { value: "real", label: "Valores reales", title: "km/h medidos" },
+          { value: "normalised", label: "Normalizado a mediana", title: "Expert: diferencia respecto a la mediana de la parrilla" },
+        ],
+        value: ui.scale,
+        onChange: (v) => { ui.scale = v; chart.update(spec()); },
+      }),
+    ]);
+  }
   return card;
 
   function spec() {
+    const real = ui.scale === "real";
+    card.setMeta([
+      `${data.rows.length} equipos`,
+      real ? "km/h reales" : "diferencia respecto a la mediana de la parrilla",
+      data.lapDistance ? `vuelta de ${Math.round(data.lapDistance)} m` : null,
+    ]);
+    card.setNote(real
+      ? `Las líneas centrales son la mediana de la parrilla: ${Math.round(data.grid.avgLapSpeed)} km/h de media de vuelta y ${Math.round(data.grid.speedTrapMedian)} km/h de speed trap.`
+      : "Vista Expert: cada eje es la diferencia respecto a la mediana de la parrilla, no una velocidad.");
+
     return scatterSpec({
-      points: proxy.rows.map((r) => ({
+      points: data.rows.map((r) => ({
         id: r.team, label: shortTeam(r.team), color: r.color,
-        x: r.avgSpeedDelta, y: r.straightDelta, payload: r,
+        x: real ? r.avgLapSpeed : r.avgSpeedDelta,
+        y: real ? r.speedTrapMedian : r.straightDelta,
+        payload: r,
       })),
-      xLabel: proxy.axisLabels.x,
-      yLabel: proxy.axisLabels.y,
-      xFormat: (v) => `${v > 0 ? "+" : ""}${v.toFixed(1)}`,
-      yFormat: (v) => `${v > 0 ? "+" : ""}${v.toFixed(0)}`,
+      xLabel: real ? data.axisLabels.x : data.axisLabels.xNormalised,
+      yLabel: real ? data.axisLabels.y : data.axisLabels.yNormalised,
+      xFormat: real ? (v) => String(Math.round(v)) : (v) => `${v > 0 ? "+" : ""}${v.toFixed(1)}`,
+      yFormat: real ? (v) => String(Math.round(v)) : (v) => `${v > 0 ? "+" : ""}${v.toFixed(0)}`,
       quadrants: {
-        x: 0, y: 0,
+        x: real ? data.grid.avgLapSpeed : 0,
+        y: real ? data.grid.speedTrapMedian : 0,
         labels: {
-          xPos: proxy.quadrants.xPositive,
-          xNeg: proxy.quadrants.xNegative,
-          yPos: proxy.quadrants.yPositive,
-          yNeg: proxy.quadrants.yNegative,
+          yPos: `↑ ${data.quadrants.yPositive}`,
+          xPos: `${data.quadrants.xPositive} →`,
         },
       },
       tooltip: (point) => {
         const r = point.payload;
         return tipHtml(r.team, r.color, [
-          ["Δ velocidad media", `${r.avgSpeedDelta > 0 ? "+" : ""}${num(r.avgSpeedDelta, 2)} %`],
-          ["Δ velocidad recta", `${r.straightDelta > 0 ? "+" : ""}${num(r.straightDelta, 1)} km/h`],
+          ["Velocidad media de vuelta", isNum(r.avgLapSpeed) ? `${Math.round(r.avgLapSpeed)} km/h` : DASH],
+          ["Speed trap mediana", `${Math.round(r.speedTrapMedian)} km/h`],
+          ["Speed trap máxima", `${Math.round(r.speedTrapMax)} km/h`],
           ["Mediana de vuelta", lapTime(r.lapSeconds)],
-          ["Recta P95", `${Math.round(r.straightLine)} km/h`],
-          ["Recta máx", `${Math.round(r.straightLineMax)} km/h`],
           ["Muestras", r.n],
         ], `Indicador comparativo · ${r.drivers.join(" / ")}`);
       },

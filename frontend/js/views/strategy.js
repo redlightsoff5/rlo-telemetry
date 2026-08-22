@@ -18,12 +18,11 @@ import { segmented, driverSelector, legend } from "../ui/controls.js";
 import { createChart } from "../charts/engine.js";
 import { stintTimelineSpec } from "../charts/stintTimeline.js";
 import { stintTraceSpec } from "../charts/stintTrace.js";
-import { distributionSpec } from "../charts/distribution.js";
+import { spreadSpec } from "../charts/spread.js";
 import { linesSpec } from "../charts/lines.js";
 import { rankingSpec } from "../charts/ranking.js";
-import { tableSpec } from "../charts/tableChart.js";
 import { dataTable, driverCell, textCell } from "../ui/table.js";
-import { stats as computeStats, kde as computeKde } from "../stats.js";
+import { stats as computeStats } from "../stats.js";
 import { tipHtml } from "./pace.js";
 import {
   DASH, lapTime, delta, num, isNum,
@@ -228,31 +227,39 @@ function stintsCard(data, trackChart) {
     if (ui.mode === "dist") {
       const rows = stints.map((s) => {
         const pts = pointsFor(s);
-        const values = pts.map((p) => p.seconds);
+        const values = pts.map((pt) => pt.seconds);
         const st = statsFor(s) || computeStats(values);
         return {
           id: `${s.driver}-${s.stint}`, label: s.driver,
           sublabel: `${compoundShort(s.compound)} · ${s.laps} v · deg ${s.degradation != null ? delta(s.degradation, 3) : DASH}`,
-          color: s.color, styleIndex: s.styleIndex, stats: st, kde: computeKde(values),
-          points: pts.map((p) => ({ value: p.seconds, color: s.compoundColor, payload: { ...p, stint: s } })),
+          color: s.color, styleIndex: s.styleIndex,
+          median: st.median, best: st.min, p25: st.q1, p75: st.q3, n: st.n, stats: st,
+          points: pts.map((pt) => ({ value: pt.seconds, color: s.compoundColor, payload: { ...pt, stint: s } })),
           value: lapTime(st.median),
         };
-      }).sort((a, b) => a.stats.median - b.stats.median);
-      return distributionSpec({
+      }).sort((a, b) => a.median - b.median);
+      const bestMedian = Math.min(...rows.map((r) => r.median));
+      for (const row of rows) row.delta = +(row.median - bestMedian).toFixed(3);
+
+      return spreadSpec({
         rows,
+        showPoints: true,
         valueLabel: "Tiempo por vuelta en la tanda",
         format: (v) => lapTime(v, 1),
-        tooltip: (p) => (p.kind === "lap"
-          ? tipHtml(p.row.label, p.row.color, [
-            ["Vuelta", p.point.payload.lap],
-            ["Vida neumático", `${p.point.payload.age}`],
-            ["Tiempo", lapTime(p.point.value)],
-          ], p.row.sublabel)
-          : tipHtml(p.row.label, p.row.color, [
-            ["Mediana", lapTime(p.row.stats.median)],
-            ["Q1–Q3", `${num(p.row.stats.q3 - p.row.stats.q1, 3)} s`],
-            ["Muestras", p.row.stats.n],
-          ], p.row.sublabel)),
+        deltaFormat: (v) => (v === 0 ? DASH : delta(v)),
+        tooltip: (payload) => (payload.kind === "lap"
+          ? tipHtml(payload.row.label, payload.row.color, [
+            ["Vuelta", payload.point.payload.lap],
+            ["Vida neumático", `${payload.point.payload.age}`],
+            ["Tiempo", lapTime(payload.point.value)],
+          ], payload.row.sublabel)
+          : tipHtml(payload.row.label, payload.row.color, [
+            ["Mediana", lapTime(payload.row.median)],
+            ["Mejor", lapTime(payload.row.best)],
+            ["50 % central", `${lapTime(payload.row.p25, 3)} – ${lapTime(payload.row.p75, 3)}`],
+            ["Variación central", `${num(payload.row.stats.q3 - payload.row.stats.q1, 3)} s`],
+            ["Vueltas", payload.row.n],
+          ], payload.row.sublabel)),
       });
     }
 
@@ -295,7 +302,7 @@ function stintsCard(data, trackChart) {
 }
 
 function stintTable(data) {
-  const head = ["Piloto", "Equipo", "Comp.", "Vueltas", "Vida", "Mediana", "Media", "Q1–Q3", "Deg. s/v", "n"]
+  const head = ["Piloto", "Equipo", "Comp.", "Vueltas", "Vida", "Mediana", "Media", "Variación central", "Deg. s/v", "n"]
     .map((label, i) => ({ label, sticky: i === 0, align: i <= 2 ? "left" : "right" }));
   const rows = data.stints.map((s) => [
     driverCell(s.driver, { color: s.color }),
@@ -321,14 +328,16 @@ function stintTable(data) {
       inicio: s.startLap, fin: s.endLap, vueltas: s.laps,
       vidaInicio: s.ageStart, vidaFin: s.ageEnd,
       mediana: s.stats && s.stats.median, media: s.stats && s.stats.mean,
-      iqr: s.stats && s.stats.iqr,
+      percentil25_s: s.stats && s.stats.q1,
+      percentil75_s: s.stats && s.stats.q3,
+      variacion_central_s: s.stats && s.stats.iqr,
       degradacion: s.degradation, muestrasAjuste: s.degSamples,
     })),
   });
   card.setBody(dataTable({ head, rows }));
   card.setMeta([`${data.stints.length} tandas`, `mín. ${data.minLaps} vueltas limpias`]);
-  card.setExportSpec(() => tableSpec({
-    columns: head.map((h, i) => ({ label: h.label, align: i <= 2 ? "left" : "right", width: i === 0 ? 1.1 : 1 })),
+  card.setTableExport(() => ({
+    head: head.map((h, i) => ({ label: h.label, align: i <= 2 ? "left" : "right", width: i === 0 ? 1.1 : 1 })),
     rows: data.stints.map((s) => ({
       accent: s.color,
       cells: [
@@ -344,7 +353,6 @@ function stintTable(data) {
         { text: String(s.laps) },
       ],
     })),
-    note: "Detalle de tandas · RLO·TELEMETRY",
   }));
   return card.node;
 }
@@ -522,8 +530,8 @@ function pitAnalysisBlock(data, trackChart) {
   });
   stopsCard.setBody(dataTable({ head, rows }));
   stopsCard.setMeta([`${data.stops.length} paradas`, "tránsito, coste y reincorporación"]);
-  stopsCard.setExportSpec(() => tableSpec({
-    columns: [
+  stopsCard.setTableExport(() => ({
+    head: [
       { label: "Vuelta", width: 0.7 }, { label: "Piloto", width: 1.1, align: "left" },
       { label: "Tránsito" }, { label: "Coste neto" }, { label: "Cambio", align: "left" },
       { label: "Pos." }, { label: "Hueco" },
@@ -539,7 +547,6 @@ function pitAnalysisBlock(data, trackChart) {
         { text: isNum(s.rejoinGapAhead) ? `${s.rejoinGapAhead.toFixed(1)} s` : DASH, dim: !isNum(s.rejoinGapAhead) },
       ],
     })),
-    note: "Paradas · RLO·TELEMETRY",
   }));
   stopsCard.setNote("Coste neto = vuelta de entrada + vuelta de salida menos dos vueltas al ritmo del propio piloto. Bajo Safety Car el coste real es mucho menor que el estimado aquí.");
   wrap.append(stopsCard.node);
@@ -577,8 +584,8 @@ function pitAnalysisBlock(data, trackChart) {
     });
     duelCard.setBody(dataTable({ head: dHead, rows: dRows }));
     duelCard.setMeta([`${data.duels.length} duelos detectados`]);
-    duelCard.setExportSpec(() => tableSpec({
-      columns: [
+    duelCard.setTableExport(() => ({
+      head: [
         { label: "Vuelta", width: 0.7 }, { label: "Piloto", align: "left" },
         { label: "Rival", align: "left" }, { label: "Paró en", width: 0.8 },
         { label: "Resultado", width: 1.8, align: "left" }, { label: "Margen", width: 0.8 },
@@ -592,7 +599,6 @@ function pitAnalysisBlock(data, trackChart) {
           { text: `${d.gained > 0 ? "+" : ""}${d.gained}` },
         ],
       })),
-      note: "Undercut y overcut · RLO·TELEMETRY",
     }));
     duelCard.setNote("Margen = posiciones ganadas o perdidas respecto al rival entre el momento de parar y dos vueltas después de que el rival parase.");
     wrap.append(duelCard.node);

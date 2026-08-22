@@ -446,3 +446,137 @@ table.data td.pos { color: var(--text-3); text-align: left; width: 2.4em; }
 .verdict.good { border-color: rgba(70, 196, 106, 0.45); background: rgba(70, 196, 106, 0.08); }
 .verdict.bad { border-color: rgba(226, 84, 74, 0.45); background: rgba(226, 84, 74, 0.08); }
 .verdict b { font-family: var(--font-mono); font-size: var(--fs-lg); }
+
+/* ---------- Searchable pickers -------------------------------------------- */
+.combo { position: relative; }
+.combo-btn {
+  display: inline-flex; align-items: center; gap: var(--s-2);
+  border: 1px solid var(--border); background: var(--surface-3); color: var(--text);
+  border-radius: var(--r-sm); padding: 5px var(--s-3);
+  font-size: var(--fs-xs); font-weight: 620; max-width: 260px;
+}
+.combo-btn:hover { border-color: var(--border-strong); }
+.combo-btn[aria-expanded="true"] { border-color: var(--accent); }
+.combo-btn .bar { width: 3px; height: 15px; border-radius: 2px; flex: 0 0 auto; }
+.combo-btn .combo-value { font-family: var(--font-mono); letter-spacing: .04em; }
+.combo-btn .combo-sub {
+  color: var(--text-2); font-weight: 500;
+  overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+}
+.combo-btn .combo-caret { color: var(--text-3); margin-left: auto; }
+
+.combo-pop {
+  position: absolute; z-index: 130; top: calc(100% + 6px); left: 0;
+  width: min(340px, 92vw); max-height: 380px; display: flex; flex-direction: column;
+  background: var(--surface-2); border: 1px solid var(--border-strong);
+  border-radius: var(--r); box-shadow: var(--shadow-2);
+}
+.combo-head {
+  display: flex; flex-wrap: wrap; gap: var(--s-1); padding: var(--s-2);
+  border-bottom: 1px solid var(--border);
+}
+.combo-search {
+  flex: 1 1 140px; min-width: 0;
+  background: var(--surface-3); border: 1px solid var(--border);
+  border-radius: var(--r-sm); padding: 5px var(--s-2); font-size: var(--fs-xs);
+}
+.combo-search::placeholder { color: var(--text-3); }
+.combo-action {
+  border: 1px solid var(--border); background: var(--surface-3); color: var(--text-2);
+  border-radius: var(--r-sm); padding: 4px var(--s-2);
+  font-size: var(--fs-micro); font-weight: 650; white-space: nowrap;
+}
+.combo-action:hover { color: var(--text); border-color: var(--border-strong); }
+
+.combo-list { overflow-y: auto; padding: var(--s-1); }
+.combo-group + .combo-group { margin-top: var(--s-2); }
+.combo-group-head {
+  display: flex; align-items: center; gap: 6px;
+  padding: var(--s-1) var(--s-2);
+  font-size: var(--fs-micro); text-transform: uppercase; letter-spacing: .08em;
+  font-weight: 700; color: var(--text-2);
+}
+.combo-group-head .bar { width: 3px; height: 11px; border-radius: 2px; }
+.combo-item {
+  display: flex; align-items: center; gap: var(--s-2); width: 100%;
+  border: 0; background: transparent; color: var(--text-2);
+  padding: 5px var(--s-2); border-radius: var(--r-sm); text-align: left;
+  font-size: var(--fs-xs);
+}
+.combo-item:hover { background: var(--surface-3); color: var(--text); }
+.combo-item[aria-pressed="true"] { background: var(--surface-3); color: var(--text); }
+.combo-item .bar { width: 3px; height: 14px; border-radius: 2px; flex: 0 0 auto; }
+.combo-item .code { font-family: var(--font-mono); font-weight: 700; letter-spacing: .04em; }
+.combo-item .sub { color: var(--text-3); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.combo-item .tick { margin-left: auto; color: var(--accent); opacity: 0; }
+.combo-item[aria-pressed="true"] .tick { opacity: 1; }
+.combo-empty { padding: var(--s-4); text-align: center; color: var(--text-3); font-size: var(--fs-xs); }
+
+/* Tokens: the current multi-selection, each one removable on the spot. */
+.token-row { display: flex; flex-wrap: wrap; gap: var(--s-1); align-items: center; }
+.token {
+  display: inline-flex; align-items: center; gap: 5px;
+  border: 1px solid var(--border-strong); background: var(--surface-3); color: var(--text);
+  border-radius: 999px; padding: 2px var(--s-1) 2px var(--s-2);
+  font-size: var(--fs-xs); font-weight: 650;
+  font-family: var(--font-mono); letter-spacing: .03em;
+}
+.token .bar { width: 3px; height: 13px; border-radius: 2px; }
+.token-x {
+  border: 0; background: transparent; color: var(--text-3);
+  font-size: 13px; line-height: 1; padding: 0 3px; border-radius: 50%;
+}
+.token-x:hover { color: var(--text); background: var(--surface-1); }
+.token-add {
+  border: 1px dashed var(--border-strong); background: transparent; color: var(--text-2);
+  border-radius: 999px; padding: 3px var(--s-3);
+  font-size: var(--fs-xs); font-weight: 650;
+}
+.token-add:hover { color: var(--text); border-color: var(--accent); }
+.token-add[aria-expanded="true"] { color: var(--text); border-color: var(--accent); border-style: solid; }
+
+/* ---------- Per-driver lap selection --------------------------------------- */
+.lap-picks {
+  display: grid; gap: var(--s-2);
+  grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
+}
+.lap-pick {
+  display: flex; align-items: center; gap: var(--s-2); flex-wrap: wrap;
+  padding: var(--s-2); border: 1px solid var(--border);
+  border-radius: var(--r-sm); background: var(--surface-2);
+}
+.lap-pick.is-reference { border-color: var(--accent); }
+.lap-pick .bar { width: 3px; align-self: stretch; min-height: 22px; border-radius: 2px; flex: 0 0 auto; }
+.lap-pick .who { font-family: var(--font-mono); font-weight: 700; letter-spacing: .04em; }
+.lap-pick .ref-tag {
+  font-size: 9px; letter-spacing: .08em; text-transform: uppercase; font-weight: 700;
+  color: var(--accent); border: 1px solid rgba(70, 213, 200, .35); border-radius: 3px; padding: 0 4px;
+}
+.lap-pick .lap-value {
+  margin-left: auto; font-family: var(--font-mono); font-size: var(--fs-xs);
+  color: var(--text-2); font-variant-numeric: tabular-nums; white-space: nowrap;
+}
+.lap-pick select {
+  background: var(--surface-3); border: 1px solid var(--border);
+  border-radius: 3px; padding: 3px 6px; font-size: var(--fs-xs); color: var(--text);
+}
+
+/* ---------- Driver legend with focus --------------------------------------- */
+.focus-legend { display: flex; flex-wrap: wrap; gap: var(--s-1); align-items: center; padding-top: var(--s-3); }
+.focus-legend .spacer { flex: 1 1 auto; }
+.focus-chip {
+  display: inline-flex; align-items: center; gap: 5px;
+  border: 1px solid var(--border); background: var(--surface-2); color: var(--text);
+  border-radius: var(--r-sm); padding: 2px var(--s-2);
+  font-size: var(--fs-xs); font-weight: 650;
+  font-family: var(--font-mono); letter-spacing: .03em;
+}
+.focus-chip .bar { width: 3px; height: 13px; border-radius: 2px; }
+.focus-chip .lap { color: var(--text-3); font-weight: 500; }
+.focus-chip:hover { border-color: var(--border-strong); }
+/* Hidden and focused are different states and must not look alike: hidden is
+   faded, focused is outlined. */
+.focus-chip[data-state="hidden"] { opacity: .42; }
+.focus-chip[data-state="focus"] { border-color: var(--accent); background: var(--surface-3); }
+.focus-chip[data-state="reference"] { border-color: var(--rlo-red); }
+.focus-legend .focus-actions { display: inline-flex; gap: var(--s-1); }

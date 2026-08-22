@@ -15,6 +15,15 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
+# Windows consoles still default to cp1252, which cannot encode the marks this
+# script prints — and the one place it printed a non-ASCII character was the
+# failure list, so a real mismatch crashed the reporter instead of being read.
+for stream in (sys.stdout, sys.stderr):
+    try:
+        stream.reconfigure(encoding="utf-8", errors="replace")
+    except (AttributeError, ValueError):  # not a reconfigurable text stream
+        pass
+
 import numpy as np
 import pandas as pd
 

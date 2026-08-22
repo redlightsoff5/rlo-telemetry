@@ -13,10 +13,9 @@ import { withState, emptyState } from "../ui/states.js";
 import { chartCard } from "../ui/card.js";
 import { createChart } from "../charts/engine.js";
 import { linesSpec } from "../charts/lines.js";
-import { tipHtml } from "./pace.js";
+import { tipHtml, compoundPill } from "./pace.js";
 import { dataTable, tableCard, driverCell } from "../ui/table.js";
 import { toggle } from "../ui/controls.js";
-import { openMethodology } from "../ui/card.js";
 import { DASH, lapTime, delta, num, readable, isNum, compoundColor, compoundLabel, compoundShort } from "../format.js";
 
 export async function renderOverview(target, { navigate, trackChart }) {
@@ -96,39 +95,53 @@ function formatKpiNumber(kpi) {
 
 /* ---------------- Insights ---------------- */
 function insightsBlock(data) {
-  const card = el("section.card");
-  const head = el("header.card-head",
-    el("div.head-text",
-      el("h3", {}, "Conclusiones de la sesión"),
-      el("div.meta", el("span", {}, "reglas deterministas"), el("span", {}, "sin interpretación automática"))),
-    el("div.tools",
-      el("button.tool-btn", {
-        type: "button",
-        onclick: () => openMethodology("Conclusiones de la sesión", data.methodology),
-      }, "ⓘ Método")));
-  card.append(head);
+  const insights = data.insights || [];
+  const card = chartCard({
+    id: "insights",
+    title: "Conclusiones de la sesión",
+    filename: "conclusiones",
+    methodology: data.methodology,
+    context: () => exportContext(),
+    csv: () => insights.map((insight, i) => ({
+      n: i + 1,
+      conclusion: insight.text,
+      como_se_calcula: insight.how,
+      metrica: insight.metric ?? "",
+    })),
+  });
+  card.setMeta(["reglas deterministas", "sin interpretación automática"]);
 
-  const body = el("div.card-body");
-  if (!data.insights?.length) {
-    body.append(emptyState("Sin conclusiones", "Esta sesión no tiene vueltas representativas suficientes para extraer conclusiones fiables."));
-  } else {
-    const list = el("div.insights");
-    data.insights.forEach((insight, i) => {
-      const node = el("div.insight",
-        el("div.idx", {}, String(i + 1).padStart(2, "0")),
-        el("div.body",
-          el("div.text", {}, insight.text),
-          el("button.how-toggle", {
-            type: "button",
-            onclick: () => node.classList.toggle("open"),
-          }, "Cómo se calcula"),
-          el("div.how", {}, insight.how)));
-      list.append(node);
-    });
-    body.append(list);
+  if (!insights.length) {
+    card.setBody(emptyState("Sin conclusiones", "Esta sesión no tiene vueltas representativas suficientes para extraer conclusiones fiables."));
+    return card.node;
   }
-  card.append(body);
-  return card;
+
+  const list = el("div.insights");
+  insights.forEach((insight, i) => {
+    const node = el("div.insight",
+      el("div.idx", {}, String(i + 1).padStart(2, "0")),
+      el("div.body",
+        el("div.text", {}, insight.text),
+        el("button.how-toggle", {
+          type: "button",
+          onclick: () => node.classList.toggle("open"),
+        }, "Cómo se calcula"),
+        el("div.how", {}, insight.how)));
+    list.append(node);
+  });
+  card.setBody(list);
+  // Prose, so the export renderer gets prose columns: no monospace, and the
+  // conclusion column takes the width it needs.
+  card.setTableExport(() => ({
+    head: [{ label: "#", align: "right" }, { label: "Conclusión", align: "left" }],
+    rows: insights.map((insight, i) => ({
+      cells: [
+        { text: String(i + 1).padStart(2, "0"), dim: true },
+        { text: insight.text, mono: false },
+      ],
+    })),
+  }));
+  return card.node;
 }
 
 /* ---------------- Snapshot ---------------- */
@@ -176,7 +189,7 @@ function snapshotBlock(data, navigate) {
         value: `${Math.round(s.speed)} km/h`,
         aux: s.delta ? num(s.delta, 0) : null,
       })),
-      go: "Ver distribución de velocidad",
+      go: "Ver ranking de velocidad",
       onClick: () => navigate("sectors"),
     }));
   }
@@ -343,32 +356,69 @@ async function loadBriefing(slot) {
 /* ---------------- Live timing tower ---------------- */
 async function loadLiveTower(slot) {
   let timer = null;
-  let auto = false;
+  let rows = [];
 
-  const body = el("div.card-body.flush");
   const badge = el("span.session-tag.live-tag.hidden", {}, "● EN VIVO");
-  const card = el("section.card",
-    el("header.card-head",
-      el("div.head-text",
-        el("h3", {}, ["Torre de tiempos ", badge]),
-        el("div.meta", el("span", {}, "última vuelta publicada por el timing"))),
-      el("div.tools",
-        toggle({
-          label: "Auto 15 s",
-          checked: false,
-          title: "Actualizar cada 15 segundos",
-          onChange: (on) => {
-            auto = on;
-            clearInterval(timer);
-            if (on) timer = setInterval(refresh, 15000);
-          },
-        }),
-        el("button.tool-btn", { type: "button", onclick: () => refresh() }, "Actualizar"))),
-    body);
-  mount(slot, card);
+  const body = el("div");
+
+  const card = chartCard({
+    id: "live-tower",
+    title: "Torre de tiempos",
+    filename: "torre-tiempos",
+    methodology: {
+      source: "Última vuelta publicada por el timing de F1 para cada coche.",
+      filtering: "Ninguno: la torre es el estado en bruto de la sesión, incluidas vueltas de box y vueltas lentas.",
+      calculation: "Sin cálculo. Posición, última vuelta, mejor vuelta, compuesto, vida del neumático y paradas tal y como los publica el timing.",
+      assumptions: "Durante una sesión en curso los valores cambian; fuera de sesión son el estado final publicado.",
+      limitations: "El timing puede tardar en publicar la última vuelta de un coche. Un valor que no ha llegado se muestra como «—».",
+    },
+    context: () => exportContext(),
+    csv: () => rows.map((r) => ({
+      posicion: r.position, piloto: r.driver, equipo: r.team,
+      vuelta: r.lap, ultima_vuelta: r.lastLap, mejor_vuelta: r.bestLap,
+      compuesto: r.compound || "", vida_neumatico_vueltas: r.tyreLife, paradas: r.stops,
+    })),
+  });
+  card.titleNode.append(" ", badge);
+  card.setBody(body);
+  card.setMeta(["última vuelta publicada por el timing"]);
+  card.setControls([
+    toggle({
+      label: "Auto 15 s",
+      checked: false,
+      title: "Actualizar cada 15 segundos",
+      onChange: (on) => {
+        clearInterval(timer);
+        if (on) timer = setInterval(refresh, 15000);
+      },
+    }),
+    el("button.tool-btn", { type: "button", onclick: () => refresh() }, "Actualizar"),
+  ]);
+  card.setTableExport(() => ({
+    head: [
+      { label: "Pos", align: "right" }, { label: "Piloto", align: "left" },
+      { label: "Vuelta" }, { label: "Última" }, { label: "Mejor" },
+      { label: "Comp." }, { label: "Vida" }, { label: "Paradas" },
+    ],
+    rows: rows.map((r) => ({
+      accent: r.color,
+      cells: [
+        { text: r.position ?? DASH },
+        { text: r.driver, bold: true },
+        { text: r.lap ?? DASH, dim: r.lap == null },
+        { text: r.lastLap || DASH, dim: !r.lastLap },
+        { text: r.bestLap || DASH, bold: !!r.isOverallBest },
+        { text: r.compound ? compoundShort(r.compound) : DASH, pill: r.compound ? compoundColor(r.compound) : null },
+        { text: isNum(r.tyreLife) ? String(Math.round(r.tyreLife)) : DASH, dim: !isNum(r.tyreLife) },
+        { text: r.stops ?? DASH, dim: r.stops == null },
+      ],
+    })),
+  }));
+
+  mount(slot, card.node);
   // Stop polling when the card leaves the page.
   const observer = new MutationObserver(() => {
-    if (!card.isConnected) { clearInterval(timer); observer.disconnect(); }
+    if (!card.node.isConnected) { clearInterval(timer); observer.disconnect(); }
   });
   observer.observe(document.body, { childList: true, subtree: true });
 
@@ -378,9 +428,10 @@ async function loadLiveTower(slot) {
     try {
       const data = await api.live(state.base);
       badge.classList.toggle("hidden", !data.live);
-      if (!data.rows?.length) {
-        mount(body, el("div.card-body", emptyState("Sin torre de tiempos todavía", data.message
-          || "F1 aún no ha publicado datos para esta sesión.")));
+      rows = data.rows || [];
+      if (!rows.length) {
+        mount(body, emptyState("Sin torre de tiempos todavía", data.message
+          || "F1 aún no ha publicado datos para esta sesión."));
         return;
       }
       mount(body, dataTable({
@@ -390,22 +441,19 @@ async function loadLiveTower(slot) {
           { label: "Vuelta" }, { label: "Última" }, { label: "Mejor" },
           { label: "Comp." }, { label: "Vida" }, { label: "Paradas" },
         ],
-        rows: data.rows.map((r) => [
+        rows: rows.map((r) => [
           el("td.col-driver", {}, r.position ?? DASH),
           driverCell(r.driver, { color: r.color, team: r.team, sticky: false }),
           r.lap ?? null,
           r.lastLap ?? null,
           el("td", { class: r.isOverallBest ? "best" : "" }, r.bestLap || DASH),
-          r.compound
-            ? el("td", el("span.compound-pill", { style: { background: compoundColor(r.compound) },
-                title: compoundLabel(r.compound) }, compoundShort(r.compound)))
-            : null,
+          r.compound ? el("td", compoundPill(r.compound)) : null,
           isNum(r.tyreLife) ? Math.round(r.tyreLife) : null,
           r.stops ?? null,
         ]),
       }));
     } catch (error) {
-      mount(body, el("div.card-body", emptyState("Torre no disponible", error.message)));
+      mount(body, emptyState("Torre no disponible", error.message));
     }
   }
 }
@@ -431,21 +479,65 @@ export function filteringSummary(filtering) {
 
 function filteringBlock(data) {
   const counts = data.counts || {};
-  return el("section.card",
-    el("header.card-head",
-      el("div.head-text",
-        el("h3", {}, "Datos de la sesión"),
-        el("div.meta",
-          el("span", {}, `${counts.drivers ?? DASH} pilotos`),
-          el("span", {}, `${counts.laps ?? DASH} vueltas registradas`),
-          el("span", {}, `${counts.cleanLaps ?? DASH} representativas`)))),
-    el("div.card-body",
-      filteringSummary(data.filtering),
-      counts.compounds?.length
-        ? el("div.filter-summary", { style: { marginTop: "8px" } },
-            el("span", {}, ["compuestos usados: ", el("b", {}, counts.compounds.join(" · "))]))
-        : null,
-      conditionsRow(data.conditions)));
+  const filtering = data.filtering || {};
+  const removed = Object.entries(filtering.removed || {});
+
+  // One list of facts, rendered three ways: as the summary on the page, as the
+  // CSV, and as the export table.
+  const facts = () => [
+    { concepto: "pilotos", valor: counts.drivers ?? "", unidad: "" },
+    { concepto: "vueltas registradas", valor: counts.laps ?? "", unidad: "vueltas" },
+    { concepto: "vueltas representativas", valor: counts.cleanLaps ?? "", unidad: "vueltas" },
+    ...removed.map(([key, value]) => ({
+      concepto: `descartadas · ${REMOVAL_LABELS[key] || key}`, valor: value, unidad: "vueltas",
+    })),
+    { concepto: "compuestos usados", valor: (counts.compounds || []).join(" "), unidad: "" },
+    ...conditionRows(data.conditions),
+  ];
+
+  const card = chartCard({
+    id: "session-data",
+    title: "Datos de la sesión",
+    filename: "datos-sesion",
+    methodology: data.methodology,
+    context: () => exportContext(),
+    csv: facts,
+  });
+  card.setMeta([
+    `${counts.drivers ?? DASH} pilotos`,
+    `${counts.laps ?? DASH} vueltas registradas`,
+    `${counts.cleanLaps ?? DASH} representativas`,
+  ]);
+  card.setBody(
+    filteringSummary(data.filtering),
+    counts.compounds?.length
+      ? el("div.filter-summary", { style: { marginTop: "8px" } },
+        el("span", {}, ["compuestos usados: ", el("b", {}, counts.compounds.join(" · "))]))
+      : null,
+    conditionsRow(data.conditions));
+  card.setTableExport(() => ({
+    head: [{ label: "Concepto", align: "left" }, { label: "Valor", align: "right" }, { label: "Unidad", align: "left" }],
+    rows: facts().map((row) => ({
+      cells: [
+        { text: row.concepto, mono: false },
+        { text: String(row.valor ?? DASH) },
+        { text: row.unidad || DASH, mono: false, dim: !row.unidad },
+      ],
+    })),
+  }));
+  return card.node;
+}
+
+/** The session's conditions as flat rows, for the CSV and the export table. */
+function conditionRows(conditions) {
+  if (!conditions) return [];
+  const rows = [];
+  if (isNum(conditions.airTemp)) rows.push({ concepto: "temperatura del aire", valor: conditions.airTemp.toFixed(1), unidad: "°C" });
+  if (isNum(conditions.trackTemp)) rows.push({ concepto: "temperatura de pista", valor: conditions.trackTemp.toFixed(1), unidad: "°C" });
+  if (isNum(conditions.humidity)) rows.push({ concepto: "humedad", valor: Math.round(conditions.humidity), unidad: "%" });
+  if (isNum(conditions.wind)) rows.push({ concepto: "viento máximo", valor: conditions.wind.toFixed(1), unidad: "m/s" });
+  rows.push({ concepto: "lluvia registrada", valor: conditions.rain ? "sí" : "no", unidad: "" });
+  return rows;
 }
 
 function conditionsRow(conditions) {

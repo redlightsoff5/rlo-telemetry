@@ -48,12 +48,27 @@ export async function renderRace(target, { trackChart }) {
 
 /* ---------------- Race summary ---------------- */
 function summaryCard(moments) {
-  return el("section.card",
-    el("header.card-head",
-      el("div.head-text",
-        el("h3", {}, "Cómo se ganó"),
-        el("div.meta", el("span", {}, "resumen generado a partir de los datos de carrera")))),
-    el("div.card-body", el("div", { style: { fontSize: "var(--fs-md)" } }, moments.summary)));
+  const card = chartCard({
+    id: "race-summary",
+    title: "Cómo se ganó",
+    filename: "como-se-gano",
+    methodology: {
+      source: "Posiciones por vuelta, paradas y estado de pista del timing oficial.",
+      filtering: "Ninguno: el resumen se construye sobre la carrera completa.",
+      calculation: "Frases plantilla rellenadas con los hechos detectados (ganador, posición de partida, paradas, periodos de bandera). No hay generación de texto libre ni interpretación.",
+      assumptions: "Ninguno más allá de los que ya declaran los momentos clave.",
+      limitations: "Es un resumen de lo que dicen los datos de tiempo y posición; no cubre la radio, las penalizaciones ni el contexto deportivo.",
+    },
+    context: () => exportContext(),
+    csv: () => [{ resumen: moments.summary }],
+  });
+  card.setMeta(["resumen generado a partir de los datos de carrera"]);
+  card.setBody(el("div", { style: { fontSize: "var(--fs-md)" } }, moments.summary));
+  card.setTableExport(() => ({
+    head: [{ label: "Cómo se ganó", align: "left" }],
+    rows: [{ cells: [{ text: moments.summary, mono: false }] }],
+  }));
+  return card.node;
 }
 
 /* ---------------- Classification ---------------- */
@@ -342,11 +357,6 @@ function momentsCard(data) {
       { label: "Vuelta", sticky: true },
       { label: "Tipo", align: "left" },
       { label: "Qué pasó", align: "left" },
-    ],
-    columns: [
-      { label: "Vuelta", width: 0.6 },
-      { label: "Tipo", width: 1.1, align: "left" },
-      { label: "Qué pasó", width: 4, align: "left" },
     ],
     rows: data.events.map((e) => [
       el("td.col-driver", {}, `V${e.lap}`),
