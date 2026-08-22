@@ -6,7 +6,7 @@
    see what the pace filter removed instead of having to trust it.
    ========================================================================== */
 
-import { scaleLinear, extent, padExtent } from "./engine.js";
+import { scaleLinear, extent, padExtent, ticks, TYPE } from "./engine.js";
 import { readable, alpha } from "../format.js";
 
 export const CATEGORY_STYLE = {
@@ -45,8 +45,22 @@ export function progressionSpec(opts) {
     height: (width) => Math.round(Math.min(Math.max(width * 0.46, 260), 460)),
     tooltip: opts.tooltip,
     draw(g) {
-      g.setMargin({ top: 14, right: 16, bottom: 42, left: 58 });
-      const p = g.plot;
+      // The left band is measured from real lap times, not guessed: "1:15.6"
+      // and "24.9" are very different amounts of margin.
+      const sampleY = () => {
+        const all = series.flatMap((item) => item.laps.map((l) => l.value)).filter(Number.isFinite);
+        if (!all.length) return ["0.000"];
+        const [lo, hi] = extent(all);
+        return ticks(lo, hi, 6).map((v) => (opts.format ? opts.format(v) : String(v)));
+      };
+      const p = g.reserve({
+        yTicks: sampleY(),
+        yTitle: opts.yLabel,
+        xTicks: ["000"],
+        xTitle: opts.xLabel,
+        top: 16,
+        right: 18,
+      });
       g.frame();
 
       // Scale to the representative laps. Cool-down laps 60 s off the pace are
@@ -116,8 +130,6 @@ export function progressionSpec(opts) {
           }
         }
       });
-
-      g.watermark({ placement: "margin", strength: 0.2 });
     },
   };
 }

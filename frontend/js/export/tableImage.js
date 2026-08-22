@@ -21,6 +21,11 @@ import { SOCIAL_FORMATS, brandFrame, createExportCanvas } from "./social.js";
    Portrait cards are read at phone width, so they need proportionally larger
    type than a 16:9 card that gets opened on a laptop. */
 const MIN_FONT_RATIO = { "16:9": 0.0115, "4:5": 0.025, "1:1": 0.025 };
+// The comfortable minimum above is what rows are sized to. This is the hard
+// floor a WIDE table may shrink to so that every column still fits in one
+// image: splitting a row's columns across two pictures separates a driver from
+// his own lap time, and no amount of white space is worth that.
+const WIDTH_FLOOR_RATIO = { "16:9": 0.008, "4:5": 0.0145, "1:1": 0.0145 };
 const MAX_FONT_RATIO = 0.030;
 
 const ROW_H = 1.85;          // multiples of the font size
@@ -93,24 +98,6 @@ function wrapText(ctx, text, maxWidth, maxLines = MAX_LINES) {
 }
 
 /** Column groups that each fit `budget` units, with column 0 always repeated. */
-function chunkColumns(units, budget) {
-  const groups = [];
-  const identity = units[0];
-  let current = [0];
-  let width = identity;
-  for (let i = 1; i < units.length; i++) {
-    if (current.length > 1 && width + units[i] > budget) {
-      groups.push(current);
-      current = [0];
-      width = identity;
-    }
-    current.push(i);
-    width += units[i];
-  }
-  if (current.length > 1 || !groups.length) groups.push(current);
-  return groups;
-}
-
 /**
  * How many lines each row needs at a given font and column layout. Uniform for
  * a numeric table; a prose table has rows of different heights, and pagination
@@ -300,9 +287,12 @@ export function tableImages(opts) {
   let font = Math.min(maxFont, inner.w / totalUnits, inner.h / (rows.length * ROW_H + HEAD_H));
   font = Math.min(maxFont, Math.max(font, minFont));
 
-  const groups = inner.w / font >= totalUnits
-    ? [head.map((_, i) => i)]
-    : chunkColumns(units, inner.w / font);
+  // Every column, every time. A table is split by ROWS or not at all: the
+  // unit of this picture is the driver, and a driver's row has to arrive whole.
+  const widthFloor = fmt.w * (WIDTH_FLOOR_RATIO[opts.format] ?? 0.0145);
+  const widthFont = Math.min(maxFont, inner.w / totalUnits);
+  font = Math.max(widthFloor, Math.min(font, widthFont));
+  const groups = [head.map((_, i) => i)];
 
   // Pagination measures the rows it is actually cutting: a wrapped sentence is
   // taller than a lap time, and pretending otherwise overflows the plate.
@@ -315,10 +305,9 @@ export function tableImages(opts) {
   // minimum-size capacity assumed — and those rows can be bigger.
   const perPage = Math.max(...slices.map(([from, to]) => to - from));
   const tallest = Math.max(...heights) / font;
-  const widest = Math.max(...groups.map((group) => group.reduce((a, i) => a + units[i], 0)));
-  font = Math.max(minFont, Math.min(
+  font = Math.max(widthFloor, Math.min(
     maxFont,
-    inner.w / widest,
+    inner.w / totalUnits,
     inner.h / (perPage * tallest + HEAD_H),
   ));
 
@@ -333,17 +322,41 @@ export function tableImages(opts) {
     const subRows = rows.slice(page.from, page.to)
       .map((row) => ({ accent: row.accent, cells: page.group.map((i) => row.cells[i]) }));
     const canvas = createExportCanvas(fmt.w, fmt.h);
+    // A short table gets a short plate. The panel is a frame around the data,
+    // not a room the data is left standing in.
+    const messageH = opts.message ? font * 4.9 : 0;
+    const contentH = font * HEAD_H
+      + heights.slice(page.from, page.to).reduce((a, h) => a + h, 0)
+      + messageH + inset * 2;
     const frame = brandFrame(canvas, {
       ...opts,
       page: index + 1,
       pages: pages.length,
+      contentHeight: contentH,
       subtitle: pageSubtitle(opts.subtitle, page, rows.length, pages.length),
     });
+    // A statement above the table, when the table alone would not say what
+    // happened. This is what an empty result looks like as an image: the
+    // sentence, then the evidence it is a statement about.
+    let messageOffset = 0;
+    if (opts.message) {
+      const ctx = frame.ctx;
+      ctx.font = `500 ${Math.round(font * 1.05)}px ${t.font}`;
+      ctx.fillStyle = t.text2;
+      ctx.textAlign = "left";
+      ctx.textBaseline = "top";
+      const lines = wrapMessage(ctx, opts.message, frame.plate.w - inset * 2, 3);
+      lines.forEach((line, i) => {
+        ctx.fillText(line, frame.plate.x + inset, frame.plate.y + inset + i * font * 1.5);
+      });
+      messageOffset = lines.length * font * 1.5 + font * 0.7;
+    }
+
     drawTable(frame.ctx, {
       x: frame.plate.x + inset,
-      y: frame.plate.y + inset,
+      y: frame.plate.y + inset + messageOffset,
       w: frame.plate.w - inset * 2,
-      h: frame.plate.h - inset * 2,
+      h: frame.plate.h - inset * 2 - messageOffset,
     }, { head: subHead, rows: subRows, units: subUnits, font, t });
     return { canvas, page: index + 1, pages: pages.length };
   });
@@ -389,4 +402,20 @@ function fullImage(opts, head, rows, units, t) {
     h: frame.plate.h - inset * 2,
   }, { head, rows, units, font, t, fill: false });
   return canvas;
+}
+
+function wrapMessage(ctx, text, maxWidth, maxLines) {
+  const words = String(text).split(/\s+/);
+  const lines = [];
+  let line = "";
+  for (const word of words) {
+    const candidate = line ? `${line} ${word}` : word;
+    if (ctx.measureText(candidate).width > maxWidth && line) {
+      lines.push(line);
+      line = word;
+      if (lines.length === maxLines) break;
+    } else line = candidate;
+  }
+  if (lines.length < maxLines && line) lines.push(line);
+  return lines;
 }

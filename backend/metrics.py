@@ -17,6 +17,8 @@ Conventions used throughout:
 
 from __future__ import annotations
 
+import math
+
 import numpy as np
 import pandas as pd
 
@@ -514,16 +516,75 @@ def smooth(x, window):
     return np.convolve(np.pad(arr, pad, mode="edge"), np.ones(window) / window, mode="valid")[:len(arr)]
 
 
+# Physical guards for the derived accelerations. These are not display limits:
+# they are the point at which the arithmetic stops describing a car and starts
+# describing the noise in a position trace.
+MIN_SAMPLE_STEP_M = 0.5      # two samples closer than this share a heading
+MIN_SAMPLE_STEP_S = 0.005    # and, in time, carry no usable speed difference
+MAX_CORNER_CURVATURE = 1 / 8.0   # a radius under 8 m is tighter than any F1 corner
+G_LIMIT = 6.0                # last-resort clamp, in g
+
+
+def _median_filter(x, window: int):
+    """Length-preserving median filter. Kills isolated spikes without dragging
+    the neighbours towards them the way a moving average does."""
+    arr = np.asarray(x, dtype=float)
+    if window < 3 or arr.size < window:
+        return arr
+    pad = window // 2
+    padded = np.pad(arr, pad, mode="edge")
+    strides = np.lib.stride_tricks.sliding_window_view(padded, window)
+    return np.nanmedian(strides, axis=-1)[: arr.size]
+
+
+def _bridge_clamped(x, limit: float):
+    """Treat a value sitting on the physical clamp as a gap, not as a reading.
+
+    Once curvature and sample steps are guarded, anything still reaching the
+    limit is an artefact in the trace — a jump in the speed channel, a position
+    sample in the wrong place. Holding it at the clamp would publish a 6 g
+    braking event that never happened; bridging it says the truth, which is
+    that this instant is unknown and lies between its neighbours.
+    """
+    arr = np.asarray(x, dtype=float).copy()
+    arr[np.abs(arr) >= limit * 0.999] = np.nan
+    return _fill_gaps(arr)
+
+
+def _fill_gaps(x):
+    """Linear interpolation across NaN runs, edges held.
+
+    A gap is not a zero. Left as zero, a missing curvature sample reads as "the
+    car was going straight here", which in the middle of a corner is a
+    fabrication; interpolating across it says "we do not know, and it was
+    between these two things we do know".
+    """
+    arr = np.asarray(x, dtype=float)
+    bad = ~np.isfinite(arr)
+    if not bad.any():
+        return arr
+    if bad.all():
+        return np.zeros_like(arr)
+    idx = np.arange(arr.size)
+    arr[bad] = np.interp(idx[bad], idx[~bad], arr[~bad])
+    return arr
+
+
 def derived_accelerations(tel: pd.DataFrame) -> dict | None:
     """Longitudinal and lateral acceleration in g, derived from the public feed.
 
-    Neither is transmitted: longitudinal comes from differentiating speed once,
-    lateral from the curvature of the logged racing line. Position is noisy and
-    gets differentiated twice for curvature, so the trace is smoothed before and
-    after — without it the noise dominates and produces impossible values (real
-    F1 peaks around 5-5.5 g). Longitudinal only gets a light 3-sample smooth,
-    because speed is a clean channel and heavier smoothing would flatten the
-    short braking peaks that are the interesting part.
+    Neither is transmitted. Longitudinal comes from differentiating speed once;
+    lateral from the curvature of the logged racing line, which means
+    differentiating position twice. That second one is the hard one: position is
+    noisy, and a naive heading difference divided by a distance step blows up
+    every time two samples land on top of each other — which is often enough
+    that the result used to spend one percent of the lap pinned to the clamp.
+
+    So the pipeline guards the arithmetic rather than the output: sample steps
+    below a physical floor are treated as gaps and interpolated, curvature is
+    limited to a radius no F1 corner is tighter than, and a median filter takes
+    out the spikes before a moving average smooths what is left. The clamp at
+    +/-6 g is still there, but it should almost never be what stops a value.
 
     These are ESTIMATES. They are consistent between drivers of the same
     session, which is what makes a comparison meaningful, but they are not the
@@ -535,19 +596,32 @@ def derived_accelerations(tel: pd.DataFrame) -> dict | None:
     v = tel["Speed"].to_numpy(dtype=float) / 3.6
     if t.size < 12:
         return None
-    a_long = np.gradient(v, t, edge_order=1) / 9.81
-    a_long = np.clip(smooth(a_long, 3), -6, 6)
+
+    # Longitudinal: speed is a clean channel, so it only needs a gap guard and a
+    # light smooth. Heavier smoothing would flatten the short braking peaks that
+    # are the interesting part.
+    dt = np.gradient(t)
+    dt = np.where(np.abs(dt) < MIN_SAMPLE_STEP_S, np.nan, dt)
+    a_long = _fill_gaps(np.gradient(v) / dt) / 9.81
+    a_long = smooth(_median_filter(a_long, 3), 3)
+    a_long = np.clip(_bridge_clamped(a_long, G_LIMIT), -G_LIMIT, G_LIMIT)
 
     if "X" not in tel or "Y" not in tel or "Distance" not in tel:
         return {"aLong": a_long, "aLat": None}
+
     dist = tel["Distance"].to_numpy(dtype=float)
     xs = smooth(tel["X"].to_numpy(dtype=float), 7)
     ys = smooth(tel["Y"].to_numpy(dtype=float), 7)
     heading = np.unwrap(np.arctan2(np.gradient(ys), np.gradient(xs)))
+
     step = np.gradient(dist)
-    curvature = np.gradient(heading) / np.where(step == 0, np.nan, step)
-    a_lat = np.nan_to_num(v ** 2 * curvature / 9.81)
-    a_lat = np.clip(smooth(a_lat, 7), -6, 6)
+    step = np.where(np.abs(step) < MIN_SAMPLE_STEP_M, np.nan, step)
+    curvature = _fill_gaps(np.gradient(heading) / step)
+    curvature = np.clip(curvature, -MAX_CORNER_CURVATURE, MAX_CORNER_CURVATURE)
+    curvature = _median_filter(curvature, 5)
+
+    a_lat = smooth(v ** 2 * curvature / 9.81, 9)
+    a_lat = np.clip(_bridge_clamped(a_lat, G_LIMIT), -G_LIMIT, G_LIMIT)
     return {"aLong": a_long, "aLat": a_lat}
 
 
@@ -634,6 +708,267 @@ def mini_sector_dominance(tels: list[pd.DataFrame], n_sectors: int) -> dict | No
 
 
 # --------------------------------------------------------------------------- #
+# Driving state, and the estimate of lift & coast
+#
+# Every threshold either analysis uses lives here, once. They are quoted back to
+# the reader in the methodology of every chart built on them, so a number that
+# is not written down here is a number nobody can check.
+# --------------------------------------------------------------------------- #
+DRIVING_STATE = {
+    # Throttle at or above this counts as full. The pedal rarely reads a clean
+    # 100 for long, so the last percent is noise, not lifting.
+    "full_throttle_pct": 99.0,
+    # Throttle at or below this, with no brake, is the car coasting.
+    "coast_throttle_pct": 5.0,
+    # FastF1 publishes Brake as 0/1; anything above this is the pedal down.
+    "brake_active": 0.5,
+}
+
+LIFT_AND_COAST = {
+    # The driver has to have been ON the throttle shortly before the lift,
+    # otherwise a slow corner exit would read as an energy-saving decision.
+    "prior_throttle_pct": 60.0,
+    "prior_lookback_m": 90.0,
+    # A coast has to last long enough to be a choice rather than a pedal
+    # transition between throttle and brake.
+    "min_duration_s": 0.30,
+    "min_distance_m": 25.0,
+    # And it has to lead somewhere: a coast that is not followed by braking is
+    # a corner being managed, not a braking point being brought forward.
+    "max_gap_to_brake_s": 3.0,
+    "max_gap_to_brake_m": 250.0,
+    # The car must actually be slowing during the coast.
+    "min_speed_drop_kmh": 2.0,
+}
+
+
+def telemetry_quality(tel: pd.DataFrame) -> dict:
+    """Which channels of one lap can be trusted, one flag each.
+
+    A lap is rarely all good or all bad. RUS in the 2026 Dutch FP1 came back
+    with speed and position intact and a throttle trace pinned flat at zero:
+    that is a missing measurement, and reporting it as "0 % full throttle"
+    would invent a fact. Each channel is judged on its own so the driver can
+    still appear in the analyses his good channels support.
+    """
+    out = {"speed": False, "throttle": False, "brake": False, "gear": False, "position": False}
+    if tel is None or tel.empty:
+        return out
+    n = len(tel)
+    if n < 10:
+        return out
+
+    def varies(col, floor=None):
+        if col not in tel:
+            return False
+        arr = pd.to_numeric(tel[col], errors="coerce").to_numpy(dtype=float)
+        arr = arr[np.isfinite(arr)]
+        if arr.size < 10 or float(arr.std()) < 1e-6:
+            return False
+        return True if floor is None else float(arr.max()) >= floor
+
+    out["speed"] = varies("Speed", floor=50)
+    # A real lap reaches most of the throttle range somewhere.
+    out["throttle"] = varies("Throttle", floor=50)
+    out["gear"] = varies("nGear", floor=2)
+    if "Brake" in tel:
+        brk = pd.to_numeric(tel["Brake"], errors="coerce").to_numpy(dtype=float)
+        brk = brk[np.isfinite(brk)]
+        # Brake is boolean, so "varies" is the wrong test: it just has to be
+        # pressed at least once on a timed lap.
+        out["brake"] = brk.size >= 10 and float(brk.max()) > DRIVING_STATE["brake_active"]
+    out["position"] = "X" in tel and "Y" in tel and "Distance" in tel
+    return out
+
+
+def _shares_to_100(values: dict, digits: int = 1) -> dict:
+    """Round shares so they still add up to exactly 100.
+
+    Rounding four numbers independently gives 99.9 or 100.1 about half the
+    time, and a stacked bar that does not close is a bar nobody trusts. Largest
+    remainder: everything rounds down, then the spare units go to whoever lost
+    the most in the rounding.
+    """
+    step = 10 ** -digits
+    scaled = {k: (v or 0.0) / step for k, v in values.items()}
+    floors = {k: math.floor(v) for k, v in scaled.items()}
+    missing = int(round(sum(scaled.values()) - sum(floors.values())))
+    order = sorted(scaled, key=lambda k: scaled[k] - floors[k], reverse=True)
+    for k in order[:max(0, missing)]:
+        floors[k] += 1
+    return {k: round(v * step, digits) for k, v in floors.items()}
+
+
+def driving_state(tel: pd.DataFrame, basis: str = "time") -> dict | None:
+    """How one lap was driven, as four shares that add up to 100 %.
+
+    Exactly one state per interval between samples, decided in priority order —
+    braking beats everything, then full throttle, then coasting, and whatever is
+    left is partial throttle. The states cannot overlap by construction, which
+    is what lets the four numbers be read as one bar.
+
+    ``basis`` weights each interval by the real elapsed time (default) or by the
+    distance covered. Telemetry is not evenly sampled, so counting samples would
+    quietly bias the result towards wherever the car was logging fastest.
+    """
+    if tel is None or tel.empty or "Time" not in tel:
+        return None
+    quality = telemetry_quality(tel)
+    if not quality["throttle"]:
+        return None
+
+    t = tel["Time"].dt.total_seconds().to_numpy(dtype=float)
+    thr = pd.to_numeric(tel["Throttle"], errors="coerce").to_numpy(dtype=float)
+    brk = (pd.to_numeric(tel["Brake"], errors="coerce").to_numpy(dtype=float)
+           if "Brake" in tel else np.zeros_like(thr))
+    if t.size < 10:
+        return None
+
+    dt = np.clip(np.diff(t), 0, None)
+    if "Distance" in tel:
+        d = tel["Distance"].to_numpy(dtype=float)
+        ds = np.clip(np.diff(d), 0, None)
+    else:
+        ds = None
+    weight = ds if (basis == "distance" and ds is not None) else dt
+    total = float(np.nansum(weight))
+    if total <= 0:
+        return None
+
+    thr_s = thr[:-1]
+    brk_s = brk[:-1] > DRIVING_STATE["brake_active"]
+    braking = brk_s
+    full = (~braking) & (thr_s >= DRIVING_STATE["full_throttle_pct"])
+    coast = (~braking) & (thr_s <= DRIVING_STATE["coast_throttle_pct"])
+    partial = ~(braking | full | coast)
+
+    raw = {
+        "full": float(np.nansum(weight[full])) / total * 100,
+        "partial": float(np.nansum(weight[partial])) / total * 100,
+        "coast": float(np.nansum(weight[coast])) / total * 100,
+        "brake": float(np.nansum(weight[braking])) / total * 100,
+    }
+    shares = _shares_to_100(raw)
+    return {
+        **shares,
+        # Full precision kept alongside the display values: the rounding is for
+        # the bar, not for the arithmetic.
+        "exact": {k: num(v, 4) for k, v in raw.items()},
+        "basis": "distance" if weight is ds else "time",
+        "seconds": num(float(np.nansum(dt)), 2),
+        "metres": num(float(np.nansum(ds)), 1) if ds is not None else None,
+        "samples": int(t.size),
+        "thresholds": dict(DRIVING_STATE),
+    }
+
+
+def estimate_lift_and_coast(tel: pd.DataFrame, corners: list | None = None) -> dict | None:
+    """Coasting that looks like an energy-management lift, per braking zone.
+
+    The public feed carries no "save fuel/energy" flag, so this cannot be
+    observed — only inferred, and the inference is deliberately narrow. A coast
+    counts only when the driver was on the throttle just before it, the car
+    actually slows during it, and a real braking event follows soon after. That
+    excludes the two things that otherwise flood the result: pedal transitions,
+    and a driver managing the car through a long corner.
+
+    Everything it returns is an ESTIMATE and is labelled as one wherever it is
+    shown.
+    """
+    if tel is None or tel.empty or "Distance" not in tel or "Time" not in tel:
+        return None
+    quality = telemetry_quality(tel)
+    if not (quality["throttle"] and quality["brake"] and quality["speed"]):
+        return None
+
+    cfg = LIFT_AND_COAST
+    t = tel["Time"].dt.total_seconds().to_numpy(dtype=float)
+    d = tel["Distance"].to_numpy(dtype=float)
+    v = pd.to_numeric(tel["Speed"], errors="coerce").to_numpy(dtype=float)
+    thr = pd.to_numeric(tel["Throttle"], errors="coerce").to_numpy(dtype=float)
+    brk = pd.to_numeric(tel["Brake"], errors="coerce").to_numpy(dtype=float) > DRIVING_STATE["brake_active"]
+    if t.size < 20:
+        return None
+
+    # Where the brake pedal first goes down in each braking event.
+    onsets = [i for i in range(1, len(brk)) if brk[i] and not brk[i - 1]]
+    if not onsets:
+        return {"events": [], "totalDistance": 0.0, "totalTime": 0.0, "count": 0,
+                "thresholds": dict(cfg)}
+
+    coasting = (~brk) & (thr <= DRIVING_STATE["coast_throttle_pct"])
+    events = []
+    i = 0
+    while i < len(coasting):
+        if not coasting[i]:
+            i += 1
+            continue
+        start = i
+        while i < len(coasting) and coasting[i]:
+            i += 1
+        end = i - 1
+        if end <= start:
+            continue
+
+        duration = float(t[end] - t[start])
+        distance = float(d[end] - d[start])
+        if duration < cfg["min_duration_s"] or distance < cfg["min_distance_m"]:
+            continue
+        # Was the driver actually going before the lift?
+        back = d >= (d[start] - cfg["prior_lookback_m"])
+        prior = thr[back & (np.arange(len(thr)) < start)]
+        if prior.size == 0 or float(np.nanmax(prior)) < cfg["prior_throttle_pct"]:
+            continue
+        # Is the car slowing?
+        if float(v[start] - v[end]) < cfg["min_speed_drop_kmh"]:
+            continue
+        # Does a braking event follow, and soon?
+        nxt = next((o for o in onsets if o > end), None)
+        if nxt is None:
+            continue
+        gap_s = float(t[nxt] - t[end])
+        gap_m = float(d[nxt] - d[end])
+        if gap_s > cfg["max_gap_to_brake_s"] or gap_m > cfg["max_gap_to_brake_m"]:
+            continue
+
+        corner = _corner_after(corners, float(d[nxt]))
+        events.append({
+            "corner": corner,
+            "liftDistance": num(d[start], 1),
+            "brakeDistance": num(d[nxt], 1),
+            "liftBeforeBrake": num(float(d[nxt] - d[start]), 1),
+            "coastDistance": num(distance, 1),
+            "coastTime": num(duration, 2),
+            "speedIn": num(float(v[start]), 1),
+            "speedOut": num(float(v[end]), 1),
+        })
+
+    return {
+        "events": events,
+        "count": len(events),
+        "totalDistance": num(sum(e["coastDistance"] for e in events), 1),
+        "totalTime": num(sum(e["coastTime"] for e in events), 2),
+        "thresholds": dict(cfg),
+    }
+
+
+def _corner_after(corners: list | None, distance: float):
+    """Label of the first corner at or after a distance, for attribution."""
+    if not corners:
+        return None
+    best = None
+    for c in corners:
+        cd = c.get("distance")
+        if cd is None:
+            continue
+        if cd >= distance - 30 and (best is None or cd < best.get("distance", 1e9)):
+            best = c
+    if best is None:
+        best = min(corners, key=lambda c: abs((c.get("distance") or 0) - distance))
+    return best.get("label")
+
+
+# --------------------------------------------------------------------------- #
 # Session-level helpers
 # --------------------------------------------------------------------------- #
 def team_aggregate(driver_rows: list[dict], value_key: str = "laps") -> list[dict]:
@@ -691,5 +1026,7 @@ __all__ = [
     "ideal_lap", "detect_stints", "fuel_coefficient", "fuel_correct_stint",
     "full_throttle_share", "resample_by_distance", "mini_sector_dominance",
     "smooth", "derived_accelerations",
+    "DRIVING_STATE", "LIFT_AND_COAST",
+    "driving_state", "telemetry_quality", "estimate_lift_and_coast",
     "team_aggregate", "order_by_results", "format_gap",
 ]

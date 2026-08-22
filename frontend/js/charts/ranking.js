@@ -6,7 +6,7 @@
    so the scale is never implied to be zero-based.
    ========================================================================== */
 
-import { scaleLinear, extent, ticks } from "./engine.js";
+import { scaleLinear, extent, ticks, TYPE } from "./engine.js";
 import { readable, alpha, glyphFor } from "../format.js";
 
 /**
@@ -27,12 +27,32 @@ export function rankingSpec(opts) {
     draw(g) {
       // Narrow screens give the bars the room instead of the two label columns.
       const narrow = g.width < 460;
-      const gutter = opts.gutter ?? (narrow ? 48 : 64);
       const showDelta = !!opts.deltaFormat && !narrow;
-      g.setMargin({ top: 10, right: narrow ? 58 : 96, bottom: 34, left: gutter });
-      const p = g.plot;
+      // A row with no value is a real case — a driver whose channel is missing
+      // — and it must not blow up the measurement pass that sizes the columns.
+      const fmt = (v) => (Number.isFinite(v) ? (opts.format ? opts.format(v) : String(v)) : "");
+
+      const p = g.reserve({
+        left: 14,
+        gutterText: rows.map((r) => r.label),
+        gutterSize: TYPE.label,
+        valueText: [
+          rows.map((r) => fmt(r.value)).join("  "),
+          showDelta ? rows.map((r) => (Number.isFinite(r.delta) ? opts.deltaFormat(r.delta) : "")).join("  ") : "",
+          ...rows.map((r) => r.emptyLabel).filter(Boolean),
+        ].filter(Boolean),
+        right: 14,
+        xTicks: ["000.0"],
+        xTitle: opts.axisLabel,
+        top: 12,
+      });
       g.frame();
-      const barH = rows.length ? p.h / rows.length : p.h;
+      // Rows keep a readable height instead of stretching to fill the canvas: a
+      // three-row ranking in a 4:5 card would otherwise draw bars taller than
+      // they are long. The block is centred in whatever space is left.
+      const maxBarH = g.s(opts.maxRowHeight || 46);
+      const barH = rows.length ? Math.min(p.h / rows.length, maxBarH) : p.h;
+      const yTop = p.y0 + Math.max(0, (p.h - barH * rows.length) / 2);
       const gutterPx = g.margin.left;
 
       const values = rows.map((r) => r.value).filter(Number.isFinite);
@@ -45,15 +65,23 @@ export function rankingSpec(opts) {
       hi += (hi - lo) * 0.02;
       const x = scaleLinear([lo, hi], [p.x0, p.x1]);
 
-      const tickValues = ticks(lo, hi, Math.max(3, Math.round(p.w / 100)));
+      const tickValues = ticks(lo, hi, Math.max(3, Math.round(p.w / 120)));
       g.axisX(x, { values: tickValues, format: opts.format, title: opts.axisLabel });
+      const deltaW = showDelta
+        ? g.measure(rows.map((r) => (Number.isFinite(r.delta) ? opts.deltaFormat(r.delta) : "")),
+          TYPE.sub, 500, true) + g.s(10)
+        : 0;
 
       rows.forEach((row, index) => {
-        const y = p.y0 + index * barH;
+        const y = yTop + index * barH;
         const h = barH - g.s(6);
         if (!Number.isFinite(row.value)) {
-          g.text(row.label, p.x0 - gutterPx + g.s(12), y + barH / 2, { size: 11, weight: 700, mono: true, color: g.t.text3 });
-          g.text("sin dato", p.x0 + g.s(6), y + barH / 2, { size: 10, color: g.t.text3 });
+          g.text(row.label, p.x0 - gutterPx + g.s(12), y + barH / 2, {
+            size: TYPE.label, weight: 700, mono: true, color: g.t.text2,
+          });
+          g.text(row.emptyLabel || "sin dato", p.x0 + g.s(8), y + barH / 2, {
+            size: TYPE.sub, color: g.t.text2,
+          });
           return;
         }
         const color = readable(row.color);
@@ -64,27 +92,26 @@ export function rankingSpec(opts) {
           stroke: alpha("#ffffff", active ? 0.4 : 0.16),
           radius: 2,
         });
-        g.hitRect(row, p.x0 - gutterPx, y, p.w + gutterPx + g.s(90), barH);
+        g.hitRect(row, p.x0 - gutterPx, y, p.w + gutterPx + g.margin.right, barH);
 
         g.text(row.label, p.x0 - gutterPx + g.s(12), y + barH / 2, {
-          size: 11, weight: 700, mono: true, color: g.t.text,
+          size: TYPE.label, weight: 700, mono: true, color: g.t.text,
         });
         if (row.styleIndex) {
           g.text(glyphFor(row.styleIndex), p.x0 - g.s(8), y + barH / 2, {
-            size: 8, color: alpha(color, 0.85), align: "right",
+            size: TYPE.micro, color: alpha(color, 0.95), align: "right",
           });
         }
-        g.text(opts.format ? opts.format(row.value) : String(row.value), p.x1 + g.s(8), y + barH / 2, {
-          size: 11, weight: 650, mono: true, color: g.t.text,
+        const rightEdge = p.x1 + g.margin.right - g.s(10);
+        if (Number.isFinite(row.delta) && showDelta) {
+          g.text(opts.deltaFormat(row.delta), rightEdge, y + barH / 2, {
+            size: TYPE.sub, mono: true, color: g.t.text2, align: "right",
+          });
+        }
+        g.text(fmt(row.value), rightEdge - deltaW, y + barH / 2, {
+          size: TYPE.label, weight: 650, mono: true, color: g.t.text, align: "right",
         });
-        if (row.delta != null && showDelta) {
-          g.text(opts.deltaFormat(row.delta), p.x1 + g.s(90), y + barH / 2, {
-            size: 10, mono: true, color: g.t.text3, align: "right",
-          });
-        }
       });
-
-      g.watermark({ placement: "margin", strength: 0.2 });
     },
   };
 }

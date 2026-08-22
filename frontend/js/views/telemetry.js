@@ -16,7 +16,7 @@
    the field is context, the focus is the argument.
    ========================================================================== */
 
-import { el, mount, dismissable } from "../dom.js";
+import { el, mount, clear, dismissable } from "../dom.js";
 import { api } from "../api.js";
 import { state, exportContext } from "../state.js";
 import { withState, emptyState } from "../ui/states.js";
@@ -25,8 +25,10 @@ import { segmented, searchableSelect, searchableMulti, groupByTeam } from "../ui
 import { createChart, frameLoop, showTip, hideTip } from "../charts/engine.js";
 import { tracesSpec } from "../charts/traces.js";
 import { trackMapSpec, speedRamp, deltaRamp, NEUTRAL } from "../charts/trackmap.js";
-import { dataTable } from "../ui/table.js";
 import { tipHtml } from "./pace.js";
+import { driverCardImage, MAX_DRIVER_CARDS } from "../export/driverCards.js";
+import { drivingBlock } from "./driving.js";
+import { dynamicsBlock } from "./dynamics.js";
 import {
   DASH, lapTime, delta, num, isNum, readable, compoundColor, compoundLabel, compoundShort,
 } from "../format.js";
@@ -132,11 +134,56 @@ function build(catalogue, trackChart) {
     rebuild();
   }
 
+  // Selection, then the comparison itself. The lap explorer is a tool for
+  // finding a lap, not the way in — it sits below, collapsed, for when the
+  // reader wants to go looking rather than compare what is already on screen.
   const selectorSlot = el("div");
-  const explorerSlot = el("div");
   const workspaceSlot = el("div");
-  const brakingSlot = el("div");
-  root.append(selectorSlot, explorerSlot, workspaceSlot, brakingSlot);
+  const explorerSlot = el("div");
+
+  // Three readings of one selection. The selector stays above the tabs because
+  // it drives all three: changing the reference changes every tab, and putting
+  // it inside one of them would hide that.
+  const TABS = [
+    { id: "compare", label: "Comparación" },
+    { id: "driving", label: "Conducción & energía" },
+    { id: "dynamics", label: "Dinámica" },
+  ];
+  let tab = "compare";
+  const comparePane = el("div", workspaceSlot, explorerSlot);
+  const tabPane = el("div");
+  const tabsNav = el("div.subtabs", { role: "tablist" }, TABS.map((t) => el("button", {
+    type: "button", role: "tab", dataset: { tab: t.id },
+    "aria-selected": String(t.id === tab),
+    onclick: () => selectTab(t.id),
+  }, t.label)));
+  root.append(selectorSlot, tabsNav, comparePane, tabPane);
+
+  function selectTab(id) {
+    tab = id;
+    for (const button of tabsNav.children) {
+      button.setAttribute("aria-selected", String(button.dataset.tab === id));
+    }
+    comparePane.classList.toggle("hidden", id !== "compare");
+    renderTab();
+  }
+
+  /** The non-comparison tabs are rebuilt from the current selection. Both read
+   *  the telemetry the workspace already loaded, so this costs a render, not a
+   *  round trip. */
+  function renderTab() {
+    if (tab === "compare") { clear(tabPane); return; }
+    if (tab === "driving") {
+      mount(tabPane, drivingBlock({ trackChart, specOf: requestSpec, compare: lastCompare }));
+      return;
+    }
+    if (!lastCompare) {
+      mount(tabPane, el("section.card", el("div.card-body",
+        el("div.skeleton", { style: { height: "280px" } }))));
+      return;
+    }
+    mount(tabPane, dynamicsBlock({ trackChart, compare: lastCompare, specOf: requestSpec }));
+  }
 
   const explorer = lapExplorerCard(catalogue, {
     isSelected: (abbr) => active().includes(abbr),
@@ -181,6 +228,7 @@ function build(catalogue, trackChart) {
   }
 
   let requestToken = 0;
+  let lastCompare = null;
   async function refresh() {
     const spec = requestSpec();
     const token = ++requestToken;
@@ -193,12 +241,20 @@ function build(catalogue, trackChart) {
       const compare = await api.lapCompare(state.base, spec);
       if (token !== requestToken) return;
       const dominance = await api.dominance(state.base, spec).catch(() => null);
+      if (token !== requestToken) return;
+      // Same laps, same cached telemetry on the server — this is a render's
+      // worth of work, not another download.
+      const lift = await api.liftCoast(state.base, spec).catch(() => null);
       // A slow request for a selection the reader has already moved on from
       // must not overwrite a newer one.
       if (token !== requestToken) return;
       selector.setExcluded(compare.excluded || []);
-      mount(workspaceSlot, workspace(compare, dominance, sel, trackChart));
-      loadBraking(brakingSlot, spec);
+      lastCompare = compare;
+      // The old workspace's cursor listener goes with it; without this every
+      // selection change would leave another dead chart subscribed.
+      sync.listeners.clear();
+      mount(workspaceSlot, workspace(compare, dominance, lift, sel, trackChart));
+      renderTab();
     } catch (error) {
       if (token !== requestToken) return;
       mount(workspaceSlot, el("section.card", el("div.card-body",
@@ -221,6 +277,7 @@ function selectorCard(drivers, sel, byDriver, lapFor, onChange) {
   const card = chartCard({
     id: "telemetry-selection",
     title: "Selección",
+    exportTitle: "Vueltas comparadas",
     filename: "seleccion-telemetria",
     methodology: {
       source: "Catálogo completo de vueltas cronometradas de la sesión (FastF1).",
@@ -275,6 +332,33 @@ function selectorCard(drivers, sel, byDriver, lapFor, onChange) {
   card.setControls([refPicker, comparePicker]);
 
   card.setBody(picks);
+
+  // In the tall formats a handful of drivers become cards, not a table: the
+  // whole selection then lands in one image with type big enough to read on a
+  // phone, instead of being cut into "1/2" and "2/2".
+  card.setSocialLayout((format, frame) => {
+    if (format === "16:9") return null;
+    const list = activeList();
+    if (!list.length || list.length > MAX_DRIVER_CARDS) return null;
+    return driverCardImage({
+      ...frame,
+      drivers: list.map((abbr) => {
+        const lap = lapFor(abbr);
+        const entry = byDriver.get(abbr);
+        return {
+          driver: abbr,
+          team: entry?.team,
+          color: entry?.color,
+          role: abbr === sel.reference ? "Referencia" : "Comparación",
+          lap: lap?.lap,
+          lapTime: lapTime(lap?.seconds),
+          compound: lap?.compound ? compoundLabel(lap.compound) : null,
+          rule: LAP_MODES.find((m) => m.value === (sel.lapMode.get(abbr) || "fastest"))?.label,
+        };
+      }),
+    });
+  });
+
   card.setTableExport(() => ({
     head: [
       { label: "Piloto", align: "left" }, { label: "Equipo", align: "left" },
@@ -317,7 +401,6 @@ function selectorCard(drivers, sel, byDriver, lapFor, onChange) {
     card.setMeta([
       `${activeList().length} de ${drivers.length} pilotos`,
       `referencia ${sel.reference}`,
-      "1–22 pilotos",
     ]);
     card.setNote(excluded.length
       ? `Sin telemetría utilizable para ${excluded.join(", ")}: esas vueltas quedan fuera de la comparación. La referencia marca el cero del delta.`
@@ -365,13 +448,16 @@ function selectorCard(drivers, sel, byDriver, lapFor, onChange) {
 /* Lap explorer                                                                */
 /* ========================================================================== */
 function lapExplorerCard(catalogue, hooks) {
+  let label;
   const sessionBest = catalogue.sessionBest;
   const maxLap = Math.max(...catalogue.drivers.flatMap((d) => d.laps.map((l) => l.lap || 0)));
   const grid = el("div.lap-grid");
 
   const card = chartCard({
     id: "lap-explorer",
-    title: "Explorador de vueltas",
+    title: "Explorar otras vueltas",
+    // The card is a tool; the image it produces is a summary of the session.
+    exportTitle: "Mejores vueltas por piloto",
     filename: "explorador-vueltas",
     methodology: {
       source: "Todas las vueltas cronometradas de la sesión (FastF1).",
@@ -389,10 +475,26 @@ function lapExplorerCard(catalogue, hooks) {
     }))),
   });
 
-  card.setBody(grid, legendRow());
+  // Collapsed by default. Everything the reader needs to start is above this
+  // card; the heatmap is 22 by 40 cells and, opened by default, it read as the
+  // main event rather than as a lookup tool.
+  const content = el("div.collapsible", grid, legendRow());
+  const toggle = el("button.disclosure", {
+    type: "button",
+    "aria-expanded": "false",
+    onclick: () => {
+      const open = toggle.getAttribute("aria-expanded") === "true";
+      toggle.setAttribute("aria-expanded", String(!open));
+      content.classList.toggle("open", !open);
+      toggle.firstChild.textContent = open ? "▶" : "▼";
+      label.textContent = open ? "Explorar otras vueltas" : "Ocultar el explorador";
+    },
+  }, el("span.caret", {}, "▶"), (label = el("span", {}, "Explorar otras vueltas")));
+
+  card.setBody(toggle, content);
   card.setTableExport(() => explorerTable(catalogue));
   card.setMeta([`${catalogue.drivers.length} pilotos`, `${maxLap} vueltas`, "clic para asignar"]);
-  card.setNote("Pasa el cursor por una vuelta para ver su ficha completa. Un clic abre las acciones: usarla como referencia o añadirla a la comparación. No hace falta ninguna secuencia de clics.");
+  card.setNote("Pasa el cursor por una vuelta para ver su ficha completa. Un clic abre las acciones: usarla como referencia o añadirla a la comparación.");
 
   render();
   return { node: card.node, refreshSelection: render };
@@ -528,7 +630,7 @@ function explorerTable(catalogue) {
 /* ========================================================================== */
 /* Workspace: traces + sticky map + transport                                  */
 /* ========================================================================== */
-function workspace(data, dominance, sel, trackChart) {
+function workspace(data, dominance, lift, sel, trackChart) {
   const ui = { channels: "essential", mapMode: dominance ? "dominance" : "speed", corners: true, speed: 1 };
   const playback = { playing: false, t: 0, total: 0, stop: null, last: 0 };
   const refTime = data.referenceTime || [];
@@ -536,6 +638,7 @@ function workspace(data, dominance, sel, trackChart) {
   let hovered = null;
 
   const readout = el("div.readout");
+  const hud = createHud(data, () => visibleDrivers());
   const clock = el("span.clock", {}, "0:00.0 / 0:00.0");
   const scrub = el("input.scrub", {
     type: "range", min: "0", max: "1000", value: "0", step: "1",
@@ -553,6 +656,7 @@ function workspace(data, dominance, sel, trackChart) {
   /* ---- the focus model -------------------------------------------------- #
      Reference and focused cars at full strength; everything else recedes but
      stays on screen, because the field is what makes a gap mean anything. */
+  const visibleDrivers = () => data.drivers.filter((d) => !isHidden(d.driver));
   const crowded = () => data.drivers.length > CROWD;
   const isHidden = (abbr) => sel.hidden.has(abbr) && abbr !== data.reference;
   const isEmphasised = (abbr) => {
@@ -593,7 +697,20 @@ function workspace(data, dominance, sel, trackChart) {
   });
   tracesCard.node.querySelector(".card-controls")
     .insertAdjacentElement("beforebegin", transport());
-  tracesCard.setBody(tracesBox, focusBar);
+  tracesCard.setBody(hud.node, tracesBox, focusBar);
+  // The full-screen view is the SAME chart, adopted into the same workspace:
+  // it joins the cursor, gets its own HUD, and playback keeps driving it.
+  // A shared image of the channels is worth much more with the circuit beside
+  // it: one says what happened, the other says where.
+  tracesCard.setCompanion(mapSpecFor);
+  tracesCard.setExpandHook((chart, extras) => {
+    const bigHud = createHud(data, () => visibleDrivers());
+    extras.append(bigHud.node);
+    const relay = () => { chart.draw(); bigHud.update(sync.index); };
+    sync.listeners.add(relay);
+    bigHud.update(sync.index);
+    return () => sync.listeners.delete(relay);
+  });
   const tracesChart = trackChart(createChart(tracesBox, tracesSpecFor()));
   tracesCard.setChart(tracesChart, tracesSpecFor);
   tracesCard.setControls([
@@ -620,6 +737,21 @@ function workspace(data, dominance, sel, trackChart) {
   ]);
   tracesCard.setNote(`Por encima de 0 el delta indica que ${data.reference} va por delante. En la línea de meta coincide exactamente con la diferencia de tiempo de vuelta.`);
   renderFocusBar();
+
+  /* ---- estimated lift & coast, flattened into paintable distance windows ---- */
+  // One entry per detected event: the stretch of lap between lifting off and
+  // getting on the brakes, tagged with whose it is. The map paints these and
+  // nothing else, so a bare circuit means nobody lifted.
+  const liftZones = (lift?.drivers || []).flatMap((d) => {
+    const meta = data.drivers.find((x) => x.driver === d.driver);
+    return (d.liftCoast?.events || []).map((e) => ({
+      driver: d.driver,
+      color: meta?.color || d.color,
+      from: e.liftDistance,
+      to: e.brakeDistance,
+      event: e,
+    }));
+  });
 
   /* ---- map ---- */
   const mapBox = el("div.chart.trackmap");
@@ -652,7 +784,9 @@ function workspace(data, dominance, sel, trackChart) {
     { value: "throttle", label: "Acelerador" },
     { value: "brake", label: "Freno" },
     { value: "gear", label: "Marcha" },
-  ].filter((m) => m.value !== "dominance" || dominance);
+    { value: "liftcoast", label: "Lift & Coast", title: "Tramos donde se levanta antes de frenar (estimado)" },
+  ].filter((m) => (m.value !== "dominance" || dominance)
+    && (m.value !== "liftcoast" || liftZones.length));
   mapCard.setControls([
     segmented({
       label: "Modo",
@@ -664,8 +798,14 @@ function workspace(data, dominance, sel, trackChart) {
   renderMapLegend();
 
   /* ---- keep both charts on the shared cursor ---- */
-  const onCursor = () => { tracesChart.draw(); mapChart.draw(); updateReadout(); };
+  const onCursor = () => {
+    tracesChart.draw();
+    mapChart.draw();
+    hud.update(sync.index);
+    updateReadout();
+  };
   sync.listeners.add(onCursor);
+  hud.update(sync.index);
   updateReadout();
   updateClock();
 
@@ -736,22 +876,30 @@ function workspace(data, dominance, sel, trackChart) {
 
   /* ---------------- specs ---------------- */
   function tracesSpecFor() {
+    // Explicit heights, not equal shares: speed is the channel people read
+    // first and the one with the most shape in it, gear has eight values.
     const panels = [
-      { key: "delta", label: `Δ vs ${data.reference} (s)`, weight: 1.4, type: "line", format: (v) => v.toFixed(2) },
-      { key: "speed", label: "Velocidad (km/h)", weight: 2, type: "line", format: (v) => String(Math.round(v)) },
-      { key: "throttle", label: "Acelerador (%)", weight: 1.1, type: "line", domain: [0, 105], ticks: [0, 50, 100], format: (v) => String(Math.round(v)) },
-      { key: "brake", label: "Freno", weight: 0.65, type: "step", domain: [0, 1.15], ticks: [0, 1], format: (v) => (v >= 1 ? "ON" : "OFF") },
-      { key: "gear", label: "Marcha", weight: 0.9, type: "step", format: (v) => String(Math.round(v)) },
+      { key: "delta", label: `Δ vs ${data.reference} (s)`, h: 150, type: "line", format: (v) => v.toFixed(2) },
+      { key: "speed", label: "Velocidad (km/h)", h: 205, type: "line", format: (v) => String(Math.round(v)) },
+      { key: "throttle", label: "Acelerador (%)", h: 150, type: "line", domain: [0, 105], ticks: [0, 50, 100], format: (v) => String(Math.round(v)) },
+      { key: "brake", label: "Freno", h: 110, type: "step", domain: [0, 1.15], ticks: [0, 1], format: (v) => (v >= 1 ? "ON" : "OFF") },
+      { key: "gear", label: "Marcha", h: 120, type: "step", format: (v) => String(Math.round(v)) },
     ];
     if (ui.channels === "expert") {
-      panels.push({ key: "rpm", label: "RPM", weight: 1, type: "line", format: (v) => `${Math.round(v / 1000)}k` });
-      panels.push({ key: "drs", label: "DRS", weight: 0.55, type: "step", domain: [0, 1.15], ticks: [0, 1], format: (v) => (v >= 1 ? "ON" : "OFF") });
       if (data.drivers.some((d) => d.aLong)) {
-        panels.push({ key: "aLong", label: "G longitudinal (derivado)", weight: 1, type: "line", format: (v) => v.toFixed(1) });
+        panels.push({
+          key: "aLong", label: "G longitudinal", note: "DERIVADO", h: 140,
+          type: "line", format: (v) => v.toFixed(1),
+        });
       }
       if (data.drivers.some((d) => d.aLat)) {
-        panels.push({ key: "aLat", label: "G lateral (derivado)", weight: 1, type: "line", format: (v) => v.toFixed(1) });
+        panels.push({
+          key: "aLat", label: "G lateral", note: "DERIVADO", h: 140,
+          type: "line", format: (v) => v.toFixed(1),
+        });
       }
+      panels.push({ key: "rpm", label: "RPM", h: 130, type: "line", format: (v) => `${Math.round(v / 1000)}k` });
+      panels.push({ key: "drs", label: "DRS", h: 95, type: "step", domain: [0, 1.15], ticks: [0, 1], format: (v) => (v >= 1 ? "ON" : "OFF") });
     }
     return {
       ...tracesSpec({
@@ -802,6 +950,10 @@ function workspace(data, dominance, sel, trackChart) {
         }
         case "delta":
           return other ? deltaRamp(-rate[i], rateScale * 0.5) : NEUTRAL;
+        case "liftcoast": {
+          const zone = zoneAt(data.distance[i]);
+          return zone ? readable(zone.color) : NEUTRAL;
+        }
         default: {
           if (!dominance) return NEUTRAL;
           const winner = dominance.miniSectors.winner[segmentAt(i)];
@@ -814,11 +966,13 @@ function workspace(data, dominance, sel, trackChart) {
     mapCard.setMeta([
       dominance ? `${dominance.miniSectorCount} mini-sectores` : null,
       `${Math.round(data.lapDistance)} m`,
-      ui.mapMode === "dominance" ? "por tiempo, sin empates" : MAP_MODES.find((m) => m.value === ui.mapMode)?.label,
+      ui.mapMode === "dominance" ? "por tiempo" : MAP_MODES.find((m) => m.value === ui.mapMode)?.label,
     ]);
     mapCard.setNote(ui.mapMode === "dominance"
-      ? "Cada mini-sector pertenece a un solo piloto: el que menos tiempo tarda en recorrerlo. No hay tramos neutros."
-      : null);
+      ? "Cada mini-sector pertenece al piloto que menos tiempo tarda en recorrerlo. El método explica cómo se adjudica."
+      : ui.mapMode === "liftcoast"
+        ? "Estimación: sólo se pintan los tramos en los que el piloto levanta viniendo de acelerador alto y frena justo después."
+        : null);
 
     return {
       ...trackMapSpec({
@@ -854,6 +1008,18 @@ function workspace(data, dominance, sel, trackChart) {
     return data.drivers.slice(1).find((d) => !isHidden(d.driver)) || null;
   }
 
+  /** The first visible driver lifting at this point of the lap, if any. */
+  function zoneAt(distance) {
+    if (!Number.isFinite(distance)) return null;
+    for (const d of data.drivers) {
+      if (isHidden(d.driver)) continue;
+      const hit = liftZones.find((z) => z.driver === d.driver
+        && distance >= z.from && distance <= z.to);
+      if (hit) return hit;
+    }
+    return null;
+  }
+
   function segmentAt(i) {
     if (!dominance) return 0;
     const frac = data.distance[i] / data.lapDistance;
@@ -880,6 +1046,11 @@ function workspace(data, dominance, sel, trackChart) {
       for (const d of list) rows.push([`${d.driver} G long.`, `${num(d.aLong?.[index], 1)} g`]);
     }
     const near = nearestCorner(data.corners, data.distance[index]);
+    const zone = ui.mapMode === "liftcoast" ? zoneAt(data.distance[index]) : null;
+    if (zone) {
+      rows.push([`${zone.driver} levanta`, `${Math.round(zone.event.liftBeforeBrake)} m antes de frenar`]);
+      rows.push([`${zone.driver} coast`, `${Math.round(zone.event.coastDistance)} m · ${num(zone.event.coastTime, 2)} s`]);
+    }
     return tipHtml("Punto de la vuelta", "#46d5c8", rows, near ? `Curva ${near.label}` : null);
   }
 
@@ -981,10 +1152,7 @@ function workspace(data, dominance, sel, trackChart) {
       const total = dominance.miniSectorCount || 1;
       mount(mapLegend, legendList(dominance.drivers.map((d, i) => {
         const wins = dominance.miniSectors.wins?.[i] ?? 0;
-        return {
-          color: d.color,
-          label: `${d.driver} · ${d.lapTime} · ${wins}/${total}`,
-        };
+        return { color: d.color, label: `${d.driver} · ${wins}/${total}` };
       })));
     } else if (ui.mapMode === "delta") {
       const subject = deltaSubject();
@@ -992,6 +1160,20 @@ function workspace(data, dominance, sel, trackChart) {
         { color: "#46d5c8", label: `${subject?.driver ?? "rival"} gana tiempo` },
         { color: NEUTRAL, label: "sin diferencia" },
         { color: "#e2544a", label: `${data.reference} gana tiempo` },
+      ]));
+    } else if (ui.mapMode === "liftcoast") {
+      const perDriver = new Map();
+      for (const z of liftZones) {
+        const entry = perDriver.get(z.driver) || { color: z.color, count: 0, metres: 0 };
+        entry.count += 1;
+        entry.metres += z.event.coastDistance;
+        perDriver.set(z.driver, entry);
+      }
+      mount(mapLegend, legendList([
+        ...[...perDriver.entries()].map(([driver, e]) => ({
+          color: e.color, label: `${driver} · ${e.count} · ${Math.round(e.metres)} m`,
+        })),
+        { color: NEUTRAL, label: "sin lift detectado" },
       ]));
     } else if (ui.mapMode === "brake") {
       mount(mapLegend, legendList([
@@ -1007,6 +1189,88 @@ function workspace(data, dominance, sel, trackChart) {
       ]));
     }
   }
+}
+
+/* ========================================================================== */
+/* HUD — the numbers at the cursor                                             */
+/* ========================================================================== */
+/**
+ * A pit-wall readout for the point of the lap the cursor is on: where it is,
+ * which corner, which sector, and every channel for every car on screen. It is
+ * driven by the same shared cursor as the traces and the map, so hover, touch,
+ * the scrubber and playback all update it without knowing it exists.
+ *
+ * @param {object} data      the lapcompare payload
+ * @param {() => object[]} visible   which drivers to show, read at update time
+ */
+function createHud(data, visible) {
+  const context = el("div.hud-context");
+  const grid = el("div.hud-grid");
+  const node = el("div.hud", context, grid);
+
+  const CHANNELS = [
+    { key: "delta", label: "Delta", unit: "s", fmt: (d, i) => (d.driver === data.reference ? "0.000" : delta(d.delta[i])) },
+    { key: "speed", label: "Speed", unit: "km/h", fmt: (d, i) => round(d.speed[i]) },
+    { key: "throttle", label: "Throttle", unit: "%", fmt: (d, i) => round(d.throttle[i]) },
+    { key: "brake", label: "Brake", unit: "", fmt: (d, i) => (d.brake[i] ? "ON" : "OFF") },
+    { key: "gear", label: "Gear", unit: "", fmt: (d, i) => round(d.gear[i]) },
+  ];
+
+  function round(v) {
+    return isNum(v) ? String(Math.round(v)) : DASH;
+  }
+
+  function update(index) {
+    const list = Number.isFinite(index) ? visible().slice(0, 5) : [];
+    if (!list.length) {
+      mount(context,
+        el("div.hud-cell", el("span.k", {}, "Distancia"), el("span.v", {}, DASH)),
+        el("div.hud-cell", el("span.k", {}, "Curva"), el("span.v", {}, DASH)),
+        el("div.hud-cell", el("span.k", {}, "Sector"), el("span.v", {}, DASH)),
+        el("div.hud-hint", {}, "pasa el cursor por un canal o por el circuito"));
+      mount(grid);
+      return;
+    }
+
+    const corner = nearestCorner(data.corners, data.distance[index]);
+    mount(context,
+      el("div.hud-cell", el("span.k", {}, "Distancia"),
+        el("span.v", {}, `${Math.round(data.distance[index])} m`)),
+      el("div.hud-cell", el("span.k", {}, "Curva"),
+        el("span.v", {}, corner ? `T${corner.label}` : DASH)),
+      el("div.hud-cell", el("span.k", {}, "Sector"),
+        el("span.v", {}, sectorAt(data.distance[index]))));
+
+    // One column per car, one row per channel. Laid out as a grid so the
+    // numbers line up down the column and can be read as a comparison.
+    grid.style.gridTemplateColumns = `minmax(64px, auto) repeat(${list.length}, minmax(58px, 1fr))`;
+    const cells = [el("span.hud-corner", {}, "")];
+    for (const d of list) {
+      cells.push(el("span.hud-driver", {},
+        el("span.bar", { style: { background: readable(d.color) } }),
+        d.driver));
+    }
+    for (const ch of CHANNELS) {
+      cells.push(el("span.hud-label", {}, ch.label));
+      for (const d of list) {
+        const value = d[ch.key] ? ch.fmt(d, index) : DASH;
+        cells.push(el("span.hud-value", { class: value === DASH ? "none" : "" },
+          value, ch.unit ? el("span.u", {}, ch.unit) : null));
+      }
+    }
+    mount(grid, cells);
+  }
+
+  function sectorAt(distance) {
+    const bounds = data.sectorBounds || [];
+    for (const mark of bounds) {
+      if (distance <= mark.distance) return mark.label;
+    }
+    return bounds.length ? bounds[bounds.length - 1].label : DASH;
+  }
+
+  update(null);
+  return { node, update };
 }
 
 /** A legend whose text is always an ink token: the swatch carries the colour. */
@@ -1025,74 +1289,4 @@ function nearestCorner(corners, distance) {
     if (d < bestDist) { bestDist = d; best = c; }
   }
   return bestDist < 120 ? best : null;
-}
-
-/* ========================================================================== */
-/* Braking                                                                     */
-/* ========================================================================== */
-async function loadBraking(slot, driversSpec) {
-  const abbrs = driversSpec.split(",").map((s) => s.split(":")[0]).filter(Boolean).join(",");
-  mount(slot, el("section.card",
-    el("header.card-head", el("div.head-text", el("h3", {}, "Frenadas"), el("div.meta", el("span", {}, "cargando…")))),
-    el("div.card-body", el("div.skeleton", { style: { height: "160px" } }))));
-  let data;
-  try {
-    data = await api.braking(state.base, abbrs);
-  } catch (error) {
-    mount(slot, el("section.card",
-      el("header.card-head", el("div.head-text", el("h3", {}, "Frenadas"))),
-      el("div.card-body", emptyState("No disponible", error.message))));
-    return;
-  }
-
-  const head = [
-    { label: "Curva", sticky: true },
-    ...data.drivers.flatMap((d) => [
-      { label: `${d.driver} frenada` }, { label: `${d.driver} v. mín` }, { label: `${d.driver} decel.` },
-    ]),
-  ];
-  const cell = (value, format) => (isNum(value) ? el("td", {}, format(value)) : el("td.none", {}, DASH));
-  const rows = data.corners.map((corner, index) => [
-    el("td.col-driver", {}, `T${corner}`),
-    ...data.drivers.flatMap((d) => {
-      const row = d.corners[index];
-      return [
-        cell(row?.brakePoint, (v) => `${Math.round(v)} m`),
-        cell(row?.apex, (v) => `${Math.round(v)} km/h`),
-        cell(row?.peakDecel, (v) => `${v.toFixed(1)} g`),
-      ];
-    }),
-  ]);
-
-  const card = chartCard({
-    id: "braking",
-    title: "Frenadas por curva",
-    filename: "frenadas",
-    methodology: {
-      source: "Telemetría de velocidad y posición de la vuelta rápida de cada piloto (FastF1).",
-      filtering: "Se busca el primer toque de freno que alimenta cada curva, cortando en un hueco real de acelerador para no confundirlo con la frenada de la curva anterior.",
-      calculation: "Punto de frenada = metros antes de la referencia de curva. Velocidad mínima = mínimo dentro de la ventana de la curva. Deceleración = pico de la derivada de la velocidad, en g.",
-      assumptions: "La referencia de curva es la que publica FastF1 para el circuito.",
-      limitations: "Cuando la señal no permite determinar una métrica con fiabilidad se muestra «—» en lugar de estimarla. Son valores derivados, no la telemetría del equipo.",
-    },
-    context: () => exportContext(),
-    csv: () => data.corners.flatMap((corner, i) => data.drivers.map((d) => ({
-      curva: `T${corner}`, piloto: d.driver,
-      frenada_m: d.corners[i]?.brakePoint ?? "",
-      entrada_kmh: d.corners[i]?.entry ?? "",
-      minima_kmh: d.corners[i]?.apex ?? "",
-      decel_g: d.corners[i]?.peakDecel ?? "",
-      g_lateral: d.corners[i]?.latG ?? "",
-    }))),
-  });
-  card.setBody(dataTable({ head, rows }));
-  card.setMeta(["vuelta rápida de cada piloto", `${data.corners.length} curvas`, "derivado de velocidad y trayectoria"]);
-  card.setTableExport(() => ({
-    head: head.map((h, i) => ({ label: h.label, align: i === 0 ? "left" : "right" })),
-    rows: rows.map((cells) => ({
-      cells: cells.map((td) => ({ text: td.textContent, dim: td.classList.contains("none") })),
-    })),
-  }));
-  card.setNote("Cuando la telemetría pública no permite calcular una métrica con fiabilidad se muestra «—»: no se estima.");
-  mount(slot, card.node);
 }

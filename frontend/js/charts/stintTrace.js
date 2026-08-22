@@ -7,7 +7,7 @@
    overlay that never replaces them.
    ========================================================================== */
 
-import { scaleLinear, extent, padExtent } from "./engine.js";
+import { scaleLinear, extent, padExtent, ticks, TYPE } from "./engine.js";
 import { readable, alpha, dashFor } from "../format.js";
 
 /**
@@ -26,8 +26,20 @@ export function stintTraceSpec(opts) {
     height: (width) => Math.round(Math.min(Math.max(width * 0.5, 280), 480)),
     tooltip: opts.tooltip,
     draw(g) {
-      g.setMargin({ top: 14, right: 76, bottom: 42, left: 60 });
-      const p = g.plot;
+      const yTickSample = () => {
+        const all = stints.flatMap((st) => st.points.map((pt) => pt.value)).filter(Number.isFinite);
+        if (!all.length) return ["0.000"];
+        const [lo, hi] = extent(all);
+        return ticks(lo, hi, 6).map((v) => (opts.format ? opts.format(v) : String(v)));
+      };
+      const p = g.reserve({
+        yTicks: yTickSample(),
+        yTitle: opts.yLabel,
+        xTicks: ["00"],
+        xTitle: opts.xLabel,
+        right: 82,
+        top: 16,
+      });
       g.frame();
 
       const y = scaleLinear(padExtent(extent(values), 0.08, 0.05), [p.y1, p.y0]);
@@ -91,11 +103,9 @@ export function stintTraceSpec(opts) {
         lastY = labelY;
         if (labelY > p.y1 + g.s(8)) break;
         g.text(item.label, p.x1 + g.s(5), labelY, {
-          size: 9.5, weight: 700, mono: true, color: alpha(item.color, 0.95),
+          size: TYPE.sub, weight: 700, mono: true, color: alpha(item.color, 0.95),
         });
       }
-
-      g.watermark({ placement: "margin", strength: 0.2 });
     },
   };
 }

@@ -6,7 +6,7 @@
    texture, not information.
    ========================================================================== */
 
-import { scaleLinear, extent, padExtent, ticks } from "./engine.js";
+import { scaleLinear, extent, padExtent, ticks, TYPE } from "./engine.js";
 import { readable, alpha, dashFor } from "../format.js";
 
 /**
@@ -26,8 +26,20 @@ export function linesSpec(opts) {
     height: (width) => Math.round(Math.min(Math.max(width * 0.52, 300), 560)),
     tooltip: opts.tooltip,
     draw(g) {
-      g.setMargin({ top: 14, right: opts.labelEnds ? 46 : 16, bottom: 40, left: 52 });
-      const p = g.plot;
+      // Measured from the values this chart will actually print, so a points
+      // axis and a lap-time axis get the left band each of them needs.
+      const yTickSample = () => {
+        const list = opts.yTicks || (ys.length ? ticks(Math.min(...ys), Math.max(...ys), 6) : [0]);
+        return list.map((v) => (opts.yFormat ? opts.yFormat(v) : String(v)));
+      };
+      const p = g.reserve({
+        yTicks: yTickSample(),
+        yTitle: opts.yLabel,
+        xTicks: ["0000"],
+        xTitle: opts.xLabel,
+        right: opts.labelEnds ? 52 : 18,
+        top: 16,
+      });
       g.frame();
 
       const xDomain = opts.xDomain || padExtent(extent(xs), 0.01, 0.5);
@@ -100,7 +112,7 @@ export function linesSpec(opts) {
           while (placed.some((v) => Math.abs(v - ly) < g.s(10))) ly += g.s(10);
           placed.push(ly);
           g.text(s.label, p.x1 + g.s(6), ly, {
-            size: 10, weight: 700, mono: true, color: readable(s.color),
+            size: TYPE.sub, weight: 700, mono: true, color: readable(s.color),
           });
         }
       }
@@ -114,8 +126,6 @@ export function linesSpec(opts) {
       if (g.active && Number.isFinite(g.active.x)) {
         g.line(x(g.active.x), p.y0, x(g.active.x), p.y1, { color: g.t.accent, width: 1, alpha: 0.7 });
       }
-
-      g.watermark({ placement: "margin", strength: 0.2 });
     },
   };
 }

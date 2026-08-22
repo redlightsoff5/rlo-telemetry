@@ -16,7 +16,7 @@
    they belong behind "Mostrar vueltas".
    ========================================================================== */
 
-import { scaleLinear, extent, ticks } from "./engine.js";
+import { scaleLinear, extent, ticks, TYPE } from "./engine.js";
 import { readable, alpha, glyphFor } from "../format.js";
 
 const ROW_H = 34;
@@ -60,23 +60,44 @@ export function spreadSpec(opts) {
     tooltip: opts.tooltip,
     draw(g) {
       // On a phone the identity gutter and the value column would eat the plot
-      // alive, so both shrink and the delta column — which the axis already
-      // shows — steps aside rather than squeezing the data into a sliver.
+      // alive, so the delta column — which the axis already shows — steps aside
+      // rather than squeezing the data into a sliver.
       const narrow = g.width < 460;
-      const gutter = opts.gutter ?? (narrow ? 56 : 80);
-      const valueCol = opts.valueCol ?? (narrow ? 72 : 132);
       const showDelta = !!opts.deltaFormat && !narrow;
 
-      g.setMargin({ top: 14, right: valueCol + 10, bottom: 34, left: gutter });
-      const p = g.plot;
+      // Both side bands are measured from the strings that will be drawn: a
+      // grid of three-letter codes needs a narrower gutter than a list of team
+      // names, and "1:15.584" needs a wider value column than "319".
+      const tickValues = ticks(domain[0], domain[1], Math.max(3, Math.round(g.width / 140)));
+      const gutterText = rows.flatMap((r) => [r.label, r.sublabel]).filter(Boolean);
+      const valueText = rows.flatMap((r) => [
+        r.value,
+        showDelta && r.delta != null ? opts.deltaFormat(r.delta) : null,
+      ]).filter(Boolean);
+
+      const p = g.reserve({
+        left: 16,
+        gutterText,
+        gutterSize: TYPE.label,
+        valueText: showDelta ? [valueText.join("  ")] : valueText,
+        right: 14,
+        xTicks: tickValues.map((v) => (opts.format ? opts.format(v) : String(v))),
+        xTitle: opts.valueLabel,
+        top: 16,
+      });
       g.frame();
-      const rowH = rows.length ? p.h / rows.length : p.h;
+      // Rows keep a readable height instead of stretching to fill the canvas: a
+      // three-row ranking in a 4:5 card would otherwise draw bars taller than
+      // they are long. The block is centred in whatever space is left.
+      const maxRowH = g.s(opts.maxRowHeight || 54);
+      const rowH = rows.length ? Math.min(p.h / rows.length, maxRowH) : p.h;
+      const yTop = p.y0 + Math.max(0, (p.h - rowH * rows.length) / 2);
       const gutterPx = g.margin.left;
       const valuePx = g.margin.right;
 
       const x = scaleLinear(domain, [p.x0, p.x1]);
       g.axisX(x, {
-        values: ticks(domain[0], domain[1], Math.max(3, Math.round(p.w / 100))),
+        values: tickValues,
         format: opts.format,
         title: opts.valueLabel,
       });
@@ -85,14 +106,14 @@ export function spreadSpec(opts) {
         const rx = x(opts.reference.value);
         g.line(rx, p.y0, rx, p.y1, { color: g.t.red, width: 1, dash: [4, 3], alpha: 0.55 });
         if (opts.reference.label) {
-          g.text(opts.reference.label, rx + g.s(4), p.y0 + g.s(7), {
-            size: 9, weight: 700, color: g.t.red, align: "left",
+          g.text(opts.reference.label, rx + g.s(5), p.y0 + g.s(8), {
+            size: TYPE.micro, weight: 700, color: g.t.red, align: "left",
           });
         }
       }
 
       rows.forEach((row, index) => {
-        const top = p.y0 + index * rowH;
+        const top = yTop + index * rowH;
         const mid = top + rowH / 2;
         const active = g.active && g.active.rowId === row.id;
         const color = readable(row.color);
@@ -151,39 +172,43 @@ export function spreadSpec(opts) {
           { fill: color, radius: 1.5 });
         // Ink is always a text token: the team colour is carried by the bar and
         // the markers, never by the letters.
-        g.text(row.label, p.x0 - gutterPx + g.s(12), top + rowH * (row.sublabel ? 0.4 : 0.5), {
-          size: compact ? 10.5 : 11.5, weight: 700, mono: true, color: g.t.text,
+        g.text(row.label, p.x0 - gutterPx + g.s(12), top + rowH * (row.sublabel ? 0.38 : 0.5), {
+          size: compact ? TYPE.sub : TYPE.label, weight: 700, mono: true, color: g.t.text,
         });
         if (row.styleIndex) {
-          g.text(glyphFor(row.styleIndex), p.x0 - g.s(10), top + rowH * 0.5, {
-            size: 8, color: alpha(color, 0.9), align: "right",
+          g.text(glyphFor(row.styleIndex), p.x0 - g.s(9), top + rowH * 0.5, {
+            size: TYPE.micro, color: alpha(color, 0.95), align: "right",
           });
         }
         if (row.sublabel) {
-          g.text(row.sublabel, p.x0 - gutterPx + g.s(12), top + rowH * 0.74, {
-            size: 9, color: g.t.text3,
+          g.text(row.sublabel, p.x0 - gutterPx + g.s(12), top + rowH * 0.76, {
+            size: TYPE.micro, color: g.t.text2,
           });
         }
 
         // ---- right column: value + delta --------------------------------- #
         const deltaX = p.x1 + valuePx - g.s(8);
+        // The delta hugs the right edge; the value sits clear of the widest
+        // delta this chart will draw, measured rather than assumed.
+        const deltaW = showDelta
+          ? g.measure(rows.map((r) => (r.delta != null ? opts.deltaFormat(r.delta) : "")),
+            compact ? TYPE.sub : TYPE.label, 500, true) + g.s(10)
+          : 0;
         if (row.delta != null && showDelta) {
           g.text(opts.deltaFormat(row.delta), deltaX, mid, {
-            size: compact ? 10 : 10.5, mono: true, align: "right",
-            color: index === 0 ? g.t.text2 : g.t.text3,
+            size: compact ? TYPE.sub : TYPE.label, mono: true, align: "right",
+            color: g.t.text2,
           });
         }
         if (row.value != null) {
-          g.text(row.value, deltaX - (showDelta ? g.s(62) : 0), mid, {
-            size: compact ? 10.5 : 11.5, weight: 650, mono: true, align: "right",
+          g.text(row.value, deltaX - deltaW, mid, {
+            size: compact ? TYPE.sub : TYPE.label, weight: 650, mono: true, align: "right",
             color: index === 0 ? g.t.red : g.t.text,
           });
         }
 
         if (index > 0) g.line(p.x0 - gutterPx, top, p.x1 + valuePx, top, { color: g.t.grid, alpha: 0.5 });
       });
-
-      g.watermark({ placement: "margin", strength: 0.2 });
     },
   };
 }

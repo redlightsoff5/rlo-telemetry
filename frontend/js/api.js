@@ -86,7 +86,10 @@ export const api = {
   sectors: (base) => get(`/api/v2/sectors?${base}`),
   speed: (base) => get(`/api/v2/speed?${base}`),
   speedProfile: (base) => get(`/api/v2/speedprofile?${base}`),
-  throttle: (base, mode) => get(`/api/v2/throttle?${base}&mode=${mode || "fastest"}`),
+  throttle: (base, mode, basis) =>
+    get(`/api/v2/throttle?${base}&mode=${mode || "fastest"}&basis=${basis || "time"}`),
+  liftCoast: (base, drivers, basis) =>
+    get(`/api/v2/liftcoast?${base}&drivers=${encodeURIComponent(drivers || "")}&basis=${basis || "time"}`),
   longruns: (base, minLaps) => get(`/api/v2/longruns?${base}${minLaps ? `&minLaps=${minLaps}` : ""}`),
   lapsCatalogue: (base) => get(`/api/v2/laps?${base}`),
   lapCompare: (base, drivers) => get(`/api/v2/lapcompare?${base}&drivers=${encodeURIComponent(drivers)}`),

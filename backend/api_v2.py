@@ -47,7 +47,12 @@ from metrics import (
     dist_stats,
     fuel_coefficient,
     fuel_correct_stint,
+    driving_state,
+    estimate_lift_and_coast,
     full_throttle_share,
+    telemetry_quality,
+    DRIVING_STATE,
+    LIFT_AND_COAST,
     ideal_lap,
     kde,
     lap_frame,
@@ -1048,6 +1053,7 @@ def throttle():
             return None, err
         session, df, kind = ctx["session"], ctx["df"], ctx["kind"]
         mode = (request.args.get("mode") or "fastest").lower()
+        basis = "distance" if (request.args.get("basis") or "time").lower() == "distance" else "time"
         cleaned, report = clean_laps(df, kind)
         if cleaned.empty:
             return None, api_error("No hay vueltas representativas con telemetría en esta sesión.", 404)
@@ -1070,18 +1076,29 @@ def throttle():
                 tel = lap.get_car_data().add_distance()
             except Exception:  # noqa: BLE001
                 continue
-            share = full_throttle_share(tel)
+            # One classification feeds both the stacked driving state and the
+            # individual rankings: the four shares on screen are the same four
+            # numbers, computed once.
+            state = driving_state(tel, basis=basis)
+            quality = telemetry_quality(tel)
             compound = lap_row.get("Compound") if isinstance(lap_row.get("Compound"), str) else None
             # A driver whose telemetry is unusable still appears, with null
             # values, so the UI can say "sin dato" instead of quietly dropping
             # a car from the ranking.
             rows.append({
                 **_driver_meta(ctx, abbr, grp),
-                "full": share["full"] if share else None,
-                "partial": share["partial"] if share else None,
-                "lift": share["lift"] if share else None,
-                "brake": share["brake"] if share else None,
-                "available": bool(share),
+                "full": state["full"] if state else None,
+                "partial": state["partial"] if state else None,
+                "coast": state["coast"] if state else None,
+                "brake": state["brake"] if state else None,
+                # Kept so anything still reading the old key keeps working; the
+                # UI calls this state "coast" and never "lift".
+                "lift": state["coast"] if state else None,
+                "exact": state["exact"] if state else None,
+                "seconds": state["seconds"] if state else None,
+                "metres": state["metres"] if state else None,
+                "quality": quality,
+                "available": bool(state),
                 "lap": int(lap_row["LapNumber"]) if pd.notna(lap_row.get("LapNumber")) else None,
                 "lapSeconds": num(lap_row["secs"], 3),
                 "lapTime": secs_to_str(num(lap_row["secs"], 3)),
@@ -1099,15 +1116,23 @@ def throttle():
         payload = {
             **ctx["meta"],
             "mode": mode,
+            "basis": basis,
             "rows": rows,
             "teams": _throttle_teams(rows),
+            "thresholds": dict(DRIVING_STATE),
             "filtering": report,
             "methodology": {
-                "source": "Telemetría del coche (canal de acelerador y freno) vía FastF1.",
-                "filtering": f"Se usa {'la vuelta limpia más rápida' if mode != 'median' else 'la vuelta limpia más cercana a la mediana'} de cada piloto.",
-                "calculation": f"Acelerador a fondo = porcentaje del TIEMPO de vuelta con el acelerador ≥ {FULL_THROTTLE_PCT:.0f} %. Se pondera por el tiempo real entre muestras, porque el telemetry no muestrea a intervalos constantes.",
-                "assumptions": "La definición de «a fondo» es un umbral explícito; la telemetría rara vez marca un 100 % limpio.",
-                "limitations": "Depende de la vuelta elegida y del tráfico. En vueltas con levantada por bandera amarilla el porcentaje baja aunque el coche sea capaz de más.",
+                "source": "Telemetría del coche (canales de acelerador y freno) vía FastF1.",
+                "filtering": f"Se usa {'la vuelta limpia más rápida' if mode != 'median' else 'la vuelta limpia más cercana a la mediana'} de cada piloto. Una vuelta cuyo canal de acelerador viene plano se marca como sin dato en vez de contarse como 0 %.",
+                "calculation": (
+                    "Cada intervalo entre muestras se clasifica en UN solo estado, por orden de prioridad: "
+                    f"freno (pedal pisado) → a fondo (acelerador ≥ {DRIVING_STATE['full_throttle_pct']:.0f} %) → "
+                    f"coast (acelerador ≤ {DRIVING_STATE['coast_throttle_pct']:.0f} % sin freno) → gas parcial (el resto). "
+                    "Los cuatro porcentajes suman 100 % por construcción. La ponderación es el tiempo real "
+                    "entre muestras, o la distancia recorrida si se elige «por distancia»."
+                ),
+                "assumptions": "Los umbrales son explícitos: la telemetría rara vez marca un 100 % limpio y sostenido.",
+                "limitations": "Depende de la vuelta elegida y del tráfico. Coast es un estado observado del pedal: NO es lo mismo que un lift & coast de gestión energética, que se estima aparte.",
             },
         }
         return (payload, session), None
@@ -1213,6 +1238,88 @@ def laps_catalogue():
         return (payload, session), None
 
     return _cached("laps", build)
+
+
+# --------------------------------------------------------------------------- #
+# 7b. Driving detail for the selected laps: estimated lift & coast
+# --------------------------------------------------------------------------- #
+@bp.route("/liftcoast")
+def liftcoast():
+    def build():
+        ctx, err = _prepare(telemetry=True)
+        if err:
+            return None, err
+        session, df = ctx["session"], ctx["df"]
+        basis = "distance" if (request.args.get("basis") or "time").lower() == "distance" else "time"
+        wanted = [d.strip().upper() for d in (request.args.get("drivers") or "").split(",") if d.strip()]
+
+        picks = []
+        for item in wanted[:MAX_COMPARE_DRIVERS]:
+            abbr, _, lap_txt = item.partition(":")
+            try:
+                lap_no = int(lap_txt) if lap_txt else None
+            except ValueError:
+                lap_no = None
+            picks.append((abbr, lap_no))
+        if not picks:
+            fastest = df.dropna(subset=["secs"]).sort_values("secs").drop_duplicates("Driver")
+            picks = [(d, None) for d in fastest["Driver"].head(2)]
+
+        corners = _corners(session)
+        tel_key = (ctx["year"], ctx["round"], ctx["code"])
+        out, dropped = [], []
+        for abbr, lap_no in picks:
+            lap, tel = _lap_telemetry(session, abbr, lap_no, tel_key)
+            if tel is None:
+                dropped.append(abbr)
+                continue
+            quality = telemetry_quality(tel)
+            state = driving_state(tel, basis=basis)
+            lc = estimate_lift_and_coast(tel, corners)
+            info = ctx["colors"].get(abbr, {})
+            secs = td_to_seconds(lap.get("LapTime"))
+            out.append({
+                "driver": abbr,
+                "team": lap.get("Team") if isinstance(lap.get("Team"), str) else None,
+                "color": info.get("color"),
+                "styleIndex": info.get("styleIndex", 0),
+                "lap": clean(lap.get("LapNumber")),
+                "lapTime": secs_to_str(secs),
+                "quality": quality,
+                "state": state,
+                "liftCoast": lc,
+            })
+        if not out:
+            return None, api_error("No hay telemetría utilizable para las vueltas seleccionadas.", 404)
+
+        payload = {
+            **ctx["meta"],
+            "basis": basis,
+            "drivers": out,
+            "excluded": dropped,
+            "thresholds": {"drivingState": dict(DRIVING_STATE), "liftAndCoast": dict(LIFT_AND_COAST)},
+            "methodology": {
+                "source": "Telemetría de acelerador, freno, velocidad y distancia de las vueltas seleccionadas (FastF1).",
+                "filtering": "Se descartan los canales que vienen inservibles (por ejemplo un acelerador plano): ese piloto queda fuera de esta métrica concreta, no del resto.",
+                "calculation": (
+                    "Un tramo cuenta como lift & coast estimado cuando: el piloto venía con el acelerador por encima del "
+                    f"{LIFT_AND_COAST['prior_throttle_pct']:.0f} % en los {LIFT_AND_COAST['prior_lookback_m']:.0f} m previos; "
+                    f"el acelerador cae a {DRIVING_STATE['coast_throttle_pct']:.0f} % o menos sin tocar el freno; el coche pierde "
+                    f"al menos {LIFT_AND_COAST['min_speed_drop_kmh']:.0f} km/h; el tramo dura al menos "
+                    f"{LIFT_AND_COAST['min_duration_s']:.2f} s y {LIFT_AND_COAST['min_distance_m']:.0f} m; y una frenada real empieza "
+                    f"antes de {LIFT_AND_COAST['max_gap_to_brake_s']:.0f} s o {LIFT_AND_COAST['max_gap_to_brake_m']:.0f} m después."
+                ),
+                "assumptions": "Que un levantamiento sostenido antes de una frenada, viniendo de acelerador alto, responde a una decisión de gestión y no a la conducción de la curva.",
+                "limitations": (
+                    "ESTIMACIÓN. El feed público no publica ninguna orden de gestión de energía ni de combustible, así que "
+                    "esto no puede observarse, solo inferirse. No distingue un lift por ahorro de un lift por tráfico, por "
+                    "bandera o por un error de referencia de frenada, y no cuantifica energía: es una métrica de conducción."
+                ),
+            },
+        }
+        return (payload, session), None
+
+    return _cached("liftcoast", build)
 
 
 # --------------------------------------------------------------------------- #

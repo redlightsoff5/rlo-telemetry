@@ -9,7 +9,7 @@
 
 import { el, mount, clear, dismissable } from "../dom.js";
 import {
-  composeSocial, chartPNG, SOCIAL_FORMATS, downloadCanvas, downloadCanvases, downloadCSV,
+  composeSocial, composeSplit, chartPNG, SOCIAL_FORMATS, downloadCanvas, downloadCanvases, downloadCSV,
 } from "../export/social.js";
 import { tableImages } from "../export/tableImage.js";
 import { hideTip, createChart } from "../charts/engine.js";
@@ -37,13 +37,24 @@ export class ChartCard {
     this.body = el("div.card-body");
     this.noteNode = el("div.card-note");
 
+    // Charts carry the signature on their canvas; a card whose body is a table
+    // or a block of text has no canvas, so it gets one in the footer. Applied
+    // here rather than by each view, so nothing can ship unsigned.
+    this.signNode = el("div.card-sign.hidden", {},
+      el("span.handle", {}, "@RedLightsOff5"));
+
     this.node = el("section.card", { dataset: { card: opts.id || "" } },
       el("header.card-head",
         el("div.head-text", this.titleNode, this.metaNode),
         this.toolsNode),
       this.controlsNode,
       this.body,
-      this.noteNode);
+      this.noteNode,
+      this.signNode);
+
+    // The card owns its node; the node knows its card. Cheap, and it makes the
+    // whole export path reachable from a console or a test harness.
+    this.node.__card = this;
 
     this.setMeta(opts.meta || []);
     this.setControls(opts.controls || []);
@@ -51,7 +62,13 @@ export class ChartCard {
     this._buildTools();
   }
 
-  setTitle(text) { this.titleNode.textContent = text; return this; }
+  /** Retitle the card. The export follows: an image of the deceleration view
+   *  headed "Braking overview" describes the card, not the picture. */
+  setTitle(text) {
+    this.titleNode.textContent = text;
+    this.opts.title = text;
+    return this;
+  }
 
   setMeta(parts) {
     const list = (parts || []).filter(Boolean);
@@ -82,9 +99,39 @@ export class ChartCard {
    */
   setChart(chart, specFactory) {
     this.chart = chart;
+    this.signNode.classList.add("hidden");
     if (specFactory) this.specFactory = specFactory;
     this._buildTools();
     return this;
+  }
+
+  /**
+   * A second chart that belongs in this card's shared image. Some analyses only
+   * make sense as a pair — the channels and the circuit they were driven on —
+   * and exporting either half alone throws away the half that gives it a place.
+   */
+  setCompanion(specFactory) {
+    this.companionFactory = specFactory;
+    return this;
+  }
+
+  /** Build a detached chart for the companion, render from it, discard it. */
+  _withCompanion(fn) {
+    if (!this.companionFactory) return fn(null);
+    const holder = el("div", {
+      style: {
+        position: "absolute", left: "-100000px", top: "0",
+        width: "620px", pointerEvents: "none",
+      },
+    });
+    document.body.append(holder);
+    const chart = createChart(holder, this.companionFactory());
+    try {
+      return fn(chart);
+    } finally {
+      chart.destroy();
+      holder.remove();
+    }
   }
 
   /** A card with no canvas — a table, say — can still export by handing over a
@@ -107,6 +154,7 @@ export class ChartCard {
    */
   setTableExport(factory) {
     this.tableFactory = factory;
+    this.signNode.classList.toggle("hidden", !!this.chart);
     this._buildTools();
     return this;
   }
@@ -173,13 +221,30 @@ export class ChartCard {
     mount(this.toolsNode, tools);
   }
 
+  /**
+   * Hook for a card that is part of a live workspace. `onOpen(chart, body)` is
+   * called with the chart created for the full-screen view so the view can wire
+   * it into whatever shared state the small one was wired into — the cursor,
+   * the playback clock, a HUD. It may return a disposer, called on close.
+   *
+   * Without this an expanded chart is a second, orphaned copy: it draws the
+   * right picture but nothing else on the page can talk to it.
+   */
+  setExpandHook(onOpen) {
+    this.expandHook = onOpen;
+    return this;
+  }
+
   /** Full-screen view: the same content, re-rendered into the space available. */
   _expand() {
     if (this.tableFactory && !this.specFactory) { this._expandTable(); return; }
     if (!this.specFactory) return;
     hideTip();
     const host = el("div.chart.expand-chart");
+    const extras = el("div.expand-extras");
+    let dispose = null;
     const close = () => {
+      dispose?.();
       chart?.destroy();
       overlay.remove();
       document.removeEventListener("keydown", onKey);
@@ -191,13 +256,17 @@ export class ChartCard {
         el("div.meta", { style: { marginLeft: "auto", marginRight: "12px" } },
           (this.meta || []).map((m) => el("span", {}, m))),
         el("button.close-x", { type: "button", "aria-label": "Cerrar", onclick: close }, "✕")),
-      el("div.panel-body", { style: { padding: "12px" } }, host));
+      el("div.panel-body", { style: { padding: "12px" } }, extras, host));
     const overlay = el("div.overlay", {
       onclick: (event) => { if (event.target === overlay) close(); },
     }, panel);
     document.body.append(overlay);
     document.addEventListener("keydown", onKey);
+    // The expanded chart is a real, live chart — same spec, same handlers — and
+    // the hook lets its workspace adopt it, so hover, crosshair, HUD and
+    // playback keep working at full size instead of going flat.
     const chart = createChart(host, this.specFactory());
+    dispose = this.expandHook?.(chart, extras) || null;
   }
 
   /** A table at full screen is the export render, shown rather than saved. */
@@ -295,12 +364,22 @@ export class ChartCard {
   }
 
   /** Title, subtitle and event line shared by every image this card produces. */
+  /**
+   * The copy an exported image carries.
+   *
+   * An export is editorial, not a screenshot of a control panel: instructions
+   * to the reader ("clic para asignar", "buscar", "ampliar") describe things
+   * that cannot be done to a picture, and printing them makes the image look
+   * like a screenshot of software rather than a statement about a session. A
+   * card may therefore give the export its own title, and any meta that reads
+   * as an instruction is dropped.
+   */
   _imageOpts(format) {
     const ctx = this.opts.context?.() || {};
     return {
       format,
-      title: this.opts.title,
-      subtitle: ctx.subtitle || (this.meta || []).join(" · "),
+      title: this.opts.exportTitle || this.opts.title,
+      subtitle: ctx.subtitle || exportMeta(this.meta).join(" · "),
       event: ctx.event,
       session: ctx.session,
       note: this.opts.socialNote,
@@ -325,8 +404,24 @@ export class ChartCard {
     downloadCSV(rows, `${this._fileBase()}.csv`);
   }
 
+  /**
+   * A card may offer a different picture for the tall formats. The selection is
+   * the case this exists for: two drivers and four attributes is a bad table
+   * and a good pair of cards, and forcing it through the table renderer is what
+   * produced a two-driver export split across two images.
+   */
+  setSocialLayout(factory) {
+    this.socialLayout = factory;
+    return this;
+  }
+
   _exportSocial(format) {
     const base = `${this._fileBase()}-${format.replace(":", "x")}`;
+    const custom = this.socialLayout?.(format, this._imageOpts(format));
+    if (custom) {
+      downloadCanvas(custom, `${base}.png`);
+      return;
+    }
     if (this.tableFactory) {
       // A table that does not fit legibly becomes several images, exported
       // together as a carousel. It is never made unreadable to fit one frame.
@@ -336,12 +431,24 @@ export class ChartCard {
       return;
     }
     this._withExportChart((chart) => {
-      downloadCanvas(composeSocial(chart, this._imageOpts(format)), `${base}.png`);
+      const frame = this._imageOpts(format);
+      const canvas = this.companionFactory
+        ? this._withCompanion((companion) => composeSplit(chart, companion, frame))
+        : composeSocial(chart, frame);
+      downloadCanvas(canvas, `${base}.png`);
     });
   }
 }
 
 export const chartCard = (opts) => new ChartCard(opts);
+
+/* Meta lines that are addressed to someone using the app, rather than
+   describing the data, have no business in a static image. */
+const UI_COPY = /\b(clic|click|pulsa|selecciona|seleccionar|buscar|busca|ampliar|mostrar|ocultar|arrastra|toca|elige)\b/i;
+
+export function exportMeta(meta) {
+  return (meta || []).filter((line) => line && !UI_COPY.test(String(line)));
+}
 
 /* ---------------- Methodology panel ---------------- */
 const METHOD_FIELDS = [

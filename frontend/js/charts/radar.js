@@ -51,16 +51,14 @@ export function radarSpec({ axes, entries, tooltip }) {
         const [x, y] = at(i, 118);
         const a = angle(i);
         g.text(label, x, y, {
-          size: 9.5, weight: 650, color: g.t.text2,
+          size: 11, weight: 650, color: g.t.text,
           align: Math.abs(Math.cos(a)) < 0.3 ? "center" : (Math.cos(a) > 0 ? "left" : "right"),
         });
       });
 
       g.text("percentil respecto a toda la parrilla · 100 = mejor del campo", cx, p.y1 + g.s(14), {
-        size: 9, color: g.t.text3, align: "center",
+        size: 10, color: g.t.text2, align: "center",
       });
-
-      g.watermark({ placement: "margin", strength: 0.2 });
     },
   };
 }

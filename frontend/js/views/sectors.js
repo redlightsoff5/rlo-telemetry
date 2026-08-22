@@ -790,7 +790,7 @@ function speedProfileCard(data, trackChart) {
     })),
   });
 
-  const box = el("div.chart");
+  const box = el("div.chart.tall");
   card.setBody(box,
     el("div.card-note", { style: { border: 0, padding: "12px 0 0" } }, data.disclaimer));
   const chart = trackChart(createChart(box, spec()));
@@ -833,22 +833,31 @@ function speedProfileCard(data, trackChart) {
       yLabel: real ? data.axisLabels.y : data.axisLabels.yNormalised,
       xFormat: real ? (v) => String(Math.round(v)) : (v) => `${v > 0 ? "+" : ""}${v.toFixed(1)}`,
       yFormat: real ? (v) => String(Math.round(v)) : (v) => `${v > 0 ? "+" : ""}${v.toFixed(0)}`,
+      // The two arrows answer "which way is better" before anyone reads a
+      // number; the corner captions say what each quadrant means, in the words
+      // a reader would use out loud.
+      axisArrows: {
+        y: "Mayor velocidad en recta",
+        x: "Mayor velocidad media de vuelta",
+      },
       quadrants: {
         x: real ? data.grid.avgLapSpeed : 0,
         y: real ? data.grid.speedTrapMedian : 0,
-        labels: {
-          yPos: `↑ ${data.quadrants.yPositive}`,
-          xPos: `${data.quadrants.xPositive} →`,
+        corners: {
+          topRight: "Rápido en vuelta + rápido en recta",
+          bottomRight: "Rápido en vuelta + menor velocidad en recta",
+          topLeft: "Menor ritmo + rápido en recta",
+          bottomLeft: "Menor rendimiento en ambas métricas",
         },
       },
       tooltip: (point) => {
         const r = point.payload;
         return tipHtml(r.team, r.color, [
-          ["Velocidad media de vuelta", isNum(r.avgLapSpeed) ? `${Math.round(r.avgLapSpeed)} km/h` : DASH],
-          ["Speed trap mediana", `${Math.round(r.speedTrapMedian)} km/h`],
-          ["Speed trap máxima", `${Math.round(r.speedTrapMax)} km/h`],
+          ["Velocidad media", isNum(r.avgLapSpeed) ? `${num(r.avgLapSpeed, 1)} km/h` : DASH],
+          ["Speed Trap mediana", `${num(r.speedTrapMedian, 1)} km/h`],
+          ["Speed Trap máxima", `${num(r.speedTrapMax, 1)} km/h`],
           ["Mediana de vuelta", lapTime(r.lapSeconds)],
-          ["Muestras", r.n],
+          ["n", `${r.n} vueltas`],
         ], `Indicador comparativo · ${r.drivers.join(" / ")}`);
       },
     });

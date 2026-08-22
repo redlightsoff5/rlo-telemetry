@@ -8,7 +8,7 @@
      delta      where one driver gains and loses against the other.
    ========================================================================== */
 
-import { extent } from "./engine.js";
+import { extent, TYPE } from "./engine.js";
 import { readable, alpha } from "../format.js";
 
 const NEUTRAL = "#5b636e";
@@ -30,7 +30,9 @@ export function trackMapSpec(opts) {
     height: (width) => Math.round(Math.min(Math.max(width * 0.62, 260), 620)),
     tooltip: opts.tooltip,
     draw(g) {
-      g.setMargin({ top: 18, right: 18, bottom: 26, left: 18 });
+      // The circuit needs no axes, only room for the corner numbers and the
+      // watermark band at the foot.
+      g.setMargin({ top: 20, right: 20, bottom: 30, left: 20 });
       const p = g.plot;
       g.frame();
       if (xs.length < 3) {
@@ -94,7 +96,7 @@ export function trackMapSpec(opts) {
         const ly = py(corner.y + (dy / norm) * (push / scale));
         g.marker("circle", lx, ly, g.s(7.5), { fill: "rgba(11,12,14,0.82)", stroke: g.t.border, lineWidth: g.s(1) });
         g.text(corner.label, lx, ly + g.s(0.5), {
-          size: 8.5, weight: 700, mono: true, color: g.t.text2, align: "center",
+          size: TYPE.micro, weight: 700, mono: true, color: g.t.text, align: "center",
         });
       }
 
@@ -102,7 +104,7 @@ export function trackMapSpec(opts) {
         const sx = px(xs[0]);
         const sy = py(ys[0]);
         g.marker("square", sx, sy, g.s(6), { fill: g.t.red, stroke: "#fff", lineWidth: g.s(1.2) });
-        g.text("S/F", sx + g.s(11), sy, { size: 9, weight: 700, color: g.t.text2 });
+        g.text("S/F", sx + g.s(11), sy, { size: TYPE.micro, weight: 700, color: g.t.text });
       }
 
       // Cars at the shared cursor: this is what makes the map part of the
@@ -128,16 +130,14 @@ export function trackMapSpec(opts) {
           // already carries the identity, and a dark livery as text would not
           // be readable over the trace.
           g.text(marker.label, mx, my - r * 2.2, {
-            size: 9.5, weight: 800, mono: true, color: g.t.text, align: "center",
+            size: TYPE.sub, weight: 800, mono: true, color: g.t.text, align: "center",
           });
         }
       }
 
       if (opts.caption) {
-        g.text(opts.caption, p.x0 + 4, p.y0 + 4, { size: 9.5, color: g.t.text3, baseline: "top" });
+        g.text(opts.caption, p.x0 + 4, p.y0 + 4, { size: TYPE.sub, color: g.t.text2, baseline: "top" });
       }
-
-      g.watermark({ placement: "margin", strength: 0.2 });
     },
   };
 }

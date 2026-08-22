@@ -45,6 +45,21 @@ export function theme() {
 
 export function resetTheme() { themeCache = null; }
 
+/* ---------------- Type scale ----------------
+   One hierarchy for every chart in the app, in CSS pixels. A spec that wants a
+   size reaches for one of these rather than inventing 8.5px, which is how the
+   old charts ended up with six different "small" labels that were all slightly
+   too small to read. */
+export const TYPE = {
+  title: 16,        // chart title, when a chart draws its own
+  axisTitle: 12.5,  // "Tiempo por vuelta", "Distancia de vuelta (m)"
+  tick: 11.5,       // axis numbers
+  annotation: 12,   // quadrant captions, reference-line labels
+  label: 11.5,      // row identities, series names
+  sub: 10.5,        // secondary line under a row label
+  micro: 9.5,       // the smallest thing allowed on a chart
+};
+
 /* ---------------- Scales & ticks ---------------- */
 export function scaleLinear(domain, range) {
   let [d0, d1] = domain;
@@ -122,6 +137,76 @@ class Graphics {
     for (const [side, value] of Object.entries(margin)) {
       this.margin[side] = value * this.scale;
     }
+    return this.plot;
+  }
+
+  /** Width of the widest of `text`, in device pixels at the current scale. */
+  measure(text, size = TYPE.tick, weight = 500, mono = false) {
+    this.font(size, weight, mono);
+    const list = Array.isArray(text) ? text : [text];
+    let width = 0;
+    for (const item of list) {
+      width = Math.max(width, this.ctx.measureText(String(item ?? "")).width);
+    }
+    return width;
+  }
+
+  /**
+   * Reserve space for the chart's furniture and return the plot rectangle.
+   *
+   * Fixed margins are a guess that happens to hold for one circuit and one
+   * language. "Tiempo por vuelta" needs more left margin than "%", "1:12.949"
+   * needs more than "7", and an export at 1.7x type scale needs more than the
+   * screen does. So the margins are MEASURED from the strings that will
+   * actually be drawn, every time, at whatever size is in force.
+   *
+   * @param {object} o
+   *   yTicks/xTicks   sample tick strings - the longest decides the band
+   *   yTitle/xTitle   axis titles; each reserves its own band OUTSIDE the plot
+   *   gutterText      row labels drawn left of the plot (spread, ranking)
+   *   valueText       row values drawn right of the plot
+   *   top/right/bottom/left   extra breathing room, in CSS pixels
+   */
+  reserve(o = {}) {
+    const gap = this.s(9);
+    const titleBand = (size) => this.s(size) * 1.5;
+    const padLeft = this.s(o.left ?? 10);
+    const padBottom = this.s(o.bottom ?? 8);
+
+    let left = padLeft;
+    if (o.yTitle) left += titleBand(TYPE.axisTitle);
+    if (o.gutterText) left += this.measure(o.gutterText, o.gutterSize ?? TYPE.label, 700, true) + gap;
+    if (o.yTicks) left += this.measure(o.yTicks, TYPE.tick, 500, true) + gap;
+
+    let right = this.s(o.right ?? 12);
+    if (o.valueText) right += this.measure(o.valueText, o.valueSize ?? TYPE.label, 650, true) + gap;
+    if (o.rightTicks) right += this.measure(o.rightTicks, TYPE.tick, 500, true) + gap;
+    // The last tick on the X axis is centred on the plot's right edge, so half
+    // of it hangs outside. Without room for that half, "100 %" comes out as
+    // "100 9" — the axis has to pay for its own labels.
+    if (o.xTicks && !o.valueText && !o.rightTicks) {
+      right = Math.max(right, this.measure(o.xTicks, TYPE.tick, 500, true) / 2 + this.s(6));
+    }
+
+    // The bottom band stacks, from the plot downwards: tick labels, then the
+    // axis title, then the sub-title, then the watermark's own line. Each one
+    // is measured, because an axis title landing on top of "50 m" is the most
+    // common way a chart stops being readable.
+    const markBand = this.s(TYPE.micro) * 1.4;
+    let bottom = padBottom + markBand;
+    if (o.xSubTitle) bottom += this.s(TYPE.micro) * 1.7;
+    if (o.xTitle) bottom += titleBand(TYPE.axisTitle);
+    if (o.xTicks) bottom += this.s(TYPE.tick) * 1.9;
+
+    this.margin = { top: this.s(o.top ?? 14), right, bottom, left };
+    // Remembered so axisX/axisY place their titles in the band reserved for
+    // them, rather than somewhere inside the data.
+    this._bands = {
+      yTitleX: padLeft + titleBand(TYPE.axisTitle) * 0.6,
+      xTitleY: this.height - padBottom - markBand
+        - (o.xSubTitle ? this.s(TYPE.micro) * 1.7 : 0),
+      xSubY: this.height - padBottom - markBand,
+    };
     return this.plot;
   }
 
@@ -234,7 +319,12 @@ class Graphics {
     this.rect(p.x0, p.y0, p.w, p.h, { fill: "rgba(255,255,255,0.012)" });
   }
 
-  /** Horizontal grid + left axis labels. */
+  /** Horizontal grid + left axis labels.
+   *
+   *  Ink order matters and it is the reverse of what it used to be: the axis
+   *  TITLE is the brightest thing here, the ticks come next, and the grid is
+   *  the faintest. A grid line brighter than the number it belongs to turns a
+   *  chart into texture. */
   axisY(scale, { format = String, count = 6, title = null, side = "left", values = null } = {}) {
     const p = this.plot;
     const list = values || ticks(scale.domain[0], scale.domain[1], count);
@@ -242,35 +332,48 @@ class Graphics {
       const y = scale(t);
       if (y < p.y0 - 0.5 || y > p.y1 + 0.5) continue;
       this.line(p.x0, y, p.x1, y, { color: this.t.grid });
-      this.text(format(t), side === "left" ? p.x0 - this.s(8) : p.x1 + this.s(8), y, {
-        size: 10, mono: true, color: this.t.text3,
+      this.text(format(t), side === "left" ? p.x0 - this.s(9) : p.x1 + this.s(9), y, {
+        size: TYPE.tick, mono: true, color: this.t.text2,
         align: side === "left" ? "right" : "left",
       });
     }
     if (title) {
       const ctx = this.ctx;
       ctx.save();
-      ctx.translate(this.s(11), (p.y0 + p.y1) / 2);
+      ctx.translate(this._bands ? this._bands.yTitleX : this.s(12), (p.y0 + p.y1) / 2);
       ctx.rotate(-Math.PI / 2);
-      this.text(title, 0, 0, { size: 10, weight: 600, color: this.t.text3, align: "center" });
+      this.text(title, 0, 0, {
+        size: TYPE.axisTitle, weight: 650, color: this.t.text, align: "center",
+      });
       ctx.restore();
     }
   }
 
   /** Vertical grid + bottom axis labels. */
-  axisX(scale, { format = String, count = 6, title = null, values = null, grid = true } = {}) {
+  axisX(scale, { format = String, count = 6, title = null, subtitle = null, values = null, grid = true } = {}) {
     const p = this.plot;
     const list = values || ticks(scale.domain[0], scale.domain[1], count);
     for (const t of list) {
       const x = scale(t);
       if (x < p.x0 - 0.5 || x > p.x1 + 0.5) continue;
       if (grid) this.line(x, p.y0, x, p.y1, { color: this.t.grid });
-      this.text(format(t), x, p.y1 + this.s(13), { size: 10, mono: true, color: this.t.text3, align: "center" });
+      this.text(format(t), x, p.y1 + this.s(TYPE.tick), {
+        size: TYPE.tick, mono: true, color: this.t.text2, align: "center",
+      });
     }
     if (title) {
-      this.text(title, (p.x0 + p.x1) / 2, this.height - this.s(5), {
-        size: 10, weight: 600, color: this.t.text3, align: "center", baseline: "bottom",
-      });
+      this.text(title, (p.x0 + p.x1) / 2,
+        this._bands ? this._bands.xTitleY : this.height - this.s(5), {
+          size: TYPE.axisTitle, weight: 650, color: this.t.text,
+          align: "center", baseline: "bottom",
+        });
+    }
+    if (subtitle) {
+      this.text(subtitle, (p.x0 + p.x1) / 2,
+        this._bands ? this._bands.xSubY : this.height - this.s(3), {
+          size: TYPE.micro, weight: 600, color: this.t.text2,
+          align: "center", baseline: "bottom",
+        });
     }
   }
 
@@ -287,25 +390,32 @@ class Graphics {
     return a === payload || (a[key] != null && a[key] === payload[key]);
   }
 
-  /** Discreet brand mark. Only ever RLO's own — never anyone else's. */
-  watermark({ corner = "br", strength = 0.16, placement = "plot" } = {}) {
+  /**
+   * The signature. Bottom-right, in the margin, on every visual the app draws.
+   * It is applied by the renderer rather than by the specs, so a new chart
+   * cannot forget it and no chart can decide to put it somewhere else.
+   */
+  watermark({ corner = "br", strength = null } = {}) {
     if (this.noBrand) return;
-    const p = this.plot;
-    const size = Math.max(9, Math.min(this.width * 0.014, 13)) * this.scale;
-    const pad = this.s(8);
-    const x = corner === "br" ? p.x1 - pad : p.x0 + pad;
-    // "margin" keeps the mark off the data entirely — used by the dense charts
-    // where a corner of the plot is never empty.
-    const y = placement === "margin"
-      ? this.height - this.s(3)
-      : p.y1 - pad;
+    const opacity = strength ?? (this.exporting ? 0.24 : 0.18);
+    const size = Math.max(TYPE.micro, Math.min(this.width * 0.016, 13.5));
+    const pad = this.s(9);
+    const x = corner === "br" ? this.width - pad : pad;
+    const y = this.height - this.s(3);
+    const align = corner === "br" ? "right" : "left";
+
     this.ctx.save();
-    this.ctx.globalAlpha = strength;
-    this.text("RLO·TELEMETRY", x, y, {
-      size: size / this.scale, weight: 800, color: this.t.text,
-      align: corner === "br" ? "right" : "left",
-      baseline: placement === "margin" ? "bottom" : "bottom",
+    this.ctx.globalAlpha = opacity;
+    const handleW = this.text("@RedLightsOff5", x, y, {
+      size, weight: 800, color: this.t.text, align, baseline: "bottom",
     });
+    // The product name stays, one notch quieter: the handle is the identifier
+    // people are meant to walk away with.
+    this.ctx.globalAlpha = opacity * 0.6;
+    this.text("RLO\u00b7TELEMETRY",
+      corner === "br" ? x - handleW - this.s(8) : x + handleW + this.s(8), y, {
+        size: size * 0.85, weight: 700, color: this.t.text, align, baseline: "bottom",
+      });
     this.ctx.restore();
   }
 }
@@ -449,6 +559,9 @@ export class Chart {
     ctx.clearRect(0, 0, width, height);
     const g = new Graphics(ctx, width, height, { active: this.active });
     this.spec.draw(g);
+    // Every drawing is signed here, once, after the spec has had the canvas.
+    // A chart cannot forget it and a chart cannot move it.
+    g.watermark();
     this.regions = g.regions;
     this.width = width;
     this.height = height;
@@ -519,6 +632,7 @@ export class Chart {
     if (background) { ctx.fillStyle = background; ctx.fillRect(0, 0, width, height); }
     const g = new Graphics(ctx, width, height, { exporting: true, scale, noBrand });
     this.spec.draw(g);
+    g.watermark();
     return canvas;
   }
 
@@ -531,6 +645,7 @@ export class Chart {
     ctx.setTransform(pixelRatio, 0, 0, pixelRatio, 0, 0);
     const g = new Graphics(ctx, width, height, { exporting: true });
     this.spec.draw(g);
+    g.watermark();
     return canvas;
   }
 }

@@ -344,9 +344,12 @@ table.data td.pos { color: var(--text-3); text-align: left; width: 2.4em; }
 .expand-chart { width: 100%; }
 
 /* ---------- Telemetry workspace ------------------------------------------- */
-.workspace { display: grid; grid-template-columns: 65fr 35fr; gap: var(--s-4); align-items: start; }
+.workspace { display: grid; grid-template-columns: 70fr 30fr; gap: var(--s-4); align-items: start; }
 @media (max-width: 1100px) { .workspace { grid-template-columns: 1fr; } }
-.workspace-map { position: sticky; top: calc(var(--topbar-h) + 118px); }
+/* The circuit stays on screen while the reader scrolls the channels: the map
+   and the traces are one instrument, and a map that scrolls away turns the
+   crosshair into a number with nowhere to land. */
+.workspace-map { position: sticky; top: calc(var(--topbar-h) + 76px); max-height: calc(100vh - var(--topbar-h) - 96px); overflow: auto; }
 @media (max-width: 1100px) { .workspace-map { position: static; } }
 .workspace > div > .card:last-child { margin-bottom: 0; }
 
@@ -580,3 +583,96 @@ table.data td.pos { color: var(--text-3); text-align: left; width: 2.4em; }
 .focus-chip[data-state="focus"] { border-color: var(--accent); background: var(--surface-3); }
 .focus-chip[data-state="reference"] { border-color: var(--rlo-red); }
 .focus-legend .focus-actions { display: inline-flex; gap: var(--s-1); }
+
+/* ---------- Card signature -------------------------------------------------
+   The canvas charts sign themselves in their own bottom-right corner; this is
+   the same mark for the cards that are made of DOM (tables, prose), so every
+   visual in the app carries it in the same place. */
+.card-sign {
+  display: flex; justify-content: flex-end;
+  padding: 0 var(--s-4) var(--s-2);
+  margin-top: -2px;
+  pointer-events: none;
+}
+.card-sign .handle {
+  font-size: var(--fs-micro); font-weight: 800; letter-spacing: 0.06em;
+  color: var(--text); opacity: 0.18;
+}
+.card-note + .card-sign { margin-top: calc(-1 * var(--s-1)); }
+
+/* ---------- Telemetry HUD --------------------------------------------------
+   A pit-wall readout for the point of the lap under the cursor. Fixed columns
+   so the numbers stay in place while the values change: a readout that
+   reflows on every pixel of mouse movement is unreadable. */
+.hud {
+  border: 1px solid var(--border);
+  border-radius: var(--r);
+  background: var(--surface-2);
+  padding: var(--s-3);
+  margin-bottom: var(--s-3);
+  font-variant-numeric: tabular-nums;
+}
+.hud-context {
+  display: flex; flex-wrap: wrap; gap: var(--s-4);
+  padding-bottom: var(--s-2); margin-bottom: var(--s-2);
+  border-bottom: 1px solid var(--border);
+}
+.hud-cell { display: flex; flex-direction: column; gap: 1px; min-width: 74px; }
+.hud-cell .k {
+  font-size: var(--fs-micro); text-transform: uppercase; letter-spacing: .09em;
+  color: var(--text-2); font-weight: 650;
+}
+.hud-cell .v {
+  font-family: var(--font-mono); font-size: var(--fs-md); font-weight: 600; color: var(--text);
+}
+.hud-hint { font-size: var(--fs-xs); color: var(--text-2); align-self: center; }
+
+.hud-grid { display: grid; gap: 2px var(--s-3); align-items: center; }
+.hud-grid:empty { display: none; }
+.hud-label {
+  font-size: var(--fs-micro); text-transform: uppercase; letter-spacing: .08em;
+  color: var(--text-2); font-weight: 650;
+}
+.hud-driver {
+  display: inline-flex; align-items: center; gap: 5px; justify-self: end;
+  font-family: var(--font-mono); font-size: var(--fs-xs); font-weight: 700;
+  letter-spacing: .04em; color: var(--text);
+}
+.hud-driver .bar { width: 3px; height: 13px; border-radius: 2px; }
+.hud-value {
+  justify-self: end;
+  font-family: var(--font-mono); font-size: var(--fs-base); font-weight: 600; color: var(--text);
+}
+.hud-value.none { color: var(--text-3); }
+.hud-value .u {
+  font-family: var(--font); font-size: var(--fs-micro); color: var(--text-2);
+  margin-left: 3px; font-weight: 500;
+}
+@media (max-width: 760px) {
+  .hud-value { font-size: var(--fs-sm); }
+  .hud-cell .v { font-size: var(--fs-base); }
+}
+
+/* ---------- Disclosure (collapsed sections) -------------------------------- */
+.disclosure {
+  display: inline-flex; align-items: center; gap: var(--s-2);
+  border: 1px solid var(--border); background: var(--surface-2); color: var(--text);
+  border-radius: var(--r-sm); padding: var(--s-2) var(--s-3);
+  font-size: var(--fs-sm); font-weight: 650;
+}
+.disclosure:hover { border-color: var(--border-strong); background: var(--surface-3); }
+.disclosure .caret { color: var(--rlo-red); font-size: 10px; }
+.collapsible { display: none; margin-top: var(--s-3); }
+.collapsible.open { display: block; }
+
+/* ---------- Expanded-view extras ------------------------------------------- */
+.expand-extras:empty { display: none; }
+.expand-extras { margin-bottom: var(--s-2); }
+
+/* ---------- "What we looked at" list, under an empty state ----------------- */
+.analysed { padding: 0 var(--s-4) var(--s-4); }
+.analysed .rows { display: flex; flex-wrap: wrap; gap: var(--s-2) var(--s-5); margin-top: var(--s-2); }
+.analysed .row { display: inline-flex; align-items: center; gap: var(--s-2); font-size: var(--fs-sm); }
+.analysed .row .bar { width: 3px; height: 13px; border-radius: 2px; }
+.analysed .row .name { font-family: var(--font-mono); font-weight: 700; }
+.analysed .row .val { font-family: var(--font-mono); color: var(--text-2); }

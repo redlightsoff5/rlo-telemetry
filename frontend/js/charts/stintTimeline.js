@@ -2,7 +2,7 @@
    Stint timeline — every driver's tyre strategy on one lap axis.
    ========================================================================== */
 
-import { scaleLinear, ticks } from "./engine.js";
+import { scaleLinear, ticks, TYPE } from "./engine.js";
 import { readable, compoundColor, compoundShort, textOn } from "../format.js";
 
 /**
@@ -19,8 +19,15 @@ export function stintTimelineSpec(opts) {
     height: () => rows.length * baseRowH + 46,
     tooltip: opts.tooltip,
     draw(g) {
-      g.setMargin({ top: 10, right: 16, bottom: 34, left: 62 });
-      const p = g.plot;
+      const p = g.reserve({
+        gutterText: rows.map((r) => r.label),
+        gutterSize: TYPE.label,
+        xTicks: ["000"],
+        xTitle: "Vuelta",
+        left: 14,
+        right: 18,
+        top: 12,
+      });
       g.frame();
       const rowH = rows.length ? p.h / rows.length : p.h;
       const gutterPx = g.margin.left;
@@ -66,14 +73,12 @@ export function stintTimelineSpec(opts) {
           }
           if (w > g.s(22)) {
             g.text(compoundShort(stint.compound), x1 + w / 2, y + rowH / 2, {
-              size: 9.5, weight: 800, color: textOn(color), align: "center",
+              size: TYPE.micro, weight: 800, color: textOn(color), align: "center",
             });
           }
           g.hitRect({ row, stint }, x1, y, w, rowH);
         }
       });
-
-      g.watermark({ placement: "margin", strength: 0.2 });
     },
   };
 }

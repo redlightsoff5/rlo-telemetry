@@ -7,7 +7,7 @@
    to the channel that caused it.
    ========================================================================== */
 
-import { scaleLinear, extent, padExtent, ticks } from "./engine.js";
+import { scaleLinear, extent, padExtent, ticks, TYPE } from "./engine.js";
 import { readable, alpha, dashFor } from "../format.js";
 
 /**
@@ -28,23 +28,43 @@ export function tracesSpec(opts) {
   const distance = opts.distance || [];
   const panels = opts.panels || [];
   const series = opts.series || [];
-  const totalWeight = panels.reduce((a, p) => a + (p.weight || 1), 0);
+  // Panels declare the height they want, in pixels, because a delta trace and
+  // a gear trace are not the same kind of signal and giving them equal space
+  // wastes the screen on one and starves the other. The numbers are treated as
+  // proportions when the chart is re-rendered at another size (an export), so
+  // the relationship survives even when the total does not.
+  const totalWeight = panels.reduce((a, panel) => a + (panel.h || 120), 0);
+  // Every panel's name sits in the gap ABOVE it, never on top of its data.
+  const LABEL_BAND = 17;
+  const GAP = 9;
 
   return {
-    height: (width) => Math.round(Math.min(Math.max(width * 0.82, 420), 900)),
+    height: () => Math.round(totalWeight + (LABEL_BAND + GAP) * panels.length + 46),
     tooltip: opts.tooltip,
     draw(g) {
-      g.setMargin({ top: 12, right: 14, bottom: 34, left: 52 });
-      const p = g.plot;
+      const yTickSamples = panels.flatMap((panel) => {
+        const values = panel.ticks || [0, 100];
+        return values.map((v) => (panel.format ? panel.format(v) : String(v)));
+      });
+      const p = g.reserve({
+        yTicks: yTickSamples.concat(["-0.00", "000"]),
+        xTicks: ["0000 m"],
+        xTitle: opts.xLabel || "Distancia de vuelta (m)",
+        top: 22,
+        right: 16,
+        left: 8,
+      });
       g.frame();
 
       const x = scaleLinear([distance[0] ?? 0, distance[distance.length - 1] ?? 1], [p.x0, p.x1]);
-      const gap = g.s(10);
-      const usable = p.h - gap * (panels.length - 1);
+      const band = g.s(LABEL_BAND);
+      const gap = g.s(GAP);
+      const usable = p.h - (band + gap) * panels.length;
       let top = p.y0;
       const layout = [];
       for (const panel of panels) {
-        const h = (usable * (panel.weight || 1)) / totalWeight;
+        const h = (usable * (panel.h || 120)) / totalWeight;
+        top += band;
         layout.push({ panel, top, bottom: top + h });
         top += h + gap;
       }
@@ -90,9 +110,9 @@ export function tracesSpec(opts) {
         }
         for (const t of tickValues) {
           const ty = y(t);
-          g.line(p.x0, ty, p.x1, ty, { color: g.t.grid, alpha: 0.5 });
-          g.text(panel.format ? panel.format(t) : String(Math.round(t)), p.x0 - g.s(6), ty, {
-            size: 9, mono: true, color: g.t.text3, align: "right",
+          g.line(p.x0, ty, p.x1, ty, { color: g.t.grid, alpha: 0.55 });
+          g.text(panel.format ? panel.format(t) : String(Math.round(t)), p.x0 - g.s(7), ty, {
+            size: TYPE.tick, mono: true, color: g.t.text2, align: "right",
           });
         }
 
@@ -101,16 +121,17 @@ export function tracesSpec(opts) {
           g.line(p.x0, zeroY, p.x1, zeroY, { color: g.t.text3, width: 1, alpha: 0.7 });
         }
 
-        // A plate behind the panel name so it stays readable when a trace runs
-        // underneath it.
-        g.font(9.5, 700);
-        const labelWidth = g.ctx.measureText(panel.label).width;
-        g.rect(p.x0 + g.s(3), y0 + g.s(2), labelWidth + g.s(8), g.s(15), {
-          fill: "rgba(12,14,18,0.78)", radius: g.s(3),
+        // The panel name lives in its own band above the data. It used to sit
+        // inside the plot on a translucent plate, which meant "Acelerador (%)"
+        // was permanently parked on top of the first corner of the lap.
+        g.text(panel.label, p.x0, y0 - g.s(5), {
+          size: TYPE.sub, weight: 700, color: g.t.text, baseline: "bottom",
         });
-        g.text(panel.label, p.x0 + g.s(7), y0 + g.s(9.5), {
-          size: 9.5, weight: 700, color: g.t.text2,
-        });
+        if (panel.note) {
+          g.text(panel.note, p.x1, y0 - g.s(5), {
+            size: TYPE.micro, weight: 600, color: g.t.text2, align: "right", baseline: "bottom",
+          });
+        }
 
         // Series
         const ctx = g.ctx;
@@ -145,21 +166,21 @@ export function tracesSpec(opts) {
         ctx.restore();
       }
 
-      // Corner labels along the bottom of the first panel.
+      // Corner and sector markers, in the top margin above every panel.
       for (const guide of guides) {
         const gx = x(guide.distance);
         if (gx < p.x0 || gx > p.x1) continue;
-        g.text(guide.label, gx, p.y0 - g.s(2), {
-          size: guide.kind === "sector" ? 9 : 8,
-          weight: guide.kind === "sector" ? 700 : 500,
-          color: guide.kind === "sector" ? g.t.text2 : g.t.text3,
+        g.text(guide.label, gx, p.y0 - g.s(LABEL_BAND) - g.s(3), {
+          size: guide.kind === "sector" ? TYPE.micro : TYPE.micro * 0.92,
+          weight: guide.kind === "sector" ? 700 : 600,
+          color: guide.kind === "sector" ? g.t.text : g.t.text2,
           align: "center", baseline: "bottom",
         });
       }
 
       // Shared X axis
       g.axisX(x, {
-        count: Math.max(3, Math.round(p.w / 90)),
+        count: Math.max(3, Math.round(p.w / 110)),
         format: (v) => `${Math.round(v)} m`,
         title: opts.xLabel || "Distancia de vuelta (m)",
         grid: false,
@@ -194,8 +215,6 @@ export function tracesSpec(opts) {
       for (let i = 0; i < distance.length; i += step) {
         g.hitColumn({ index: i }, x(distance[i]), Math.max(3, p.w / (distance.length / step) / 2));
       }
-
-      g.watermark({ placement: "margin", strength: 0.2 });
     },
   };
 }

@@ -21,7 +21,7 @@ export const SOCIAL_FORMATS = {
 };
 
 export const DATA_SOURCE = "Datos: FastF1 · timing oficial de F1";
-export const HANDLE = "@redlightsoff5";
+export const HANDLE = "@RedLightsOff5";
 
 /* ---------------- Download plumbing ---------------- */
 export function download(filename, blobOrUrl) {
@@ -171,7 +171,14 @@ export function brandFrame(canvas, opts) {
   y += Math.round(H * 0.022);
 
   const footerH = Math.round(H * (wide ? 0.075 : 0.062));
-  const plate = { x: pad, y, w: W - pad * 2, h: H - footerH - pad - y };
+  // The plate is normally everything between the title and the footer. A
+  // caller that knows its content is short can cap it: two rows of table
+  // floating in the middle of 900px of panel is worse than a small panel.
+  const available = H - footerH - pad - y;
+  const plate = {
+    x: pad, y, w: W - pad * 2,
+    h: opts.contentHeight ? Math.min(available, opts.contentHeight) : available,
+  };
 
   // Content plate
   ctx.save();
@@ -191,7 +198,11 @@ export function brandFrame(canvas, opts) {
   ctx.textAlign = "left";
   const footY = H - footerH / 2 - Math.round(pad * 0.15);
   ctx.fillText(opts.note || DATA_SOURCE, pad, footY);
+  // The handle is the identifier the image travels under, so it is the
+  // brightest thing in the footer.
   ctx.textAlign = "right";
+  ctx.font = `700 ${footSize}px ${t.font}`;
+  ctx.fillStyle = t.text;
   ctx.fillText(HANDLE, W - pad, footY);
 
   return { ctx, plate, t, W, H, wide, pad };
@@ -230,6 +241,58 @@ export function composeSocial(chart, opts) {
   ctx.clip();
   ctx.drawImage(chartCanvas, plate.x + inset, plate.y + inset);
   ctx.restore();
+
+  return canvas;
+}
+
+/**
+ * Two charts in one frame: a wide primary on the left, a companion on the
+ * right. This is what the telemetry comparison and the lift & coast map are
+ * FOR as a shared image — the traces answer "what happened" and the circuit
+ * answers "where", and neither is worth much alone.
+ *
+ * On the tall formats the two stack instead of sitting side by side, because a
+ * circuit squeezed into a third of 1080 px is a smudge.
+ *
+ * @param {Chart} main       the chart that gets the space
+ * @param {Chart} companion  the one that gets the corner
+ */
+export function composeSplit(main, companion, opts) {
+  const fmt = SOCIAL_FORMATS[opts.format] || SOCIAL_FORMATS["16:9"];
+  const pr = 1;
+  const canvas = createExportCanvas(fmt.w, fmt.h, pr);
+  const frame = brandFrame(canvas, { ...opts, pixelRatio: pr });
+  const { ctx, plate, W } = frame;
+
+  const inset = Math.round(W * 0.012);
+  const gap = Math.round(W * 0.012);
+  const wide = fmt.w / fmt.h > 1.3;
+  const inner = {
+    x: plate.x + inset, y: plate.y + inset,
+    w: plate.w - inset * 2, h: plate.h - inset * 2,
+  };
+
+  const boxes = wide
+    ? [
+      { x: inner.x, y: inner.y, w: Math.round(inner.w * 0.63) - gap, h: inner.h },
+      { x: inner.x + Math.round(inner.w * 0.63), y: inner.y, w: inner.w - Math.round(inner.w * 0.63), h: inner.h },
+    ]
+    : [
+      { x: inner.x, y: inner.y, w: inner.w, h: Math.round(inner.h * 0.62) - gap },
+      { x: inner.x, y: inner.y + Math.round(inner.h * 0.62), w: inner.w, h: inner.h - Math.round(inner.h * 0.62) },
+    ];
+
+  [[main, boxes[0]], [companion, boxes[1]]].forEach(([chart, box]) => {
+    if (!chart) return;
+    const rendered = chart.render(box.w, box.h, {
+      scale: fmt.scale, background: "#14171c", noBrand: true,
+    });
+    ctx.save();
+    roundRect(ctx, box.x, box.y, box.w, box.h, Math.round(W * 0.008));
+    ctx.clip();
+    ctx.drawImage(rendered, box.x, box.y);
+    ctx.restore();
+  });
 
   return canvas;
 }
