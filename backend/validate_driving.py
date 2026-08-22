@@ -23,7 +23,14 @@ import pandas as pd
 from core import load_session
 from metrics import (
     DRIVING_STATE,
+    FLAG_RED,
+    FLAG_SC,
+    FLAG_VSC,
+    FLAG_VSC_END,
+    FLAG_YELLOW,
     LIFT_AND_COAST,
+    lap_context,
+    lap_frame,
     derived_accelerations,
     driving_state,
     estimate_lift_and_coast,
@@ -110,6 +117,22 @@ def make_lap(coast_seconds, gap_throttle=45.0, gap_seconds=0.3, prior_throttle=1
 
 
 
+class FakeLaps:
+    """The smallest thing `lap_frame` will accept: one lap, with the columns
+    whose values decide a lift & coast exclusion."""
+
+    def __init__(self, track_status="1", pitin=False, pitout=False, deleted=False):
+        self.laps = pd.DataFrame({
+            "LapTime": [pd.Timedelta(seconds=85.0)],
+            "LapNumber": [30],
+            "Driver": ["XXX"],
+            "TrackStatus": [track_status],
+            "PitInTime": [pd.Timedelta(seconds=1) if pitin else pd.NaT],
+            "PitOutTime": [pd.Timedelta(seconds=1) if pitout else pd.NaT],
+            "Deleted": [deleted],
+        })
+
+
 def synthetic_checks():
     print("\n-- synthetic lift & coast ---------------------------------------")
 
@@ -168,7 +191,59 @@ def synthetic_checks():
           clean_res is not None and clean_res["count"] == 1 and not clean_res["excludedBy"],
           f"count={clean_res['count'] if clean_res else 'None'}")
 
-    # 7. Peak deceleration must describe a plateau, not a single sample.
+    # 7. Every neutralising track state, named and tested on its own.
+    #
+    # Asserting "neutral excludes" proves nothing about safety cars: `neutral`
+    # is a derived boolean, and the question is which raw track-status digits
+    # feed it. So each state goes in as the digit F1 actually publishes, runs
+    # through the real lap_frame derivation and the real lap_context, and comes
+    # out the far end of the detector.
+    STATES = [
+        (FLAG_SC, "safety car", "neutral"),
+        (FLAG_VSC, "VSC deployed", "neutral"),
+        (FLAG_VSC_END, "VSC ending", "neutral"),
+        (FLAG_RED, "red flag", "neutral"),
+        (FLAG_YELLOW, "yellow flag", "yellow"),
+        ("41", "SC during a green lap", "neutral"),
+        ("1", "all clear", None),
+    ]
+    print("     track status -> flag -> lift & coast")
+    for digit, name, expect in STATES:
+        frame = lap_frame(FakeLaps(track_status=digit))
+        row = frame.iloc[0]
+        ctx = lap_context(row)
+        raised = [k for k, v in ctx.items() if v]
+        if expect is None:
+            check(f"track status {digit!r} ({name}) raises no exclusion flag",
+                  not raised, f"raised {raised}")
+        else:
+            check(f"track status {digit!r} ({name}) sets {expect}",
+                  ctx.get(expect) is True, f"ctx={ctx}")
+        tel, _ = make_lap(coast_seconds=1.4)
+        res = estimate_lift_and_coast(tel, [], context=ctx)
+        if expect is None:
+            check(f"track status {digit!r} ({name}) still allows detection",
+                  res["count"] == 1, f"count={res['count']}")
+        else:
+            check(f"track status {digit!r} ({name}) blocks lift & coast",
+                  res["count"] == 0 and expect in res["excludedBy"],
+                  f"count={res['count']} excludedBy={res['excludedBy']}")
+        print(f"       {digit:>3} {name:<24} -> {(raised or ['-'])[0]:<9}"
+              f" -> {res['count']} event(s)")
+
+    # And the pit lane, from the columns FastF1 actually publishes.
+    for col, name in (("PitInTime", "pit entry"), ("PitOutTime", "pit exit")):
+        frame = lap_frame(FakeLaps(**{col.lower().replace("time", ""): True}))
+        ctx = lap_context(frame.iloc[0])
+        check(f"{name} sets the pit flag", ctx["pit"] is True, f"ctx={ctx}")
+        tel, _ = make_lap(coast_seconds=1.4)
+        res = estimate_lift_and_coast(tel, [], context=ctx)
+        check(f"{name} blocks lift & coast",
+              res["count"] == 0 and "pit" in res["excludedBy"],
+              f"count={res['count']} excludedBy={res['excludedBy']}")
+        print(f"       {col:<12} {name:<19} -> pit       -> {res['count']} event(s)")
+
+    # 8. Peak deceleration must describe a plateau, not a single sample.
     t = np.arange(0, 2, 0.129)
     spike = np.zeros_like(t)
     spike[5] = -6.0

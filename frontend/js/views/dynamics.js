@@ -86,9 +86,11 @@ async function loadBraking(slot, specOf, trackChart) {
     },
     peakDecel: {
       label: "Deceleración",
-      title: "Deceleración máxima",
-      axis: "Pico de deceleración (g)",
-      lede: "El pico de deceleración de la frenada, derivado de la velocidad.",
+      title: "Deceleración máxima sostenida",
+      axis: "Deceleración máxima sostenida (g)",
+      lede: "La deceleración más alta que la frenada mantuvo durante al menos 0,25 s, "
+        + "derivada de la velocidad. No es la muestra más profunda: a ~8 Hz una sola "
+        + "muestra puede estar varios g fuera.",
       format: (v) => `${v.toFixed(1)} g`,
       zeroBased: true,
       derived: true,
@@ -102,7 +104,7 @@ async function loadBraking(slot, specOf, trackChart) {
     methodology: {
       source: "Telemetría de velocidad y posición de la vuelta seleccionada de cada piloto (FastF1).",
       filtering: "Se busca el primer toque de freno que alimenta cada curva, cortando en un hueco real de acelerador para no confundirlo con la frenada de la curva anterior.",
-      calculation: "Distancia de frenada = metros entre el inicio de la frenada y la referencia de curva. Velocidad mínima = mínimo dentro de la ventana de la curva. Deceleración = pico de la derivada de la velocidad, expresado en g.",
+      calculation: "Distancia de frenada = metros entre el inicio de la frenada y la referencia de curva. Velocidad mínima = mínimo dentro de la ventana de la curva. Deceleración máxima sostenida = el nivel más profundo que la derivada de la velocidad mantiene durante al menos 0,25 s (máximo móvil sobre la ventana, y después el mínimo de ese), expresado en g. Un pico aislado de una muestra no produce ningún valor.",
       assumptions: "La referencia de curva es la que publica FastF1 para el circuito, igual para todos los pilotos.",
       limitations: "Valores derivados, no telemetría del equipo. Cuando la señal no permite calcular una métrica con fiabilidad no se muestra ningún valor: no se estima ni se rellena con cero.",
     },
