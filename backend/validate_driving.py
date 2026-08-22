@@ -28,6 +28,8 @@ from metrics import (
     driving_state,
     estimate_lift_and_coast,
     mini_sector_dominance,
+    peak_sustained_deceleration,
+    SUSTAINED_WINDOW_S,
     telemetry_quality,
 )
 
@@ -151,6 +153,35 @@ def synthetic_checks():
     check("a coast followed by braking 4 s later is NOT counted",
           res is not None and res["count"] == 0, f"count={res['count'] if res else 'None'}")
 
+
+    # 6. Context exclusions: a lift under any of these is not a decision.
+    for flag in ("pit", "neutral", "yellow", "deleted"):
+        tel, _ = make_lap(coast_seconds=1.4)
+        res = estimate_lift_and_coast(tel, [], context={flag: True})
+        check(f"a lap flagged {flag} yields no lift & coast",
+              res is not None and res["count"] == 0 and flag in (res.get("excludedBy") or []),
+              f"count={res['count'] if res else 'None'} excludedBy={res.get('excludedBy') if res else None}")
+    tel, _ = make_lap(coast_seconds=1.4)
+    clean_res = estimate_lift_and_coast(tel, [], context={"pit": False, "neutral": False,
+                                                          "yellow": False, "deleted": False})
+    check("a lap with no flags still detects normally",
+          clean_res is not None and clean_res["count"] == 1 and not clean_res["excludedBy"],
+          f"count={clean_res['count'] if clean_res else 'None'}")
+
+    # 7. Peak deceleration must describe a plateau, not a single sample.
+    t = np.arange(0, 2, 0.129)
+    spike = np.zeros_like(t)
+    spike[5] = -6.0
+    check("a lone -6 g sample is not a peak deceleration",
+          abs(peak_sustained_deceleration(spike, t)) < 1e-9,
+          f"got {peak_sustained_deceleration(spike, t)}")
+    run = np.zeros_like(t)
+    run[5:9] = [-5.1, -4.8, -4.6, -4.3]
+    held = peak_sustained_deceleration(run, t)
+    check("a real braking run reports the level it held",
+          held is not None and -5.0 < held < -4.0, f"got {held}")
+    check("the sustained window is documented",
+          abs(SUSTAINED_WINDOW_S - 0.25) < 1e-9, f"{SUSTAINED_WINDOW_S}s")
 
     # Where the thresholds actually bite, printed so the cut is on the record.
     boundary = []

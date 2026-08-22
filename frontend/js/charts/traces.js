@@ -50,7 +50,11 @@ export function tracesSpec(opts) {
         yTicks: yTickSamples.concat(["-0.00", "000"]),
         xTicks: ["0000 m"],
         xTitle: opts.xLabel || "Distancia de vuelta (m)",
-        top: 22,
+        // Corner and sector names are drawn a full label band above the first
+        // panel, so that band has to be bought before the plot rect is set —
+        // otherwise the top row is clipped by the edge of the canvas.
+        top: 8,
+        topLabels: LABEL_BAND + TYPE.micro * 1.6,
         right: 16,
         left: 8,
       });

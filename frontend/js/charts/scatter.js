@@ -7,7 +7,7 @@
    ========================================================================== */
 
 import { scaleLinear, extent, padExtent, ticks, TYPE } from "./engine.js";
-import { readable, readableText, alpha, markFor } from "../format.js";
+import { readable, alpha, markFor } from "../format.js";
 
 export function scatterSpec(opts) {
   const points = opts.points || [];
@@ -174,9 +174,12 @@ export function scatterSpec(opts) {
           if (lx < g.s(2) || lx + labelW > g.width - g.s(2)) continue;
           if (overlaps(box) && !active) continue;
           placed.push(box);
+          // The marker carries the identity colour; the name is ink. A team
+          // colour bright enough to be a livery is not automatically a colour
+          // you can read a word in, and the marker is right beside the label
+          // doing that job already.
           g.text(point.label, lx, ly, {
-            size: TYPE.sub, weight: 700, mono: true,
-            color: active ? g.t.text : readableText(point.color, g.t.bg),
+            size: TYPE.sub, weight: 700, mono: true, color: g.t.text,
           });
           break;
         }

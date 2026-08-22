@@ -49,6 +49,7 @@ from metrics import (
     fuel_correct_stint,
     driving_state,
     estimate_lift_and_coast,
+    lap_context,
     full_throttle_share,
     telemetry_quality,
     DRIVING_STATE,
@@ -1275,7 +1276,9 @@ def liftcoast():
                 continue
             quality = telemetry_quality(tel)
             state = driving_state(tel, basis=basis)
-            lc = estimate_lift_and_coast(tel, corners)
+            # The lap's own flags decide whether a lift on it can mean anything.
+            ctx_flags = lap_context(lap)
+            lc = estimate_lift_and_coast(tel, corners, context=ctx_flags)
             info = ctx["colors"].get(abbr, {})
             secs = td_to_seconds(lap.get("LapTime"))
             out.append({
@@ -1286,6 +1289,7 @@ def liftcoast():
                 "lap": clean(lap.get("LapNumber")),
                 "lapTime": secs_to_str(secs),
                 "quality": quality,
+                "lapContext": ctx_flags,
                 "state": state,
                 "liftCoast": lc,
             })
@@ -1300,7 +1304,7 @@ def liftcoast():
             "thresholds": {"drivingState": dict(DRIVING_STATE), "liftAndCoast": dict(LIFT_AND_COAST)},
             "methodology": {
                 "source": "Telemetría de acelerador, freno, velocidad y distancia de las vueltas seleccionadas (FastF1).",
-                "filtering": "Se descartan los canales que vienen inservibles (por ejemplo un acelerador plano): ese piloto queda fuera de esta métrica concreta, no del resto.",
+                "filtering": "Se descartan los canales que vienen inservibles (por ejemplo un acelerador plano): ese piloto queda fuera de esta métrica concreta, no del resto. Además se rechaza la vuelta entera si entra o sale de boxes, transcurre bajo SC/VSC o bandera amarilla, o ha sido anulada: en esos contextos el piloto levanta por orden, no por gestión.",
                 "calculation": (
                     "Un tramo cuenta como lift & coast estimado cuando: el piloto venía con el acelerador por encima del "
                     f"{LIFT_AND_COAST['prior_throttle_pct']:.0f} % en los {LIFT_AND_COAST['prior_lookback_m']:.0f} m previos; "

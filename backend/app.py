@@ -36,6 +36,7 @@ from flask import Flask, jsonify, request, send_from_directory
 from flask_cors import CORS
 
 from api_v2 import bp as api_v2_bp
+from metrics import peak_sustained_deceleration
 from core import (
     CACHE_DIR,
     COMPOUND_COLORS,
@@ -1542,8 +1543,13 @@ def braking():
             if brake_start is not None and brake_start < apex_i:
                 bp = round(float(cd - dist[brake_start]), 0)
                 entry = round(float(spd[brake_start]), 1)
-                dv = float(np.max(-along[brake_start:apex_i + 1]))
-                decel = round(dv, 2) if dv >= 0.5 else None
+                # The deepest deceleration HELD through the braking run, not
+                # the single deepest sample: at ~8 Hz one sample is an artefact
+                # away from being several g out.
+                sustained = peak_sustained_deceleration(
+                    along[brake_start:apex_i + 1], ch["t"][brake_start:apex_i + 1])
+                dv = -sustained if sustained is not None else None
+                decel = round(dv, 2) if dv is not None and dv >= 0.5 else None
             rows.append({
                 "brakePoint": bp, "entry": entry, "peakDecel": decel,
                 "apex": round(float(spd[apex_i]), 1), "latG": latg,

@@ -625,6 +625,46 @@ def derived_accelerations(tel: pd.DataFrame) -> dict | None:
     return {"aLong": a_long, "aLat": a_lat}
 
 
+# The window a deceleration has to be held for before it counts as a peak.
+# The public feed samples at roughly 8 Hz, so a single sample is one eighth of a
+# second of evidence — enough for a differentiation artefact, not enough for a
+# physical claim.
+SUSTAINED_WINDOW_S = 0.25
+
+
+def peak_sustained_deceleration(a_long, t, window_s: float = SUSTAINED_WINDOW_S):
+    """The deepest deceleration HELD for at least `window_s`, in g (negative).
+
+    Taking the single most negative sample of a differentiated 8 Hz speed trace
+    and calling it "peak deceleration" reports the noise floor as a physical
+    measurement: at that sample rate one bad pair of readings is worth several g.
+
+    So a value only counts if every sample within the window is at least that
+    deep — a rolling maximum over the window, then the minimum of that. An
+    isolated spike cannot produce a result, because the samples on either side
+    of it pull the window's maximum back up.
+
+    On ANT's 2026 Dutch FP1 lap this is the difference between reporting -5.14 g
+    (one sample) and -4.55 g (held for a quarter of a second). The second number
+    is the one a brake trace supports.
+    """
+    a = np.asarray(a_long, dtype=float)
+    tt = np.asarray(t, dtype=float)
+    if a.size < 2 or a.size != tt.size:
+        return None
+    best = None
+    j = 0
+    for i in range(a.size):
+        while tt[i] - tt[j] > window_s:
+            j += 1
+        if i <= j:
+            continue
+        held = float(np.nanmax(a[j:i + 1]))
+        if np.isfinite(held) and (best is None or held < best):
+            best = held
+    return best
+
+
 def resample_by_distance(tel: pd.DataFrame, grid_fraction: np.ndarray) -> dict | None:
     """Put one lap's channels on a shared normalised-distance grid.
 
@@ -862,7 +902,40 @@ def driving_state(tel: pd.DataFrame, basis: str = "time") -> dict | None:
     }
 
 
-def estimate_lift_and_coast(tel: pd.DataFrame, corners: list | None = None) -> dict | None:
+# A lap in any of these states cannot be read as an energy-management decision:
+# the driver is lifting because the pit lane, the flag or the stewards told him
+# to. Excluding the lap rather than the event is deliberate — the public feed
+# carries no per-sample flag, so the honest granularity is the whole lap.
+LIFT_COAST_EXCLUSIONS = ("pit", "neutral", "yellow", "deleted")
+
+
+def lap_context(lap_row) -> dict:
+    """The flags that decide whether a lap can carry a lift & coast reading."""
+    def flag(*names):
+        for n in names:
+            try:
+                v = lap_row.get(n)
+            except Exception:  # noqa: BLE001
+                v = None
+            if v is not None and not (isinstance(v, float) and math.isnan(v)):
+                if bool(v):
+                    return True
+        return False
+
+    return {
+        "pit": flag("isPit", "isPitIn", "isPitOut") or (
+            lap_row.get("PitInTime") is not None and pd.notna(lap_row.get("PitInTime"))
+        ) or (
+            lap_row.get("PitOutTime") is not None and pd.notna(lap_row.get("PitOutTime"))
+        ),
+        "neutral": flag("isNeutral"),
+        "yellow": flag("hasYellow"),
+        "deleted": flag("isDeleted", "Deleted"),
+    }
+
+
+def estimate_lift_and_coast(tel: pd.DataFrame, corners: list | None = None,
+                            context: dict | None = None) -> dict | None:
     """Coasting that looks like an energy-management lift, per braking zone.
 
     The public feed carries no "save fuel/energy" flag, so this cannot be
@@ -881,6 +954,18 @@ def estimate_lift_and_coast(tel: pd.DataFrame, corners: list | None = None) -> d
     if not (quality["throttle"] and quality["brake"] and quality["speed"]):
         return None
 
+    # A lap run behind a safety car, under yellow, in or out of the pits, or
+    # struck out by the stewards produces plenty of lifting that has nothing to
+    # do with saving energy. Rather than publish those as estimates, the lap is
+    # refused and says why.
+    excluded = [k for k in LIFT_COAST_EXCLUSIONS if (context or {}).get(k)]
+    if excluded:
+        return {
+            "events": [], "count": 0, "totalDistance": 0.0, "totalTime": 0.0,
+            "excludedBy": excluded,
+            "thresholds": dict(LIFT_AND_COAST),
+        }
+
     cfg = LIFT_AND_COAST
     t = tel["Time"].dt.total_seconds().to_numpy(dtype=float)
     d = tel["Distance"].to_numpy(dtype=float)
@@ -894,7 +979,7 @@ def estimate_lift_and_coast(tel: pd.DataFrame, corners: list | None = None) -> d
     onsets = [i for i in range(1, len(brk)) if brk[i] and not brk[i - 1]]
     if not onsets:
         return {"events": [], "totalDistance": 0.0, "totalTime": 0.0, "count": 0,
-                "thresholds": dict(cfg)}
+                "excludedBy": [], "thresholds": dict(cfg)}
 
     coasting = (~brk) & (thr <= DRIVING_STATE["coast_throttle_pct"])
     events = []
@@ -948,6 +1033,7 @@ def estimate_lift_and_coast(tel: pd.DataFrame, corners: list | None = None) -> d
         "count": len(events),
         "totalDistance": num(sum(e["coastDistance"] for e in events), 1),
         "totalTime": num(sum(e["coastTime"] for e in events), 2),
+        "excludedBy": [],
         "thresholds": dict(cfg),
     }
 
@@ -1025,8 +1111,10 @@ __all__ = [
     "lap_frame", "clean_laps", "dist_stats", "kde", "linear_slope", "lap_payload",
     "ideal_lap", "detect_stints", "fuel_coefficient", "fuel_correct_stint",
     "full_throttle_share", "resample_by_distance", "mini_sector_dominance",
-    "smooth", "derived_accelerations",
+    "smooth", "derived_accelerations", "peak_sustained_deceleration",
+    "SUSTAINED_WINDOW_S",
     "DRIVING_STATE", "LIFT_AND_COAST",
     "driving_state", "telemetry_quality", "estimate_lift_and_coast",
+    "lap_context", "LIFT_COAST_EXCLUSIONS",
     "team_aggregate", "order_by_results", "format_gap",
 ]

@@ -76,20 +76,50 @@ export function scaleLinear(domain, range) {
   return fn;
 }
 
-/** Human-friendly tick values covering [min, max]. */
-export function ticks(min, max, count = 6) {
+/**
+ * Human-friendly tick values covering [min, max].
+ *
+ * `count` is a REQUEST, not a promise. Callers derive it from the plot width,
+ * which says how many labels would fit — it says nothing about how many the
+ * data deserves. A 0–122 m axis given 17 slots does not want 17 gridlines; it
+ * wants one every 20 m. So the step is snapped to 1/2/5 x 10^n and then walked
+ * coarser until the result lands inside `maxCount`, which keeps every chart in
+ * the app in the four-to-eight range a reader can actually count.
+ */
+export function ticks(min, max, count = 6, { maxCount = 8, minCount = 3 } = {}) {
   if (!Number.isFinite(min) || !Number.isFinite(max)) return [];
   // Scales are sometimes reversed on purpose (a smaller delta means faster, so
   // it belongs on the right). Tick generation works on the ordered pair.
   if (min > max) [min, max] = [max, min];
   if (min === max) return [min];
-  const raw = (max - min) / Math.max(1, count);
-  const mag = Math.pow(10, Math.floor(Math.log10(raw)));
-  const norm = raw / mag;
-  const step = (norm >= 7 ? 10 : norm >= 3 ? 5 : norm >= 1.5 ? 2 : 1) * mag;
-  const out = [];
-  for (let t = Math.ceil(min / step) * step; t <= max + step * 1e-6; t += step) {
-    out.push(Math.round(t / step) * step);
+
+  const wanted = Math.min(Math.max(count, minCount), maxCount);
+  const build = (step) => {
+    const out = [];
+    for (let t = Math.ceil(min / step) * step; t <= max + step * 1e-6; t += step) {
+      out.push(Math.round(t / step) * step);
+    }
+    return out;
+  };
+  const niceStep = (target) => {
+    const raw = (max - min) / Math.max(1, target);
+    const mag = Math.pow(10, Math.floor(Math.log10(raw)));
+    const norm = raw / mag;
+    return (norm >= 7 ? 10 : norm >= 3 ? 5 : norm >= 1.5 ? 2 : 1) * mag;
+  };
+
+  let step = niceStep(wanted);
+  let out = build(step);
+  // Snapping to a nice step can still overshoot: walk up the 1-2-5 ladder
+  // until the count fits rather than drawing lines nobody asked for.
+  const LADDER = [1, 2, 5, 10];
+  let guard = 0;
+  while (out.length > maxCount && guard++ < 12) {
+    const mag = Math.pow(10, Math.floor(Math.log10(step)));
+    const norm = step / mag;
+    const next = LADDER.find((v) => v > norm + 1e-9);
+    step = (next ?? 10) * mag;
+    out = build(step);
   }
   return out;
 }
@@ -179,7 +209,12 @@ class Graphics {
     if (o.yTicks) left += this.measure(o.yTicks, TYPE.tick, 500, true) + gap;
 
     let right = this.s(o.right ?? 12);
+    // Each of these is ONE column: the band it needs is the width of its widest
+    // entry, never the width of all of them laid end to end. Passing a joined
+    // string here collapsed the plot to a sliver and stacked the axis labels on
+    // top of each other.
     if (o.valueText) right += this.measure(o.valueText, o.valueSize ?? TYPE.label, 650, true) + gap;
+    if (o.deltaText) right += this.measure(o.deltaText, TYPE.sub, 500, true) + gap;
     if (o.rightTicks) right += this.measure(o.rightTicks, TYPE.tick, 500, true) + gap;
     // The last tick on the X axis is centred on the plot's right edge, so half
     // of it hangs outside. Without room for that half, "100 %" comes out as
@@ -198,7 +233,12 @@ class Graphics {
     if (o.xTitle) bottom += titleBand(TYPE.axisTitle);
     if (o.xTicks) bottom += this.s(TYPE.tick) * 1.9;
 
-    this.margin = { top: this.s(o.top ?? 14), right, bottom, left };
+    // Labels that live above the plot — corner markers, sector names — are part
+    // of the chart's furniture and get their own band. Reserving it here rather
+    // than nudging a y-offset per chart is what stops the top row being clipped
+    // on a circuit whose first corner happens to sit near the start line.
+    const top = this.s(o.top ?? 14) + this.s(o.topLabels ?? 0);
+    this.margin = { top, right, bottom, left };
     // Remembered so axisX/axisY place their titles in the band reserved for
     // them, rather than somewhere inside the data.
     this._bands = {
@@ -206,6 +246,8 @@ class Graphics {
       xTitleY: this.height - padBottom - markBand
         - (o.xSubTitle ? this.s(TYPE.micro) * 1.7 : 0),
       xSubY: this.height - padBottom - markBand,
+      // Where a chart may draw above the plot without being cut off.
+      topLabelY: this.s(o.top ?? 14),
     };
     return this.plot;
   }

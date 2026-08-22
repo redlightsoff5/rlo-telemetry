@@ -34,15 +34,21 @@ export function rankingSpec(opts) {
 
       const p = g.reserve({
         left: 14,
-        gutterText: rows.map((r) => r.label),
+        // The team-mate glyph sits between the label and the plot, so it is
+        // part of what the gutter has to hold — otherwise it lands on the last
+        // letter of a three-character driver code.
+        gutterText: rows.map((r) => r.label + (r.styleIndex ? " ▲" : "")),
         gutterSize: TYPE.label,
-        valueText: [
-          rows.map((r) => fmt(r.value)).join("  "),
-          showDelta ? rows.map((r) => (Number.isFinite(r.delta) ? opts.deltaFormat(r.delta) : "")).join("  ") : "",
-          ...rows.map((r) => r.emptyLabel).filter(Boolean),
-        ].filter(Boolean),
+        // One column's width is its widest entry. Joining every row's value
+        // into a single string made the band as wide as the whole dataset and
+        // left the bars a few pixels of plot to live in.
+        valueText: rows.map((r) => fmt(r.value)).concat(
+          rows.map((r) => r.emptyLabel).filter(Boolean)),
+        deltaText: showDelta
+          ? rows.map((r) => (Number.isFinite(r.delta) ? opts.deltaFormat(r.delta) : ""))
+          : null,
         right: 14,
-        xTicks: ["000.0"],
+        xTicks: [fmt(rows.reduce((a, r) => (Number.isFinite(r.value) && r.value > a ? r.value : a), 0)) || "000.0"],
         xTitle: opts.axisLabel,
         top: 12,
       });
@@ -86,12 +92,19 @@ export function rankingSpec(opts) {
         }
         const color = readable(row.color);
         const active = g.active && g.active.id === row.id;
+      // A zero-length bar is not a bar. When the quantity is genuinely zero —
+        // a driver with no detected events — the row still reports its value,
+        // but drawing a rectangle for it would put a mark on the chart that
+        // says "some" where the data says "none".
+        const isZero = Math.abs(row.value) <= (opts.zeroEpsilon ?? 0);
         const w = Math.max(2, x(row.value) - p.x0);
-        g.rect(p.x0, y + g.s(3), w, h, {
-          fill: alpha(color, active ? 0.95 : 0.72),
-          stroke: alpha("#ffffff", active ? 0.4 : 0.16),
-          radius: 2,
-        });
+        if (!isZero) {
+          g.rect(p.x0, y + g.s(3), w, h, {
+            fill: alpha(color, active ? 0.95 : 0.72),
+            stroke: alpha("#ffffff", active ? 0.4 : 0.16),
+            radius: 2,
+          });
+        }
         g.hitRect(row, p.x0 - gutterPx, y, p.w + gutterPx + g.margin.right, barH);
 
         g.text(row.label, p.x0 - gutterPx + g.s(12), y + barH / 2, {

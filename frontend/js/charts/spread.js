@@ -77,9 +77,12 @@ export function spreadSpec(opts) {
 
       const p = g.reserve({
         left: 16,
-        gutterText,
+        gutterText: gutterText.map((t) => `${t}  `),
         gutterSize: TYPE.label,
-        valueText: showDelta ? [valueText.join("  ")] : valueText,
+        valueText: rows.map((r) => r.value).filter(Boolean),
+        deltaText: showDelta
+          ? rows.map((r) => (r.delta != null ? opts.deltaFormat(r.delta) : ""))
+          : null,
         right: 14,
         xTicks: tickValues.map((v) => (opts.format ? opts.format(v) : String(v))),
         xTitle: opts.valueLabel,
