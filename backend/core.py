@@ -303,9 +303,42 @@ _PAYLOAD_CACHE: "OrderedDict[str, tuple]" = OrderedDict()
 _PAYLOAD_CACHE_MAX = 96
 _PAYLOAD_TTL = 30 * 60
 
+# How long a cached session that may still be gaining data is trusted before the
+# next request re-loads it. A session that has just run gets fuller as F1
+# publishes it, and the whole point is that the app follows that without anybody
+# restarting the server.
+_PROVISIONAL_TTL = int(os.environ.get("RLO_SESSION_PROVISIONAL_TTL", "300"))
+
 
 def _cache_key(year, rnd, code) -> str:
     return f"{year}|{rnd}|{str(code).upper()}"
+
+
+def _layers(state: dict) -> str:
+    """Compact rendering of a layer set for the log: 'laps+telemetry', or '-'."""
+    on = [k for k, v in (state or {}).items() if v]
+    return "+".join(on) if on else "-"
+
+
+def _layer_loaded(session, layer: str) -> bool:
+    """Did this layer actually arrive?
+
+    FastF1 does not raise when a session's data is not published yet: it logs a
+    warning, returns, and leaves the accessor to raise later. So the only honest
+    way to know what a Session holds is to reach for it.
+    """
+    try:
+        if layer == "laps":
+            return session.laps is not None and len(session.laps) > 0
+        if layer == "telemetry":
+            return session.car_data is not None and len(session.car_data) > 0
+        if layer == "weather":
+            return session.weather_data is not None
+        if layer == "messages":
+            return session.race_control_messages is not None
+    except Exception:  # noqa: BLE001 - any failure to reach it means it is not there
+        return False
+    return False
 
 
 def load_session(year: int, rnd: int, code: str, *, laps=True, telemetry=False,
@@ -314,36 +347,76 @@ def load_session(year: int, rnd: int, code: str, *, laps=True, telemetry=False,
 
     Re-uses an already-loaded session when it holds at least as much data as the
     caller needs, otherwise loads the missing parts. Returns the Session object.
+
+    Two rules keep a half-published session from poisoning the cache:
+
+    * what gets recorded is what actually LOADED, never what was requested. A
+      session asked for with ``laps=True`` whose laps were not published yet is
+      cached as having no laps, so the next request re-loads instead of serving
+      an object that raises the moment anything touches ``session.laps``;
+    * a session recent enough to still be gaining data is cached on a short
+      lease. Once it expires the next request goes back to FastF1 by itself.
+
+    Between them, a session moves from "not published yet" to "available" on its
+    own, without the server being restarted.
     """
     key = _cache_key(year, rnd, code)
     with _session_lock:
         hit = _SESSION_CACHE.get(key)
         if hit is not None:
-            have = hit["loaded"]
+            age = time.time() - hit["ts"]
+            expired = hit.get("provisional") and age > _PROVISIONAL_TTL
+            have = {} if expired else hit["loaded"]
             need = {"laps": laps, "telemetry": telemetry, "weather": weather, "messages": messages}
-            if all(have.get(k) or not v for k, v in need.items()):
+            if not expired and all(have.get(k) or not v for k, v in need.items()):
                 _SESSION_CACHE.move_to_end(key)
+                log.info("session %s HIT (age %.0fs) layers=%s", key, age, _layers(have))
                 return hit["session"]
+            log.info(
+                "session %s %s (age %.0fs) have=%s need=%s",
+                key,
+                "STALE, provisional lease of %ds expired" % _PROVISIONAL_TTL if expired else "UPGRADE",
+                age, _layers(have), _layers(need),
+            )
             # Need more than we have: load the union so we never downgrade.
             laps = laps or have.get("laps", False)
             telemetry = telemetry or have.get("telemetry", False)
             weather = weather or have.get("weather", False)
             messages = messages or have.get("messages", False)
-            session = hit["session"]
+            # A stale provisional entry is re-fetched from scratch: re-loading
+            # into the same Session object would keep whatever partial frames it
+            # already holds.
+            session = fastf1.get_session(year, rnd, code) if expired else hit["session"]
         else:
+            log.info("session %s MISS", key)
             session = fastf1.get_session(year, rnd, code)
 
-        session.load(laps=laps or telemetry, telemetry=telemetry,
+        want_laps = laps or telemetry
+        session.load(laps=want_laps, telemetry=telemetry,
                      weather=weather, messages=messages)
+
+        requested = {"laps": want_laps, "telemetry": telemetry,
+                     "weather": weather, "messages": messages}
+        loaded = {k: (v and _layer_loaded(session, k)) for k, v in requested.items()}
+        provisional = session_is_provisional(session)
         _SESSION_CACHE[key] = {
             "session": session,
-            "loaded": {"laps": laps or telemetry, "telemetry": telemetry,
-                       "weather": weather, "messages": messages},
+            "loaded": loaded,
             "ts": time.time(),
+            "provisional": provisional,
         }
         _SESSION_CACHE.move_to_end(key)
         while len(_SESSION_CACHE) > _SESSION_CACHE_MAX:
             _SESSION_CACHE.popitem(last=False)
+        # The layers listed here are the ones that ANSWERED, not the ones asked
+        # for. A request logged with `asked=laps` and `got=-` is a session whose
+        # data F1 has not published yet, and it is the line to look for when an
+        # analysis comes back empty.
+        log.info(
+            "session %s LOADED asked=%s got=%s provisional=%s%s",
+            key, _layers(requested), _layers(loaded), provisional,
+            " lease=%ds" % _PROVISIONAL_TTL if provisional else "",
+        )
         return session
 
 
