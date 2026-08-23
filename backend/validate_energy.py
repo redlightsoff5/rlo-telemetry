@@ -171,10 +171,10 @@ def solve(car, params=PARAMS, baseline=None, noise_kw=60.0):
     dyn = E.longitudinal_balance(sig, params)
     mguk = E.estimate_mguk_power(dyn, params, REG)
     store = E.estimate_energy_store_state(dyn, mguk, ES_WINDOW_MJ)
-    state, info, expected = E.classify_energy_states(sig, dyn, mguk, noise_kw, baseline)
-    totals = E.state_totals(state, dyn, mguk)
+    state, info, expected, clip_prob = E.classify_energy_states(sig, dyn, mguk, noise_kw, baseline)
+    totals = E.state_totals(state, dyn, mguk, store.step_mj)
     return dict(sig=sig, dyn=dyn, mguk=mguk, store=store, state=state,
-                totals=totals, info=info, expected=expected)
+                totals=totals, info=info, expected=expected, clip_prob=clip_prob)
 
 
 def share(totals, name):
@@ -285,10 +285,17 @@ def _synthetic_checks():
     note("D partial throttle", f"{share(r['totals'], 'PARTIAL_THROTTLE_REGEN'):.0f}%")
 
     # --- E. Superclipping: full throttle, high speed, and still charging.
-    #        A car that is decelerating at full throttle on a straight can only
-    #        be doing that because something is taking power out of the wheels.
+    #
+    #        The deceleration has to be bigger than DRAG ALONE would produce, or
+    #        the lap is not superclipping and the detector is right to say so.
+    #        At 300 km/h the aerodynamic drag on this car is about 364 kW, which
+    #        is already 5.4 m/s^2 of deceleration on its own — so the original
+    #        version of this case, built at 4.5 m/s^2, described a car being
+    #        PUSHED along, not one being harvested from. It only passed while the
+    #        detector rested on the model's own residual instead of on something
+    #        observable.
     car = (LapBuilder(300.0).run(2.0, 100.0, False, 0.0)
-           .run(3.0, 100.0, False, -4.5).frame())
+           .run(3.0, 100.0, False, -9.5).frame())
     r = solve(car)
     check("E · superclipping is detected at full throttle while charging",
           share(r["totals"], "SUPERCLIPPING") > 20,
@@ -495,7 +502,7 @@ def physical_checks(session, ctx, drivers, label):
         dyn = E.longitudinal_balance(sig, params)
         mguk = E.estimate_mguk_power(dyn, params, reg)
         noise = cal.noise_floor_kw if cal else E.ENERGY_THRESHOLDS["clipping_min_deficit_kw"]
-        model_state, _, _ = E.classify_energy_states(sig, dyn, mguk, noise, base)
+        model_state, _, _, _ = E.classify_energy_states(sig, dyn, mguk, noise, base)
 
         thr_m = dyn.throttle_mid
         brk_m = dyn.brake_mid
@@ -558,31 +565,38 @@ def physical_checks(session, ctx, drivers, label):
 # 3. Calibration report and cross-validation
 # --------------------------------------------------------------------------- #
 def calibration_report(ctx, label):
-    print(f"\n-- calibration · {label} -----------------------------------------")
-    note("calibrado en", ctx.calibration_session or "—")
+    print("\n-- calibration · %s -----------------------------------------" % label)
+    note("identificado sobre", ctx.calibration_session or "—")
     note("densidad del aire", f"{ctx.base_params.rho:.4f} kg/m³ ({ctx.rho_source})")
     note("masa asumida", f"{ctx.base_params.mass_kg:.0f} kg + {ctx.base_params.fuel_kg:.0f} kg comb.")
+    note("familias de PU", " · ".join(f"{k} eta={v:.2f}" for k, v in sorted(ctx.families.items())))
     if not ctx.calibrations:
         check("a calibration was produced", False, "ninguna")
         return
     for team, cal in sorted(ctx.calibrations.items()):
         per = " ".join(f"{k} {v:.2f}" for k, v in sorted(cal.per_driver.items()))
+        gap = f"{cal.teammate_gap * 100:.0f} %" if cal.teammate_gap is not None else "—"
+        floor = f"{cal.fit_score * 100:.1f} %" if cal.fit_score is not None else "—"
         note(f"{team[:22]:<22}",
-             f"área ef. {cal.cda_eff:.3f} m² [{cal.cda_low:.2f}–{cal.cda_high:.2f}] · "
-             f"por coche {per or '—'} · umbral ruido {cal.noise_floor_kw:.0f} kW")
-        note("", f"residual ajuste {cal.residual_mj:.3f} MJ · "
-                 f"validación {cal.holdout_residual_mj if cal.holdout_residual_mj is not None else float('nan'):.3f} MJ · "
-                 f"identificado {'sí' if cal.identified else 'NO'}")
+             f"área ef. {cal.cda_eff:.3f} [{cal.cda_low:.2f}–{cal.cda_high:.2f}] m² · "
+             f"residual {floor} · desacuerdo {gap} · {cal.status}")
+        note("", f"por coche {per or '—'} · umbral ruido {cal.noise_floor_kw:.0f} kW")
         check(f"{team} · the effective area is physically plausible",
               0.5 < cal.cda_eff < 2.6, f"{cal.cda_eff:.3f} m²")
-        if cal.identified and cal.holdout_residual_mj is not None and cal.residual_mj is not None:
-            # A parameter that only closes the laps it saw has been memorised,
-            # not identified — and `calibrate_team` now says so itself. So the
-            # check is that the verdict is honest: anything it CALLS identified
-            # has to generalise.
-            check(f"{team} · a calibration called identified generalises to held-out laps",
-                  cal.holdout_residual_mj <= max(0.6, cal.residual_mj * 2.5) + 1e-9,
-                  f"ajuste {cal.residual_mj:.3f} vs validación {cal.holdout_residual_mj:.3f} MJ")
+        # The grade has to follow the evidence, in both directions: a
+        # calibration is only called IDENTIFIED if every test it claims to have
+        # passed actually passed.
+        if cal.status == "IDENTIFIED":
+            check(f"{team} · an IDENTIFIED fit really is tight",
+                  (cal.fit_score is not None and cal.fit_score <= E.FIT_SCORE_GOOD
+                   and cal.bracket_width is not None
+                   and cal.bracket_width / cal.cda_eff <= E.FIT_WIDTH_IDENTIFIED
+                   and (cal.teammate_gap or 0.0) <= E.TEAMMATE_AGREEMENT_LIMIT),
+                  f"residual {cal.fit_score} ancho {cal.bracket_width} gap {cal.teammate_gap}")
+        if cal.teammate_gap is not None:
+            check(f"{team} · a large teammate gap is never called IDENTIFIED",
+                  not (cal.teammate_gap > E.TEAMMATE_AGREEMENT_LIMIT and cal.identified),
+                  f"gap {cal.teammate_gap:.2f} identified {cal.identified}")
 
 
 def sensitivity_report(session, ctx, drivers, label):

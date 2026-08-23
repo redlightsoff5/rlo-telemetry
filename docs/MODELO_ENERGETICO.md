@@ -1,5 +1,13 @@
 # Modelo energético 2026 — metodología, validación e incertidumbre
 
+> **Este documento describe la fase 1.** La calibración cambió por completo en la
+> fase 2 —identificación sobre vueltas rápidas de clasificación en vez de cierre
+> energético sobre vueltas de carrera, parámetros por familia de unidad de
+> potencia, y una puerta de confianza que retiene el SoC absoluto—. Las cifras de
+> las secciones C, F y G de más abajo son las de la fase 1 y **ya no son las que
+> produce el código**. Para el estado actual y la recomendación de publicación:
+> [VALIDACION_FASE2.md](VALIDACION_FASE2.md).
+
 Informe de precisión del modelo que estima la gestión energética de un F1 de
 2026 a partir de telemetría pública. Escrito para que alguien que no confía en
 él pueda comprobarlo.

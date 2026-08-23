@@ -77,7 +77,13 @@ import numpy as np
 import pandas as pd
 
 from core import num
-from metrics import DRIVING_STATE, LIFT_AND_COAST, telemetry_quality
+from metrics import (
+    DRIVING_STATE,
+    LIFT_AND_COAST,
+    driving_state,
+    estimate_lift_and_coast,
+    telemetry_quality,
+)
 from regulatory_energy import (
     NOMINAL_TYRE_MASS_KG,
     get_energy_regulation,
@@ -207,6 +213,10 @@ ENERGY_THRESHOLDS = {
     "max_gap_s": 0.75,
     # A lap needs this many usable samples before anything is estimated.
     "min_samples": 60,
+    # The most longitudinal acceleration a Formula 1 car produces, in g. Above
+    # this the interval is not a car accelerating, it is the speed channel
+    # catching up after a latched sample — see `Dynamics.physical`.
+    "max_tractive_g": 2.0,
     # Peaks have to be HELD, the same rule the braking analysis already uses.
     "peak_window_s": 0.25,
 }
@@ -426,6 +436,7 @@ class Dynamics:
     gear_mid: np.ndarray
     gear_change: np.ndarray
     curvature_mid: np.ndarray
+    physical: np.ndarray     # intervals whose implied acceleration a car could produce
     e_kinetic: np.ndarray    # J
     e_aero: np.ndarray
     e_rolling: np.ndarray
@@ -473,6 +484,23 @@ def longitudinal_balance(sig: LapSignals, p: VehicleParams) -> Dynamics:
     safe_dt = np.where(dt > 0, dt, np.nan)
     p_wheel = e_wheel / safe_dt / 1000.0
 
+    # Which intervals describe a car, and which describe the telemetry.
+    #
+    # The speed channel latches: it holds a value while rpm keeps climbing, then
+    # jumps to catch up. That produces single intervals implying 15 m/s^2 at
+    # 200 km/h — 1.5 g, which no Formula 1 car does at that speed — and the
+    # model then reports power the regulation forbids, on every lap, at every
+    # drag area. It is a floor of about 0.02 MJ per lap that has nothing to do
+    # with the parameter being fitted, and while it was in the shortfall the
+    # identification could not see past it.
+    #
+    # These intervals stay in the ENERGY accounting, because a latch under-reads
+    # and then over-reads and the pair very nearly cancels. What they are kept
+    # out of is the question "could the power unit have supplied this instant",
+    # which is meaningless when the instant is an artefact.
+    accel = np.divide(v2 - v1, safe_dt, out=np.zeros_like(v1), where=np.isfinite(safe_dt))
+    physical = np.abs(accel) <= ENERGY_THRESHOLDS["max_tractive_g"] * G
+
     # Driveline losses point the right way in both directions: pushing the car
     # costs more at the crank than arrives at the wheel, and braking through the
     # driveline delivers less to the crank than the wheel gave up.
@@ -486,6 +514,7 @@ def longitudinal_balance(sig: LapSignals, p: VehicleParams) -> Dynamics:
         gear_mid=np.maximum(sig.gear[:-1], sig.gear[1:]),
         gear_change=sig.gear[:-1] != sig.gear[1:],
         curvature_mid=0.5 * (sig.curvature[:-1] + sig.curvature[1:]),
+        physical=physical,
         e_kinetic=e_kin, e_aero=e_aero, e_rolling=e_roll, e_gradient=e_grade,
         e_wheel=e_wheel, p_wheel_kw=p_wheel, p_crank_kw=p_crank, usable=usable)
 
@@ -612,7 +641,7 @@ def estimate_mguk_power(dyn: Dynamics, p: VehicleParams, reg: EnergyRegulation,
     # respect C5.2.7 and C5.2.8 exactly.
     p_dc = np.clip(p_dc, regen_dc, deploy_dc)
 
-    ok = dyn.usable & np.isfinite(shortfall)
+    ok = dyn.usable & dyn.physical & np.isfinite(shortfall)
     residual_mj = float(np.sum(shortfall[ok] * dyn.dt[ok]) / 1000.0)
 
     return MgukEstimate(p_mech_kw=p_k_mech, p_mech_clamped_kw=clamped, p_dc_kw=p_dc,
@@ -636,11 +665,27 @@ class StoreState:
     deployed_mj: float
     recovered_mj: float
     feasible: bool
+    recharge_excess_mj: float = 0.0
+    # The per-interval energy AFTER the per-lap recharge cap of C5.2.10 has been
+    # applied. Every consumer reads this rather than re-deriving it from the
+    # power trace, because the cap is cumulative and cannot be seen from one
+    # interval — and a breakdown built from the uncapped power stopped adding up
+    # to a capped total by exactly the energy the regulation refused.
+    step_mj: np.ndarray | None = None
     reason: str = ""
 
 
+def _recharge_cap(reg: EnergyRegulation) -> float | None:
+    """The most a lap may recharge under ANY determination the FIA could make."""
+    lim = reg.limits.get("recharge_per_lap")
+    if lim is None:
+        return None
+    return lim.value if lim.known else lim.high
+
+
 def estimate_energy_store_state(dyn: Dynamics, mguk: MgukEstimate,
-                                window_mj: float = ES_WINDOW_MJ) -> StoreState:
+                                window_mj: float = ES_WINDOW_MJ,
+                                recharge_cap_mj: float | None = None) -> StoreState:
     """Where the Energy Store sat through the lap, in the 4 MJ window of C5.2.9.
 
     With the sign convention of this module,
@@ -672,6 +717,36 @@ def estimate_energy_store_state(dyn: Dynamics, mguk: MgukEstimate,
     p_dc = np.nan_to_num(mguk.p_dc_kw, nan=0.0)
     step_mj = p_dc * dt / 1000.0            # positive = discharge
 
+    # Article C5.2.10 caps recharge per lap, and it is a CUMULATIVE limit — so
+    # unlike every other constraint in this model it cannot be applied sample by
+    # sample. Once the lap's allowance is spent the MGU-K may not take any more,
+    # whatever the braking event offers.
+    #
+    # The cap used is the highest the regulation permits under any FIA
+    # determination, because the value applied to a given Competition is not
+    # public. Exceeding THAT is not a strategy choice, it is impossible — so
+    # when the model asks for more, the excess is recorded and held against the
+    # confidence grade rather than quietly published as recovered energy. NOR's
+    # Hungary race lap wanted 8.78 MJ, and that was the calibration being wrong,
+    # not the car being clever.
+    excess = 0.0
+    if recharge_cap_mj is not None and recharge_cap_mj > 0:
+        harvested = 0.0
+        for k in range(step_mj.size):
+            if step_mj[k] >= 0:
+                continue
+            take = -step_mj[k]
+            room = recharge_cap_mj - harvested
+            if room <= 0:
+                excess += take
+                step_mj[k] = 0.0
+            elif take > room:
+                excess += take - room
+                step_mj[k] = -room
+                harvested = recharge_cap_mj
+            else:
+                harvested += take
+
     cumulative = np.concatenate(([0.0], -np.cumsum(step_mj)))
     lo, hi = float(np.min(cumulative)), float(np.max(cumulative))
     span = hi - lo
@@ -684,6 +759,7 @@ def estimate_energy_store_state(dyn: Dynamics, mguk: MgukEstimate,
             energy_mj=None, delta_mj=cumulative, e0_mj=None,
             e0_low_mj=None, e0_high_mj=None, absolute=False, span_mj=span,
             deployed_mj=deployed, recovered_mj=recovered, feasible=False,
+            recharge_excess_mj=excess, step_mj=step_mj,
             reason=(f"El recorrido energético reconstruido ({span:.2f} MJ) no cabe en la "
                     f"ventana de {window_mj:.1f} MJ del artículo C5.2.9. El modelo no "
                     "puede describir esta vuelta y no publica un SoC."))
@@ -700,6 +776,7 @@ def estimate_energy_store_state(dyn: Dynamics, mguk: MgukEstimate,
         energy_mj=e0 + cumulative, delta_mj=cumulative, e0_mj=e0,
         e0_low_mj=e0_low, e0_high_mj=e0_high, absolute=absolute, span_mj=span,
         deployed_mj=deployed, recovered_mj=recovered, feasible=True,
+        recharge_excess_mj=excess, step_mj=step_mj,
         reason="" if absolute else
         (f"El nivel absoluto no queda determinado: cualquier arranque entre "
          f"{e0_low:.2f} y {e0_high:.2f} MJ satisface las restricciones. "
@@ -842,8 +919,27 @@ def classify_energy_states(sig: LapSignals, dyn: Dynamics, mguk: MgukEstimate,
         return out
 
     # --- 1. Superclipping: charging at full throttle, on a straight, fast.
+    #
+    # And, crucially, the car has to be VISIBLY losing more speed than drag can
+    # account for. Without that last condition the state rests entirely on the
+    # model's own residual — and the residual is negative wherever the ICE
+    # estimate is too high, which is a property of the engine map rather than of
+    # the car. Measured against an adjudicator that never sees the estimate,
+    # superclipping detected without it ran at 5 % precision: 76 false positives
+    # against 4 real ones on a single Zandvoort session.
+    #
+    # The extra test is an observation, not a model output: at full throttle on
+    # a straight, a car shedding more energy than aerodynamic drag, rolling
+    # resistance and gradient explain has something taking power out of its
+    # wheels, and the only candidate is the MGU-K.
+    safe_dt = np.where(dyn.dt > 0, dyn.dt, np.nan)
+    resist_kw = (dyn.e_aero + dyn.e_rolling + dyn.e_gradient) / safe_dt / 1000.0
+    kinetic_kw = dyn.e_kinetic / safe_dt / 1000.0
+    unexplained_kw = np.nan_to_num(-kinetic_kw - resist_kw, nan=0.0)
+
     superclip_raw = (regen & (thr >= th["superclip_throttle_pct"]) & ~brake
                      & (p_dc < -th["superclip_min_regen_kw"])
+                     & (unexplained_kw > th["superclip_min_regen_kw"])
                      & (v_kmh >= th["superclip_min_speed_kmh"])
                      & (curv <= th["superclip_max_curvature"]))
     superclip = sustained(superclip_raw, th["superclip_min_duration_s"])
@@ -888,6 +984,22 @@ def classify_energy_states(sig: LapSignals, dyn: Dynamics, mguk: MgukEstimate,
     clipping = sustained(clip_raw, th["clipping_min_duration_s"])
     state[clipping] = "CLIPPING"
 
+    # How sure the classifier is, per interval, and not merely whether it fired.
+    #
+    # A boolean hides the thing a reader most needs: whether a deficit cleared
+    # the threshold by a hair or by a mile. The probability is a logistic in the
+    # deficit measured in units of the model's own noise floor, so it answers
+    # "how many noise floors below its own baseline is this car deploying" —
+    # which is the question the threshold was a crude yes/no answer to, and it
+    # moves smoothly when the noise floor moves.
+    margin = np.zeros(n)
+    ok = np.isfinite(deficit) & (threshold > 0)
+    margin[ok] = (deficit[ok] - threshold) / max(threshold, 1e-6)
+    clip_probability = np.where(
+        free | clipping, 1.0 / (1.0 + np.exp(-2.2 * margin)), 0.0)
+    clip_probability = np.where(excused, 0.0, clip_probability)
+    clip_probability = np.where(thr >= th["superclip_throttle_pct"], clip_probability, 0.0)
+
     free = state == "UNKNOWN"
     # --- 7. Regulatory taper: the ceiling itself is reduced here, by speed.
     m = free & deploy & (ceiling < MAX_ERSK_DC_KW - 1.0)
@@ -905,10 +1017,11 @@ def classify_energy_states(sig: LapSignals, dyn: Dynamics, mguk: MgukEstimate,
         "taperOnsetKmh": num(taper_onset_kmh("normal"), 1),
         "baseline": baseline.to_json() if (baseline is not None and baseline.usable) else None,
     }
-    return state, info, np.asarray(expected, dtype=float)
+    return state, info, np.asarray(expected, dtype=float), clip_probability
 
 
-def state_totals(state: np.ndarray, dyn: Dynamics, mguk: MgukEstimate) -> dict:
+def state_totals(state: np.ndarray, dyn: Dynamics, mguk: MgukEstimate,
+                 step_mj: np.ndarray | None = None) -> dict:
     """Time, distance, energy and power, per state. The bookkeeping.
 
     Each state carries BOTH directions separately — ``deployMj`` and
@@ -929,7 +1042,8 @@ def state_totals(state: np.ndarray, dyn: Dynamics, mguk: MgukEstimate) -> dict:
     dt = np.where(dyn.usable, dyn.dt, 0.0)
     dd = np.where(dyn.usable, dyn.dd, 0.0)
     p_dc = np.nan_to_num(mguk.p_dc_kw, nan=0.0)
-    step_mj = p_dc * dt / 1000.0
+    if step_mj is None:
+        step_mj = p_dc * dt / 1000.0
     total_t = float(np.sum(dt))
     total_d = float(np.sum(dd))
     for name in STATE_ORDER:
@@ -1069,7 +1183,7 @@ def solve_lap(sig: LapSignals, p: VehicleParams, reg: EnergyRegulation,
     dyn = longitudinal_balance(sig, p)
     mguk = estimate_mguk_power(dyn, p, reg)
     window = reg.value("es_window", ES_WINDOW_MJ)
-    store = estimate_energy_store_state(dyn, mguk, window)
+    store = estimate_energy_store_state(dyn, mguk, window, _recharge_cap(reg))
     if not store.feasible:
         return {"deployedMj": store.deployed_mj, "recoveredMj": store.recovered_mj,
                 "socSpanPct": None, "feasible": False}
@@ -1164,6 +1278,13 @@ def grade_confidence(sig: LapSignals, dyn: Dynamics, mguk: MgukEstimate,
         elif rel > 0.18:
             reasons.append(f"Incertidumbre del despliegue ±{rel * 100:.0f} %.")
 
+    if store.recharge_excess_mj > 0.01:
+        score -= 1
+        reasons.append(
+            f"El modelo pide recuperar {store.recharge_excess_mj:.2f} MJ por encima del "
+            "maximo que permite el articulo C5.2.10: la calibracion de este equipo no "
+            "describe bien este coche.")
+
     if calibration is not None and not calibration.identified:
         score -= 1
         reasons.append("El area resistiva de este equipo no queda identificada: "
@@ -1216,7 +1337,128 @@ CALIBRATION_LAPS_MAX = 8
 # clipping is looked for in the first place.
 NOISE_FLOOR_SPEED_KMH = 280.0
 
+# How the drag area is identified, and why it is a crossing rather than a
+# threshold.
+#
+# Two shares of the lap's gross electrical energy move in opposite directions
+# as the area grows: the energy the power unit cannot legally supply rises, and
+# the charging the model has to invent at full throttle while accelerating
+# falls. Measured on a real Zandvoort qualifying lap they look like this:
+#
+#     cda    unsupplyable    invented
+#     0.60       0.37 %       4.85 %
+#     1.00       1.17 %       1.14 %      <- they cross here
+#     1.40       5.75 %       0.23 %
+#
+# The first version of this fit demanded both stay under 1 %, which is BELOW
+# where they cross — so no area satisfied both, every bisection ran to its
+# bound, and every team came back NOT_IDENTIFIED for a reason that was about
+# the threshold rather than about the car.
+#
+# The crossing is the answer. The worse of the two shares is minimised, which
+# is a well-posed one-dimensional problem because one curve rises and the other
+# falls, so their maximum is V-shaped with a single bottom. The VALUE at the
+# bottom is then a diagnostic in its own right: a lap the model cannot describe
+# at ANY area has a high floor, and that is a different failure from a lap whose
+# area is merely imprecise.
+FIT_SCORE_GOOD = 0.02      # best achievable share, for an identified fit
+FIT_SCORE_USABLE = 0.05    # ... and for a weakly identified one
+# The interval is where the score stays within this multiple of its minimum.
+FIT_INTERVAL_FACTOR = 2.0
+FIT_WIDTH_IDENTIFIED = 0.20    # interval width, as a fraction of the area
+FIT_WIDTH_USABLE = 0.40
 
+# Beyond this relative gap the two cars of one team are not describing the same
+# object. It is a statement about cars, not about fitting: two chassis of one
+# team at one event are the same aerodynamic package, so a 15 % disagreement is
+# the parameter absorbing something that is not drag.
+TEAMMATE_AGREEMENT_LIMIT = 0.15
+
+# The thermal-efficiency grid searched per power-unit family, and how hard the
+# search is pulled back towards the prior.
+#
+# Left free, this number does not stay still: the same Mercedes family comes out
+# at 0.54 on Zandvoort qualifying, 0.42 at Spa and 0.44 in Hungary. A power unit
+# does not change its efficiency by a quarter between circuits — what is moving
+# is the circuit-specific error in everything else, and the efficiency is the
+# softest parameter available to absorb it. So the search is REGULARISED: a
+# value far from the prior has to earn its distance, and how far it ends up
+# moving is reported as evidence of how weakly it is identified rather than
+# taken at face value.
+ETA_THERMAL_GRID = (0.42, 0.44, 0.46, 0.48, 0.50, 0.52, 0.54)
+ETA_THERMAL_PRIOR = 0.48
+ETA_THERMAL_PENALTY = 0.9   # per unit of |eta - prior|, in score units
+
+
+# --------------------------------------------------------------------------- #
+# Power-unit families
+#
+# Two teams that buy the same power unit share an engine, and therefore share
+# whatever thermal efficiency the ICE model is standing in for — but they do NOT
+# share a chassis, so their drag areas are unrelated. Splitting the parameters
+# that way is what lets four Mercedes-powered teams constrain one number
+# together while each keeps its own aero.
+#
+# This table is not in the regulations. It is the published supply arrangement
+# for the 2026 season, and it is here rather than inline so that it is one
+# obvious thing to correct when a team changes supplier.
+# --------------------------------------------------------------------------- #
+PU_FAMILY = {
+    "mercedes": "Mercedes",
+    "mclaren": "Mercedes",
+    "williams": "Mercedes",
+    "alpine": "Mercedes",
+    "ferrari": "Ferrari",
+    "haas f1 team": "Ferrari",
+    "haas": "Ferrari",
+    "cadillac": "Ferrari",
+    "red bull racing": "Red Bull Ford",
+    "racing bulls": "Red Bull Ford",
+    "rb": "Red Bull Ford",
+    "aston martin": "Honda",
+    "audi": "Audi",
+}
+
+
+def pu_family(team: str | None) -> str:
+    return PU_FAMILY.get(str(team or "").strip().lower(), "desconocida")
+
+
+# --------------------------------------------------------------------------- #
+# Calibration
+#
+# WHAT CHANGED, AND WHY
+# ---------------------
+# The first version fitted the drag area by requiring a lap to CLOSE
+# energetically, and took its laps from a race. Both halves of that were wrong.
+#
+# A race lap is not an identification dataset. It is driven in traffic, under
+# tyre management, with lifts and part-throttle saving that have nothing to do
+# with the car's drag — and the closure requirement then satisfies itself by
+# inflating the drag until the arithmetic works. At the 2026 Hungarian GP that
+# produced areas of 1.4 to 2.0 m2, which is not a Formula 1 car.
+#
+# So calibration now runs on PUSH laps — qualifying first, then sprint
+# qualifying, then a representative practice lap — and it does not use closure
+# at all, because a push lap does not close: the driver arrives with a charged
+# store and empties it.
+#
+# What identifies the area on a push lap is a BRACKET between two physical
+# statements, neither of which needs the lap to balance:
+#
+#   too high  the dynamics demands more propulsion than the ICE and the MGU-K
+#             may legally produce between them. Nothing on the car can supply
+#             it, so the area is too big.
+#   too low   the model has to invent charging at full throttle while the car
+#             is ACCELERATING to explain the trace. Superclipping is real, but
+#             it happens at the end of a straight with the car slowing; a car
+#             that is gaining speed at full throttle is not harvesting.
+#
+# Both quantities are monotone in the area, so each side is a bisection, and
+# what comes out is an interval rather than a point. The midpoint is the
+# estimate; the WIDTH of the interval is the honest identifiability, and it is
+# published rather than collapsed.
+# --------------------------------------------------------------------------- #
 @dataclass
 class Calibration:
     cda_eff: float
@@ -1227,9 +1469,16 @@ class Calibration:
     drivers: list
     per_driver: dict
     basis: str
+    source_session: str = ""
+    eta_thermal: float = 0.48
+    pu_family: str = ""
+    bracket_width: float | None = None
+    fit_score: float | None = None
+    teammate_gap: float | None = None
     residual_mj: float | None = None
     holdout_residual_mj: float | None = None
     identified: bool = True
+    status: str = "IDENTIFIED"
     note: str = ""
 
     def to_json(self) -> dict:
@@ -1239,7 +1488,12 @@ class Calibration:
             "noiseFloorKw": num(self.noise_floor_kw, 1),
             "lapsUsed": self.laps_used, "drivers": list(self.drivers),
             "perDriver": {k: num(v, 3) for k, v in self.per_driver.items()},
-            "basis": self.basis, "identified": self.identified,
+            "basis": self.basis, "sourceSession": self.source_session,
+            "etaThermal": num(self.eta_thermal, 3), "puFamily": self.pu_family,
+            "bracketWidth": num(self.bracket_width, 3),
+            "fitScore": num(self.fit_score, 4),
+            "teammateGap": num(self.teammate_gap, 4),
+            "identified": self.identified, "status": self.status,
             "residualMj": num(self.residual_mj, 3),
             "holdoutResidualMj": num(self.holdout_residual_mj, 3),
             "note": self.note,
@@ -1247,7 +1501,13 @@ class Calibration:
 
 
 def _net_mj(sig: LapSignals, p: VehicleParams, reg: EnergyRegulation) -> float | None:
-    """Deployed minus recovered over one lap, in MJ. Zero is a lap that closes."""
+    """Deployed minus recovered over one lap, in MJ. Zero is a lap that closes.
+
+    Kept because closure is still the right test on a RACE lap, where the store
+    has to come back to where it started or the car does not finish. It is no
+    longer what fits the parameter — it is one of the things the fit is scored
+    against, out of sample.
+    """
     dyn = longitudinal_balance(sig, p)
     mguk = estimate_mguk_power(dyn, p, reg)
     dt = np.where(dyn.usable, dyn.dt, 0.0)
@@ -1255,125 +1515,249 @@ def _net_mj(sig: LapSignals, p: VehicleParams, reg: EnergyRegulation) -> float |
     return float(np.sum(step))
 
 
-def _fit_cda(signals: list, base: VehicleParams, reg: EnergyRegulation,
-             target_net_mj: float = 0.0) -> float | None:
-    """Bisect the effective area until the median lap closes on ``target_net_mj``.
+def _feasibility(sig: LapSignals, p: VehicleParams, reg: EnergyRegulation) -> tuple:
+    """The two shares the bracket is built from, for one lap at one drag area.
 
-    The net is monotonically increasing in the area — more drag means more
-    energy demanded means more deployment — so a bisection is the whole
-    algorithm. Twenty-four steps take it well below the precision the answer
-    deserves.
+    Returns ``(shortfall_share, phantom_regen_share)``. Both are fractions of
+    the lap's gross electrical energy, so they are comparable between a
+    Zandvoort qualifying lap and a Monza one.
+    """
+    dyn = longitudinal_balance(sig, p)
+    mguk = estimate_mguk_power(dyn, p, reg)
+    dt = np.where(dyn.usable, dyn.dt, 0.0)
+    p_dc = np.nan_to_num(mguk.p_dc_kw, nan=0.0)
+    gross = float(np.sum(np.abs(p_dc) * dt) / 1000.0)
+    if gross <= 0:
+        return 1.0, 1.0
+
+    shortfall = mguk.residual_mj / gross
+
+    # Charging at full throttle while GAINING speed. Superclipping is charging
+    # at full throttle too, but with the car slowing at the end of a straight —
+    # so the acceleration sign is what separates a real phenomenon from the
+    # model papering over a drag area that is too small.
+    gaining = np.diff(sig.v) > 0.15
+    phantom = (gaining & (dyn.throttle_mid >= ENERGY_THRESHOLDS["superclip_throttle_pct"])
+               & ~dyn.brake_mid & (p_dc < -ENERGY_THRESHOLDS["regen_kw"]))
+    phantom_mj = float(np.sum(np.abs(p_dc[phantom]) * dt[phantom]) / 1000.0)
+    return shortfall, phantom_mj / gross
+
+
+def _fit_score(signals: list, base: VehicleParams, reg: EnergyRegulation,
+               cda: float) -> float:
+    """The worse of the two feasibility shares at one drag area.
+
+    Taking the maximum rather than the sum is deliberate: an area is only
+    defensible if BOTH statements hold, so the binding one is the one that
+    should decide. Summing would let a very good score on one side pay for a
+    bad one on the other, which is exactly the trade the fit must not make.
+    """
+    params = base.replace(cda_m2=cda)
+    pairs = [_feasibility(s, params, reg) for s in signals]
+    if not pairs:
+        return 1.0
+    shortfall = float(np.median([p[0] for p in pairs]))
+    phantom = float(np.median([p[1] for p in pairs]))
+    return max(shortfall, phantom)
+
+
+def fit_cda_bracket(signals: list, base: VehicleParams,
+                    reg: EnergyRegulation) -> tuple:
+    """Identify the drag area, and say how well it is identified.
+
+    Returns ``(cda, low, high, score)``. ``cda`` is where the two feasibility
+    curves cross, found by golden-section search because their maximum is
+    V-shaped. ``low`` and ``high`` bound the areas whose score stays within
+    ``FIT_INTERVAL_FACTOR`` of the best, which is a measured confidence interval
+    rather than an assumed tolerance. ``score`` is the best achievable value:
+    if it is high, no area describes these laps and the area is the wrong thing
+    to be arguing about.
     """
     if not signals:
-        return None
+        return None, None, None, None
+
     lo, hi = CDA_BOUNDS
-
-    def median_net(cda):
-        vals = [_net_mj(s, base.replace(cda_m2=cda), reg) for s in signals]
-        vals = [v for v in vals if v is not None and np.isfinite(v)]
-        return float(np.median(vals)) if vals else None
-
-    lo_net, hi_net = median_net(lo), median_net(hi)
-    if lo_net is None or hi_net is None:
-        return None
-    # The target has to be bracketed, otherwise the answer is a bound and
-    # reporting the bound as a fit would be pretending.
-    if lo_net > target_net_mj or hi_net < target_net_mj:
-        return None
-    for _ in range(24):
-        mid = 0.5 * (lo + hi)
-        net = median_net(mid)
-        if net is None:
-            return None
-        if net > target_net_mj:
-            hi = mid
+    invphi = (math.sqrt(5.0) - 1.0) / 2.0
+    a, b = lo, hi
+    c, d = b - invphi * (b - a), a + invphi * (b - a)
+    fc, fd = _fit_score(signals, base, reg, c), _fit_score(signals, base, reg, d)
+    for _ in range(26):
+        if fc < fd:
+            b, d, fd = d, c, fc
+            c = b - invphi * (b - a)
+            fc = _fit_score(signals, base, reg, c)
         else:
-            lo = mid
-    return 0.5 * (lo + hi)
+            a, c, fc = c, d, fd
+            d = a + invphi * (b - a)
+            fd = _fit_score(signals, base, reg, d)
+    cda = 0.5 * (a + b)
+    score = _fit_score(signals, base, reg, cda)
+
+    # Walk outwards to where the score has degraded by the interval factor.
+    limit = max(score * FIT_INTERVAL_FACTOR, 1e-6)
+
+    def edge(direction):
+        near, far = cda, (CDA_BOUNDS[1] if direction > 0 else CDA_BOUNDS[0])
+        if _fit_score(signals, base, reg, far) <= limit:
+            return far
+        for _ in range(18):
+            mid = 0.5 * (near + far)
+            if _fit_score(signals, base, reg, mid) <= limit:
+                near = mid
+            else:
+                far = mid
+        return near
+
+    return cda, edge(-1), edge(+1), score
 
 
 def calibrate_team(signals_by_driver: dict, base: VehicleParams,
-                   reg: EnergyRegulation, basis: str) -> Calibration:
-    """Fit the effective area for one team, and measure how well it is identified.
+                   reg: EnergyRegulation, basis: str,
+                   source_session: str = "", family: str = "") -> Calibration:
+    """Fit one team's effective area on push laps, and grade how well it is fitted.
 
-    Each car is fitted on its own first — not because the per-car number is
-    wanted, but because the spread between them is the honest uncertainty on the
-    pooled one. The pooled fit is what the model then runs on.
-
-    Cross-validation is real here: the fit uses the odd laps and the residual is
-    reported on the even ones, so "the model closes the lap" is never a
-    statement about the laps it was tuned on.
+    The pooled fit is the answer. Each car is also fitted alone, but only so the
+    gap between them can be measured: two chassis of one team at one event are
+    the same aerodynamic package, so a large gap is the parameter absorbing
+    driving style rather than describing a car. Past
+    ``TEAMMATE_AGREEMENT_LIMIT`` the calibration is downgraded rather than the
+    optimiser being allowed to keep the difference.
     """
-    per_driver = {}
-    for abbr, sigs in signals_by_driver.items():
-        fitted = _fit_cda(sigs[:CALIBRATION_LAPS_MAX], base, reg)
-        if fitted is not None:
-            per_driver[abbr] = fitted
-
-    pooled_sigs = [s for sigs in signals_by_driver.values() for s in sigs[:CALIBRATION_LAPS_MAX]]
+    pooled = [s for sigs in signals_by_driver.values() for s in sigs[:CALIBRATION_LAPS_MAX]]
     drivers = sorted(signals_by_driver)
-
-    if not pooled_sigs or not per_driver:
+    if not pooled:
         return Calibration(
             cda_eff=base.cda_m2, cda_low=base.cda_m2 * 0.8, cda_high=base.cda_m2 * 1.2,
             noise_floor_kw=ENERGY_THRESHOLDS["clipping_min_deficit_kw"],
             laps_used=0, drivers=drivers, per_driver={}, basis=basis,
-            identified=False,
-            note="No hay vueltas que cierren energeticamente para calibrar: se usa el "
-                 "area resistiva por defecto y la confianza baja en consecuencia.")
+            source_session=source_session, eta_thermal=base.eta_thermal,
+            pu_family=family, identified=False, status="NOT_IDENTIFIED",
+            note="No hay vueltas rapidas utilizables para identificar el area resistiva.")
 
-    train = pooled_sigs[0::2] or pooled_sigs
-    test = pooled_sigs[1::2]
-    fitted = _fit_cda(train, base, reg) or float(np.median(list(per_driver.values())))
+    fitted, low, high, score = fit_cda_bracket(pooled, base, reg)
+    per_driver = {}
+    for abbr, sigs in signals_by_driver.items():
+        d_cda, _, _, _ = fit_cda_bracket(sigs[:CALIBRATION_LAPS_MAX], base, reg)
+        if d_cda is not None:
+            per_driver[abbr] = d_cda
 
+    if fitted is None:
+        return Calibration(
+            cda_eff=base.cda_m2, cda_low=CDA_BOUNDS[0], cda_high=CDA_BOUNDS[1],
+            noise_floor_kw=ENERGY_THRESHOLDS["clipping_min_deficit_kw"] * 2,
+            laps_used=len(pooled), drivers=drivers, per_driver=per_driver,
+            basis=basis, source_session=source_session,
+            eta_thermal=base.eta_thermal, pu_family=family,
+            identified=False, status="NOT_IDENTIFIED",
+            note="La busqueda no converge: ninguna area resistiva describe estas vueltas.")
+
+    width = abs(high - low)
+    rel_width = width / fitted if fitted > 0 else 1.0
     values = list(per_driver.values())
-    spread = (max(values) - min(values)) if len(values) > 1 else fitted * 0.20
-    low, high = fitted - spread / 2.0, fitted + spread / 2.0
+    gap = ((max(values) - min(values)) / fitted) if len(values) > 1 and fitted > 0 else None
 
-    # The spread, expressed as the power it is worth on a straight. This is the
-    # number the clipping detector uses as its floor.
+    # The noise floor for clipping detection: the interval width, and the
+    # teammate gap, expressed as the power they are worth on a straight.
     v = NOISE_FLOOR_SPEED_KMH / 3.6
+    spread = max(width, (gap or 0.0) * fitted)
     noise_kw = 0.5 * base.rho * spread * v ** 3 / 1000.0
 
-    fitted_params = base.replace(cda_m2=fitted)
-    resid = [abs(_net_mj(s, fitted_params, reg) or 0.0) for s in train]
-    hold = [abs(_net_mj(s, fitted_params, reg) or 0.0) for s in test]
-
-    fit_resid = float(np.median(resid)) if resid else None
-    hold_resid = float(np.median(hold)) if hold else None
-
-    # Two ways a calibration can fail to be identified, and both have to be
-    # checked. The cars of one team can disagree, which says the parameter is
-    # absorbing driving style. Or the fit can close the laps it saw and not the
-    # ones it did not, which says it has memorised them. Only the first was
-    # checked at first, and the 2026 Hungarian GP is where that showed: Aston
-    # Martin's two cars agreed to within 3 % and the held-out laps closed five
-    # times worse than the fitted ones.
-    agrees = len(values) > 1 and spread < fitted * 0.30
-    generalises = (hold_resid is None or fit_resid is None
-                   or hold_resid <= max(0.6, fit_resid * 2.5))
-    identified = agrees and generalises
-
     reasons = []
-    if not agrees:
+    if score > FIT_SCORE_USABLE:
+        status = "NOT_IDENTIFIED"
         reasons.append(
-            f"Los coches del mismo equipo piden areas resistivas distintas "
-            f"({min(values):.2f} vs {max(values):.2f} m2).")
-    if not generalises:
+            f"Ninguna area describe estas vueltas: el mejor resultado deja el "
+            f"{score * 100:.1f} % de la energia sin explicar.")
+    elif rel_width > FIT_WIDTH_USABLE:
+        # An interval half as wide as the value itself is not a measurement of
+        # anything. The identifiability matrix graded this case NOT_IDENTIFIED
+        # while this function called it WEAKLY_IDENTIFIED, which meant the same
+        # parameter had two different verdicts in the same report.
+        status = "NOT_IDENTIFIED"
+        reasons.append(f"El intervalo compatible es mas ancho que el propio valor: "
+                       f"{low:.2f}-{high:.2f} m2 ({rel_width * 100:.0f} %).")
+    elif score > FIT_SCORE_GOOD:
+        status = "WEAKLY_IDENTIFIED"
+        reasons.append(f"Ajuste flojo: residual minimo {score * 100:.1f} %, "
+                       f"intervalo {low:.2f}-{high:.2f} m2.")
+    elif rel_width > FIT_WIDTH_IDENTIFIED:
+        status = "WEAKLY_IDENTIFIED"
+        reasons.append(f"El intervalo compatible es ancho: {low:.2f}-{high:.2f} m2 "
+                       f"({rel_width * 100:.0f} % del valor).")
+    else:
+        status = "IDENTIFIED"
+
+    if gap is not None and gap > TEAMMATE_AGREEMENT_LIMIT:
+        status = "NOT_IDENTIFIED" if status == "NOT_IDENTIFIED" else "WEAKLY_IDENTIFIED"
         reasons.append(
-            f"El ajuste cierra las vueltas que vio ({fit_resid:.2f} MJ) y no las que "
-            f"no vio ({hold_resid:.2f} MJ).")
-    note = "" if identified else (" ".join(reasons) + " El parametro absorbe estilo de "
-                                  "conduccion y error del mapa del ICE, asi que NO es un "
-                                  "area aerodinamica: es lo que hace cerrar la vuelta.")
+            f"Los dos coches del equipo piden areas distintas "
+            f"({min(values):.2f} vs {max(values):.2f} m2, {gap * 100:.0f} %).")
+
+    note = "" if not reasons else (" ".join(reasons) + " El parametro absorbe estilo de "
+                                   "conduccion y error del mapa del ICE, asi que NO es un "
+                                   "area aerodinamica.")
 
     return Calibration(
-        cda_eff=fitted, cda_low=max(CDA_BOUNDS[0], low), cda_high=min(CDA_BOUNDS[1], high),
+        cda_eff=fitted,
+        cda_low=max(CDA_BOUNDS[0], low), cda_high=min(CDA_BOUNDS[1], high),
         noise_floor_kw=max(ENERGY_THRESHOLDS["clipping_min_deficit_kw"], noise_kw),
-        laps_used=len(pooled_sigs), drivers=drivers, per_driver=per_driver,
-        basis=basis,
-        residual_mj=fit_resid, holdout_residual_mj=hold_resid,
-        identified=identified, note=note)
+        laps_used=len(pooled), drivers=drivers, per_driver=per_driver,
+        basis=basis, source_session=source_session,
+        eta_thermal=base.eta_thermal, pu_family=family,
+        bracket_width=width, fit_score=score, teammate_gap=gap,
+        identified=(status == "IDENTIFIED"), status=status, note=note)
+
+
+def fit_pu_family(teams: dict, base: VehicleParams, reg: EnergyRegulation,
+                  basis: str, source_session: str, family: str) -> tuple:
+    """One thermal efficiency for a power-unit family, areas per team.
+
+    Two teams that buy the same engine share whatever the thermal efficiency is
+    standing in for, and do not share a chassis. So the efficiency is searched
+    once across the family and scored by how well it lets EVERY customer team be
+    described: the value that leaves each of them with a low feasibility floor
+    and a narrow interval is the one consistent with all of them at once. This
+    is the only place in the model where two different cars constrain a common
+    number, and it is why a single-team family cannot do it — Audi is alone on
+    its engine, so its efficiency stays at the prior and the calibration says so
+    rather than searching a grid that would only move the confounding around.
+
+    Returns ``(eta, {team: Calibration})``.
+    """
+    if len(teams) < 2:
+        eta = base.eta_thermal
+        params = base.replace(eta_thermal=eta)
+        cals = {t: calibrate_team(sigs, params, reg, basis, source_session, family)
+                for t, sigs in teams.items()}
+        for c in cals.values():
+            c.note = (c.note + " Familia de un solo equipo: la eficiencia termica no se "
+                      "puede separar del area y se deja en el prior.").strip()
+        return eta, cals
+
+    best = None
+    for eta in ETA_THERMAL_GRID:
+        params = base.replace(eta_thermal=eta)
+        cals = {t: calibrate_team(sigs, params, reg, basis, source_session, family)
+                for t, sigs in teams.items()}
+        usable = [c for c in cals.values() if c.fit_score is not None and c.cda_eff > 0]
+        if not usable:
+            continue
+        # How well this efficiency describes the family. The floor says whether
+        # the laps can be described at all; the width says how precisely; the
+        # teammate gap says whether what came out is a car.
+        score = float(np.mean([c.fit_score for c in usable]))
+        score += 0.25 * float(np.mean([c.bracket_width / c.cda_eff for c in usable]))
+        score += 0.25 * float(np.mean([(c.teammate_gap or 0.0) for c in usable]))
+        score += ETA_THERMAL_PENALTY * abs(eta - ETA_THERMAL_PRIOR)
+        if best is None or score < best[0]:
+            best = (score, eta, cals)
+
+    if best is None:
+        eta = base.eta_thermal
+        params = base.replace(eta_thermal=eta)
+        return eta, {t: calibrate_team(sigs, params, reg, basis, source_session, family)
+                     for t, sigs in teams.items()}
+    return best[1], best[2]
 
 
 # --------------------------------------------------------------------------- #
@@ -1755,7 +2139,7 @@ def analyse_lap(car: pd.DataFrame, position: pd.DataFrame | None,
     dyn = longitudinal_balance(sig, params)
     mguk = estimate_mguk_power(dyn, params, reg)
     window = reg.value("es_window", ES_WINDOW_MJ)
-    store = estimate_energy_store_state(dyn, mguk, window)
+    store = estimate_energy_store_state(dyn, mguk, window, _recharge_cap(reg))
 
     cda_frac = None
     if calibration is not None and calibration.cda_eff > 0:
@@ -1783,9 +2167,32 @@ def analyse_lap(car: pd.DataFrame, position: pd.DataFrame | None,
             "suficiente confianza. " + payload["reason"])
         return payload
 
-    state, state_info, expected_kw = classify_energy_states(
+    state, state_info, expected_kw, clip_prob = classify_energy_states(
         sig, dyn, mguk, noise_floor, baseline)
-    totals = state_totals(state, dyn, mguk)
+
+    # Confidence gating.
+    #
+    # A grade is only worth having if it changes what gets published. LOW means
+    # the model cannot defend WHERE inside the 4 MJ window the store sat — so at
+    # LOW the absolute level is withheld and only the RELATIVE trace survives.
+    # It is not shown faintly, or with a wider band, or with a caveat next to
+    # it: it is not shown. A percentage that reaches a reader is a percentage
+    # that gets quoted without whatever was written beside it.
+    gated = confidence["level"] == "LOW"
+    # Withholding the absolute level means withholding EVERY absolute number
+    # derived from it, and the first version of this gate did not. It cleared
+    # the start and the end and left `energy_mj` in place whenever the store had
+    # already declared itself non-absolute — so the minimum, and the whole
+    # percentage trace, went out anyway. A gate with a hole in it is worse than
+    # no gate, because it reads like one.
+    if gated or not store.absolute:
+        store.absolute = False
+        store.energy_mj = None
+    if gated:
+        store.reason = (
+            "Confianza baja: no se publica el nivel absoluto del ES, solo su "
+            "evolucion relativa dentro de la vuelta. " + (store.reason or "")).strip()
+    totals = state_totals(state, dyn, mguk, store.step_mj)
     balance = energy_balance(store, totals, window)
     residual = model_residual(sig, dyn, mguk, params)
 
@@ -1800,14 +2207,23 @@ def analyse_lap(car: pd.DataFrame, position: pd.DataFrame | None,
         "balance": balance,
         "residual": residual,
         "sensitivity": band,
+        "gated": gated,
         "soc": {
             "absolute": store.absolute,
-            "startMj": num(store.e0_mj, 3),
-            "startPct": num(store.e0_mj / window * 100 if store.e0_mj is not None else None, 1),
+            "startMj": num(store.e0_mj if store.absolute else None, 3),
+            "startPct": num(store.e0_mj / window * 100
+                            if (store.absolute and store.e0_mj is not None) else None, 1),
             "minMj": num(float(np.min(store.energy_mj)) if store.energy_mj is not None else None, 3),
             "minPct": num(float(np.min(store.energy_mj)) / window * 100
                           if store.energy_mj is not None else None, 1),
-            "endMj": balance["endMj"], "endPct": balance["endPct"],
+            # The deepest point of the RELATIVE trace, which survives the gate
+            # because it says how far the store fell during the lap without
+            # claiming where it fell from.
+            "minDeltaPct": num(float(np.min(store.delta_mj)) / window * 100, 1),
+            "endMj": balance["endMj"] if store.absolute else None,
+            "endPct": balance["endPct"] if store.absolute else None,
+            "deltaMj": num(float(store.delta_mj[-1]), 3),
+            "deltaPct": num(float(store.delta_mj[-1]) / window * 100, 1),
             "spanMj": num(store.span_mj, 3),
             "spanPct": num(store.span_mj / window * 100, 1),
             "e0LowMj": num(store.e0_low_mj, 3), "e0HighMj": num(store.e0_high_mj, 3),
@@ -1833,10 +2249,21 @@ def analyse_lap(car: pd.DataFrame, position: pd.DataFrame | None,
             "peakKw": num(sustained_peak_kw(p_dc, dyn.dt, -1), 1),
             "limitLow": num(reg.limits["recharge_per_lap"].low, 2),
             "limitHigh": num(reg.limits["recharge_per_lap"].high, 2),
+            "excessMj": num(store.recharge_excess_mj, 3),
             "withinLimit": bool(store.recovered_mj
                                 <= (reg.limits["recharge_per_lap"].high or 1e9) + 1e-6),
         },
-        "clipping": _clip_summary(totals["CLIPPING"], total_t, state_info),
+        "clipping": {
+            **_clip_summary(totals["CLIPPING"], total_t, state_info),
+            # Time-weighted mean over the intervals where clipping is even
+            # possible, so it is "how clipped was this lap" rather than "how
+            # much of the lap was flagged".
+            "meanProbability": num(float(
+                np.sum(clip_prob * dt_ok) / max(float(np.sum(dt_ok[clip_prob > 0])), 1e-9))
+                if (clip_prob > 0).any() else 0.0, 3),
+            "secondsAbove50pct": num(float(np.sum(dt_ok[clip_prob >= 0.5])), 2),
+            "secondsAbove80pct": num(float(np.sum(dt_ok[clip_prob >= 0.8])), 2),
+        },
         "superclipping": _clip_summary(totals["SUPERCLIPPING"], total_t, state_info),
         "taper": _clip_summary(totals["REGULATORY_TAPER"], total_t, state_info),
         "events": state_events(state, sig, dyn, mguk, expected_kw,
@@ -1933,20 +2360,40 @@ def trace_csv_rows(payload: dict) -> list:
 # per-lap analysis read from the same set.
 # --------------------------------------------------------------------------- #
 CALIBRATION_DRIVERS_PER_TEAM = 2
-CALIBRATION_LAPS_PER_DRIVER = 4
+CALIBRATION_LAPS_PER_DRIVER = 3
 
-# Where a session can borrow a calibration from, in order of preference.
+# Where a calibration may take its laps from, in order of preference.
 #
-# A calibration needs laps that CLOSE energetically, and a qualifying push lap
-# does not: the driver arrives with a full store, empties it over one lap and
-# comes back in. So qualifying borrows from the same event's race or sprint,
-# where the store has to come back to where it started or the car does not
-# finish. Practice can use itself, but only its long-run laps.
-CALIBRATION_FALLBACK = {
-    "quali": ("S", "R", "FP2", "FP3", "FP1"),
-    "practice": (),
-    "race": (),
-}
+# Qualifying first, and this is the change that mattered. Identification wants
+# a car being driven as hard as it can be driven with nothing else going on:
+# no traffic, no tyre management, no lifting to save fuel, no neutralisation. A
+# qualifying push lap is the only thing on a race weekend that is reliably all
+# of those at once.
+#
+# A RACE lap is the opposite. It is driven in traffic, under tyre management,
+# with part-throttle saving that has nothing to do with the car's drag — and
+# fitting to it does not fail loudly, it fails by inflating the drag until the
+# arithmetic works. That is what produced 1.4 to 2.0 m2 at the 2026 Hungarian
+# GP. Race data is now where the model is APPLIED and TESTED, never where it is
+# identified.
+CALIBRATION_PREFERENCE = ("Q", "SQ", "FP2", "FP3", "FP1")
+
+# A calibration lap has to be within this of the driver's own best, or it is
+# not a push lap — it is an out-lap, a cool-down or an aborted run.
+PUSH_LAP_WINDOW = 1.02
+
+# And it has to be free of the things that make a lap say something other than
+# what the car can do.
+# Zero lift & coast events is the real test, and it is the one the project has
+# already validated: the detector only fires when the driver was on the throttle
+# before the lift, the car actually slows, and braking follows.
+PUSH_LAP_MAX_LIFT_EVENTS = 0
+# Time off throttle and off brake is NOT that test. A clean Zandvoort push lap
+# spends 4 to 9 % of itself coasting purely in pedal transitions across fourteen
+# corners — VER's pole run is 8.8 % with zero lift events. Set at 4 % this
+# rejected almost the entire grid for driving through corners.
+PUSH_LAP_MAX_COAST_SHARE = 13.0    # % of lap time off throttle and off brake
+PUSH_LAP_MIN_FULL_SHARE = 35.0     # % of lap time at full throttle
 
 
 @dataclass
@@ -1957,11 +2404,19 @@ class SessionEnergy:
     rho_source: str
     calibrations: dict = field(default_factory=dict)      # team -> Calibration
     baselines: dict = field(default_factory=dict)         # team -> DeployBaseline
+    families: dict = field(default_factory=dict)          # family -> eta_thermal
     calibration_session: str = ""
     notes: list = field(default_factory=list)
 
     def for_team(self, team: str | None):
         return (self.calibrations.get(team or ""), self.baselines.get(team or ""))
+
+    def params_for(self, team: str | None) -> VehicleParams:
+        """Base parameters with this team's fitted area AND its family's ICE."""
+        cal = self.calibrations.get(team or "")
+        if cal is None:
+            return self.base_params
+        return self.base_params.replace(cda_m2=cal.cda_eff, eta_thermal=cal.eta_thermal)
 
     def to_json(self) -> dict:
         return {
@@ -1972,18 +2427,53 @@ class SessionEnergy:
             "calibrationSession": self.calibration_session,
             "calibrations": {k: v.to_json() for k, v in self.calibrations.items()},
             "baselines": {k: v.to_json() for k, v in self.baselines.items() if v.usable},
+            "puFamilies": {k: num(v, 3) for k, v in self.families.items()},
             "notes": list(self.notes),
         }
 
 
-def _clean_energy_laps(session, abbr: str, kind: str, limit: int) -> list:
-    """Laps of one driver that an energy calibration may be built on.
+def push_lap_quality(sig: LapSignals, corners=None) -> dict:
+    """Whether one lap is clean enough to identify a physical parameter on.
 
-    Everything the lift & coast estimate already refuses is refused here too,
-    for the same reason: a lap behind a safety car or in and out of the pit lane
-    is not a lap the car managed its own energy on. On top of that a practice
-    session keeps only laps inside a run of three or more, because an isolated
-    installation lap does not close either.
+    Everything here is read off the RAW channels, before the energy model runs,
+    so a lap is not admitted or refused on the strength of the very estimate it
+    is going to be used to produce.
+    """
+    dyn_state = None
+    reasons = []
+    tel = pd.DataFrame({
+        "Time": pd.to_timedelta(sig.t, unit="s"),
+        "Distance": sig.d,
+        "Speed": sig.v * 3.6,
+        "Throttle": sig.throttle,
+        "Brake": sig.brake,
+    })
+    state = driving_state(tel, basis="time")
+    if state is None:
+        return {"ok": False, "reasons": ["sin estado de conduccion utilizable"]}
+    dyn_state = state
+
+    if state["coast"] > PUSH_LAP_MAX_COAST_SHARE:
+        reasons.append(f"{state['coast']:.1f} % de la vuelta levantando")
+    if state["full"] < PUSH_LAP_MIN_FULL_SHARE:
+        reasons.append(f"solo {state['full']:.1f} % a fondo")
+
+    lc = estimate_lift_and_coast(tel, corners, context={})
+    events = (lc or {}).get("count", 0)
+    if events > PUSH_LAP_MAX_LIFT_EVENTS:
+        reasons.append(f"{events} evento(s) de lift & coast")
+
+    return {"ok": not reasons, "reasons": reasons, "state": dyn_state,
+            "liftEvents": events}
+
+
+def _push_laps(session, abbr: str, limit: int) -> list:
+    """A driver's fastest laps that are actually push laps.
+
+    The timing filters come first because they are cheap: no pit lane, no
+    neutralisation, no yellow, not deleted, and within a small window of the
+    driver's own best. The channel-level test in ``push_lap_quality`` runs later,
+    once the telemetry has been conditioned, because it costs a FastF1 call.
     """
     laps = session.laps.pick_drivers(abbr)
     if laps is None or laps.empty:
@@ -1995,30 +2485,13 @@ def _clean_energy_laps(session, abbr: str, kind: str, limit: int) -> list:
         status = df["TrackStatus"].astype(str)
         df = df[status.str.fullmatch(r"1*") | (status == "")]
     if "Deleted" in df:
-        # `Deleted` arrives as an object column mixing booleans and NaN, and
-        # `.fillna(False).astype(bool)` on that is deprecated AND wrong at the
-        # edges — a NaN is "not known to be deleted", not "deleted".
         deleted = df["Deleted"].map(lambda v: False if pd.isna(v) else bool(v))
         df = df[~deleted.astype(bool)]
     if df.empty:
         return []
-
-    if kind == "practice":
-        numbers = sorted(int(n) for n in df["LapNumber"].dropna())
-        keep, run = set(), []
-        for n in numbers:
-            if run and n == run[-1] + 1:
-                run.append(n)
-            else:
-                if len(run) >= 3:
-                    keep.update(run)
-                run = [n]
-        if len(run) >= 3:
-            keep.update(run)
-        df = df[df["LapNumber"].isin(keep)]
-        if df.empty:
-            return []
-
+    secs = df["LapTime"].dt.total_seconds()
+    best = float(secs.min())
+    df = df[secs <= best * PUSH_LAP_WINDOW]
     return list(df.sort_values("LapTime").head(limit).iterrows())
 
 
@@ -2031,14 +2504,51 @@ def _condition_from_lap(lap) -> LapSignals | None:
     return condition_lap(car, pos)
 
 
-def prepare_session(session, year: int, rnd: int, code: str, event: str | None,
-                    load_session_fn=None, drivers=None) -> SessionEnergy:
-    """Resolve the regulation, calibrate every team, and build every baseline.
+def _calibration_signals(session, code: str, corners=None, drivers=None) -> tuple:
+    """Conditioned push laps for every team in one session, plus what was refused."""
+    try:
+        entries = session.laps[["Driver", "Team"]].dropna().drop_duplicates()
+    except Exception:  # noqa: BLE001
+        return {}, []
+    by_team: dict[str, list] = {}
+    for _, row in entries.iterrows():
+        by_team.setdefault(str(row["Team"]), []).append(str(row["Driver"]))
 
-    ``load_session_fn(year, rnd, code)`` lets a qualifying session reach for the
-    weekend's race or sprint to borrow a calibration from. It is optional: given
-    None, a session that cannot calibrate itself says so and drops its
-    confidence rather than inventing a drag area.
+    wanted = set(drivers or [])
+    out: dict[str, dict] = {}
+    refused = []
+    for team, team_drivers in by_team.items():
+        if wanted and not (wanted & set(team_drivers)):
+            continue
+        per_driver: dict[str, list] = {}
+        for abbr in sorted(team_drivers)[:CALIBRATION_DRIVERS_PER_TEAM]:
+            sigs = []
+            for _, lap in _push_laps(session, abbr, CALIBRATION_LAPS_PER_DRIVER * 2):
+                if len(sigs) >= CALIBRATION_LAPS_PER_DRIVER:
+                    break
+                sig = _condition_from_lap(lap)
+                if sig is None:
+                    continue
+                quality = push_lap_quality(sig, corners)
+                if not quality["ok"]:
+                    refused.append((abbr, int(lap["LapNumber"]), quality["reasons"]))
+                    continue
+                sigs.append(sig)
+            if sigs:
+                per_driver[abbr] = sigs
+        if per_driver:
+            out[team] = per_driver
+    return out, refused
+
+
+def prepare_session(session, year: int, rnd: int, code: str, event: str | None,
+                    load_session_fn=None, drivers=None,
+                    corners=None) -> SessionEnergy:
+    """Resolve the regulation, calibrate every power-unit family, build baselines.
+
+    ``load_session_fn(year, rnd, code)`` lets a session reach for another session
+    of the same event to borrow push laps from — which every session now does,
+    because identification wants qualifying and most sessions are not it.
     """
     reg = get_energy_regulation(year, event, code)
     kind = reg.session_kind
@@ -2052,69 +2562,85 @@ def prepare_session(session, year: int, rnd: int, code: str, event: str | None,
         ctx.notes.extend(reg.notes)
         return ctx
 
-    # Which session the calibration laps come from.
-    cal_session, cal_code, cal_kind = session, code, kind
-    if kind == "quali" and load_session_fn is not None:
-        for candidate in CALIBRATION_FALLBACK["quali"]:
+    # Find the best available source of push laps for this event.
+    candidates = [code] + [c for c in CALIBRATION_PREFERENCE if c != code]
+    candidates.sort(key=lambda c: CALIBRATION_PREFERENCE.index(c)
+                    if c in CALIBRATION_PREFERENCE else 99)
+    signals, refused, cal_code = {}, [], ""
+    cal_base = base
+    for candidate in candidates:
+        other = session
+        if candidate != code:
+            if load_session_fn is None:
+                continue
             try:
                 other = load_session_fn(year, rnd, candidate)
             except Exception:  # noqa: BLE001
                 continue
             if other is None:
                 continue
-            try:
-                if other.laps is None or other.laps.empty:
-                    continue
-            except Exception:  # noqa: BLE001
+        try:
+            if other.laps is None or other.laps.empty:
                 continue
-            cal_session, cal_code = other, candidate
-            cal_kind = "race" if candidate in ("R", "S") else "practice"
+        except Exception:  # noqa: BLE001
+            continue
+        found, refused = _calibration_signals(other, candidate, corners, drivers)
+        if found:
+            signals, cal_code = found, candidate
+            # The car the calibration laps were driven in is not the car this
+            # session is about. A qualifying lap carries about 10 kg of fuel and
+            # a race lap about 55, and fitting Q laps while telling the model
+            # they weigh 45 kg more made it demand power the regulation forbids
+            # — so the feasibility floor pushed the area down until it hit its
+            # bound. At the 2026 Hungarian GP that pinned nine of eleven teams
+            # at 0.55 m2, the smallest area the search may return.
+            cal_kind = ("race" if candidate in ("R", "S")
+                        else "quali" if candidate in ("Q", "SQ") else "practice")
+            cal_reg = get_energy_regulation(year, event, candidate)
+            cal_rho, _ = air_density(other)
+            cal_base = base.replace(
+                mass_kg=(cal_reg.value("min_mass", 726.0) or 726.0) + NOMINAL_TYRE_MASS_KG,
+                fuel_kg=FUEL_BY_KIND.get(cal_kind, 30.0),
+                rho=cal_rho)
             break
+
     ctx.calibration_session = cal_code
+    if not signals:
+        ctx.notes.append(
+            "No hay vueltas rapidas limpias en ninguna sesion de la prueba: el area "
+            "resistiva queda sin identificar y la confianza baja en consecuencia.")
+        return ctx
     if cal_code != code:
         ctx.notes.append(
-            f"Una vuelta de clasificación no cierra energéticamente — el piloto llega "
-            f"con el ES cargado y lo vacía —, así que el área resistiva se calibra en "
-            f"{cal_code} de la misma prueba y se aplica aquí.")
-    elif kind == "quali":
+            f"El area resistiva se identifica sobre vueltas rapidas de {cal_code} de la "
+            f"misma prueba y se aplica aqui. Una vuelta de carrera se conduce con "
+            f"trafico, gestion de neumaticos y levantamientos, asi que no identifica "
+            f"un parametro fisico: sirve para APLICAR y COMPROBAR el modelo, no para "
+            f"ajustarlo.")
+    if refused:
         ctx.notes.append(
-            "No hay ninguna sesión de la prueba con vueltas que cierren "
-            "energéticamente: el área resistiva queda sin calibrar y la confianza "
-            "baja en consecuencia.")
+            f"{len(refused)} vuelta(s) descartadas por no ser vueltas rapidas limpias.")
 
-    # Group the calibration laps by team.
-    try:
-        entries = cal_session.laps[["Driver", "Team"]].dropna().drop_duplicates()
-    except Exception:  # noqa: BLE001
-        return ctx
-    by_team: dict[str, list] = {}
-    for _, row in entries.iterrows():
-        by_team.setdefault(str(row["Team"]), []).append(str(row["Driver"]))
+    # Group the teams by power-unit family and fit each family together.
+    by_family: dict[str, dict] = {}
+    for team, per_driver in signals.items():
+        by_family.setdefault(pu_family(team), {})[team] = per_driver
 
-    wanted = set(drivers or [])
-    for team, team_drivers in by_team.items():
-        if wanted and not (wanted & set(team_drivers)):
-            continue
-        signals_by_driver: dict[str, list] = {}
-        for abbr in sorted(team_drivers)[:CALIBRATION_DRIVERS_PER_TEAM]:
-            sigs = []
-            for _, lap in _clean_energy_laps(cal_session, abbr, cal_kind,
-                                             CALIBRATION_LAPS_PER_DRIVER):
-                sig = _condition_from_lap(lap)
-                if sig is not None:
-                    sigs.append(sig)
-            if sigs:
-                signals_by_driver[abbr] = sigs
-        if not signals_by_driver:
-            continue
+    for family, teams in by_family.items():
+        eta, cals = fit_pu_family(
+            teams, cal_base, reg,
+            basis=f"{cal_code} - vueltas rapidas limpias, bracket de factibilidad",
+            source_session=cal_code, family=family)
+        ctx.families[family] = eta
+        ctx.calibrations.update(cals)
 
-        cal = calibrate_team(signals_by_driver, base, reg,
-                             basis=f"{cal_code} · cierre energético por vuelta")
-        ctx.calibrations[team] = cal
-
-        fitted = base.replace(cda_m2=cal.cda_eff)
+    for team, cal in ctx.calibrations.items():
+        # The baseline of "what this car normally deploys" has to be built in
+        # the car the calibration laps were driven in, or the deployment it
+        # records is a different car's.
+        fitted = cal_base.replace(cda_m2=cal.cda_eff, eta_thermal=cal.eta_thermal)
         pairs = []
-        for sigs in signals_by_driver.values():
+        for sigs in signals.get(team, {}).values():
             for sig in sigs:
                 dyn = longitudinal_balance(sig, fitted)
                 pairs.append((dyn, estimate_mguk_power(dyn, fitted, reg)))
@@ -2137,7 +2663,7 @@ def analyse_driver_lap(session, ctx: SessionEnergy, abbr: str, lap_row,
     team = lap_row.get("Team") if isinstance(lap_row.get("Team"), str) else None
     cal, baseline = ctx.for_team(team)
     payload = analyse_lap(
-        car, pos, ctx.regulation, ctx.base_params, calibration=cal,
+        car, pos, ctx.regulation, ctx.params_for(team), calibration=cal,
         baseline=baseline, lap_flags=lap_context(lap_row), corners=corners,
         sector_bounds=sector_bounds, with_traces=with_traces,
         with_sensitivity=with_sensitivity)

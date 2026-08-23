@@ -97,6 +97,16 @@ banda se publica por vuelta, el SoC se dibuja a trazos cuando sólo es relativo,
 y una calibración que no se identifica baja la confianza. Ver
 `docs/MODELO_ENERGETICO.md` § C y § G.
 
+**Estado tras la fase 2 de validación (2026-08-23).** Reducida, no cerrada.
+La calibración pasó a identificarse sobre **vueltas rápidas de clasificación**
+en vez de vueltas de carrera, el área se ajusta por equipo con la eficiencia
+térmica compartida por **familia de unidad de potencia** y regularizada hacia su
+prior, y el desacuerdo entre compañeros bajó de hasta el 44 % a una **mediana
+del 4–10 %** en seis circuitos. Pero el intervalo compatible del área sigue
+siendo del orden del **±50 %** de su propio valor, así que el parámetro sigue
+sin estar identificado y el despliegue sigue a ±28–40 %. Detalle en
+`docs/VALIDACION_FASE2.md`.
+
 **Para cerrarla.** Haría falta una fuente independiente del reparto: potencia de
 la unidad de potencia publicada por la FIA, un canal de par, o telemetría de
 equipo. Con el feed público actual no se puede, y ampliar el modelo sin esa
@@ -122,9 +132,49 @@ ahorrando. La densidad del aire (31 °C, 980 hPa) explica un 8 %, no un 70 %.
 **No es un fallo silencioso.** La validación cruzada lo detecta, `identified`
 vuelve `False`, la confianza de esas vueltas baja a LOW y el informe lo dice.
 
-**Para cerrarla.** Probablemente hay que seleccionar mejor las vueltas de
-calibración —excluir las que el detector de lift & coast marca como gestionadas,
-o exigir un ritmo dentro de un margen de la mejor vuelta limpia del piloto— y
-volver a medir la dispersión entre compañeros. **No tocado a propósito** en esta
-iteración: cambiar el criterio de selección sin un plan de validación propio
-movería todos los números energéticos a la vez.
+**CERRADA el 2026-08-23.** Era exactamente eso. La calibración ya no usa vueltas
+de carrera: identifica sobre vueltas rápidas de clasificación filtradas por el
+detector de lift & coast, por la ventana de tiempo respecto a la mejor vuelta
+del propio piloto y por el reparto de conducción. En Hungría el área pasó de
+1,4–2,0 m² a 0,59–1,03 m², el desacuerdo entre compañeros de hasta el 44 % a una
+mediana del 7 %, y **Hungría es ahora el circuito que mejor cumple los objetivos
+de publicación** — el único cuya carrera cae dentro de ±15 % en recuperación y
+±20 % en despliegue.
+
+Se arreglaron por el camino tres defectos que el cambio destapó: las vueltas de
+calibración se estaban evaluando con la masa de combustible de la sesión de
+destino (45 kg de más al calibrar clasificación para una carrera), el suelo de
+«energía no suministrable» era el artefacto de enganche del canal de velocidad y
+no error del modelo, y el límite de recarga por vuelta del artículo C5.2.10 no
+se estaba imponiendo en absoluto.
+
+
+---
+
+## TD-05 · El modelo se niega a describir Spa
+
+**Observado.** En la clasificación de Spa 2026 el modelo **rehúsa todas las
+vueltas**: el recorrido energético reconstruido sale de 4,5 a 5,7 MJ y no cabe
+en la ventana de 4 MJ del artículo C5.2.9. La carrera de Spa sí produce
+resultados, pero con la peor banda de recuperación del panel (±31 %).
+
+**Medido el 2026-08-23** sobre seis circuitos. Spa tiene el peor residual de
+ajuste con diferencia: **5,6 %**, frente a 1,9–3,4 % en los otros cinco.
+
+**Por qué.** Spa pasa el **31 % de la vuelta por encima de 290 km/h**, que es
+donde la envolvente del artículo C5.2.8 recorta el despliegue y donde el modelo
+del ICE es menos fiable: a régimen alto el techo de flujo de combustible es
+plano, así que la potencia estimada del ICE se queda clavada en su máximo. Si
+ese máximo es alto de más, el residuo se va a negativo y el modelo tiene que
+inventar recuperación — que es justo lo que mide la restricción «phantom» del
+ajuste, y en Spa no baja del 6 % a ninguna área resistiva.
+
+**No es un fallo silencioso.** El modelo no publica un SoC malo: publica el
+motivo y se para. Esa es la conducta buscada.
+
+**Para cerrarla.** El mapa del ICE a régimen alto necesita algo mejor que «el
+techo reglamentario de combustible por una eficiencia constante». Sin un canal
+de par ni potencia publicada, la vía practicable es un modelo de eficiencia
+dependiente del régimen ajustado sobre varios circuitos a la vez, con el
+requisito de que la misma curva sirva para Spa y para Hungría. **No intentado en
+esta iteración**: es una línea de investigación, no un ajuste.

@@ -402,27 +402,56 @@ def regulation_card(reg: EnergyRegulation) -> dict:
         ("es_window", "Ventana utilizable del ES"),
         ("mguk_dc_power", "Potencia MGU-K (pico)"),
         ("recovery_power", "Recuperación (pico)"),
-        ("recharge_per_lap", "Recarga por vuelta"),
         ("mguk_torque", "Par MGU-K"),
         ("min_mass", "Masa mínima"),
     ):
         lim = reg.limits.get(key)
         if lim is None:
             continue
-        if lim.known:
-            text = f"{lim.value:g} {lim.unit}"
-        elif lim.low is not None and lim.high is not None:
-            text = f"{lim.low:g}–{lim.high:g} {lim.unit}"
-        else:
-            text = "no publicado"
         rows.append({
-            "label": label, "text": text, "article": lim.article,
-            "basis": lim.basis, "note": lim.note,
-            "known": lim.known,
+            "label": label, "text": f"{lim.value:g} {lim.unit}",
+            "article": lim.article, "basis": lim.basis, "note": lim.note,
+            "known": True,
         })
+
+    # The recharge limit is not one number and it is not one range, so it is not
+    # shown as either.
+    #
+    # "4–8.5 MJ" reads like a measurement with error bars. It is not: it is the
+    # span of a decision tree the FIA walks per Competition, and collapsing the
+    # tree into an interval hides that the 8.5 is written in the regulations
+    # while the applied value is in a document handed to Competitors and not to
+    # the public. So the envelope is listed step by step, with the article that
+    # authorises each step, and the applied value is stated as what it is:
+    # not publicly confirmed.
+    recharge = reg.limits.get("recharge_per_lap")
+    if recharge is not None:
+        rows.append({
+            "label": "Recarga por vuelta · valor de la prueba",
+            "text": "no confirmado públicamente", "article": "B7.2.1(b)",
+            "basis": NOT_PUBLISHED, "known": False,
+            "note": "La FIA entrega el valor aplicado a los Competidores cuatro semanas "
+                    "antes de cada prueba. No es público, así que aquí no se inventa.",
+        })
+
+    envelope = [
+        {"label": "Base", "text": f"{RECHARGE_DEFAULT_MJ:g} MJ", "article": "C5.2.10"},
+        {"label": "Reducible en ciertos circuitos",
+         "text": f"{RECHARGE_CIRCUIT_REDUCED_MJ:g} MJ", "article": "C5.2.10(i)"},
+    ]
+    if reg.session_kind == "quali":
+        envelope.append({
+            "label": "En Clasificación y Clas. Sprint, reducible a no menos de",
+            "text": f"{RECHARGE_QUALI_FLOOR_MJ:g} MJ", "article": "C5.2.10(ii)"})
+    if reg.session_kind == "race":
+        envelope.append({
+            "label": "Adicional con Overtake",
+            "text": f"+{RECHARGE_OVERTAKE_BONUS_MJ:g} MJ", "article": "C5.2.10(iii)"})
     doc = DOCUMENTS["technical"]
     return {
         "rows": rows,
+        "rechargeEnvelope": envelope,
+        "rechargeEnvelopeLabel": "Envolvente reglamentaria de recarga por vuelta",
         "session": reg.session,
         "sessionKind": reg.session_kind,
         "version": reg.version,

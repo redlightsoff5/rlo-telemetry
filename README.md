@@ -168,10 +168,17 @@ instead of averaging medians, that long-run laps exist with the times claimed,
 and that the telemetry delta closes exactly on the real lap-time gap.
 
 `backend/validate_driving.py` does the same for the driving-state metrics, and
-`backend/validate_energy.py` for the energy model — 205 checks: twelve synthetic
+`backend/validate_energy.py` for the energy model — 194 checks: twelve synthetic
 laps with a known answer, every regulatory constraint re-checked against the
-published output, the calibration cross-validated on laps it was not fitted on,
-and the uncertainty band measured rather than asserted.
+published output, and the uncertainty band measured rather than asserted.
+
+`backend/energy_validation.py` asks the different question — whether the energy
+model is good enough to publish — across six circuits and twelve sessions, and
+answers it with a recommendation rather than a pass. It currently says **NOT
+READY** for absolute state of charge, and [docs/VALIDACION_FASE2.md](docs/VALIDACION_FASE2.md)
+says why: recovery, the regulatory taper and clipping are defensible; the
+ICE/MGU-K split is not identified, so the absolute level is withheld by the
+confidence gate rather than shown with a caveat.
 
 ```bat
 .venv\Scripts\python backendalidate_energy.py
@@ -194,6 +201,7 @@ backend/
   api_v2.py     the session-analysis API the UI runs on
   validate.py   cross-checks the API against FastF1
   validate_energy.py  synthetic laps, regulatory checks, cross-validation
+  energy_validation.py  is it fit to publish? six circuits, one recommendation
 frontend/
   index.html
   css/          tokens · base · components  (design system)
@@ -207,6 +215,7 @@ frontend/
   tests/        watermark.html  every component x every output size
 docs/
   MODELO_ENERGETICO.md  methodology, calibration, validation, uncertainty
+  VALIDACION_FASE2.md   cross-circuit validation and the release recommendation
 cache/          FastF1's local data cache (auto-created)
 ```
 
