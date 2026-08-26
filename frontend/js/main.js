@@ -10,6 +10,7 @@
 import { $, el, mount, clear, fillSelect, debounce } from "./dom.js";
 import { api, getWithWake } from "./api.js";
 import { state, SESSION_LABELS, SESSION_ES, SESSION_SHORT, currentSections, labelFor, sessionKind, readUrl, writeUrl } from "./state.js";
+import { comparisonAnchoredToSession } from "./telemetryState.js";
 import { errorState, emptyState, loadingState } from "./ui/states.js";
 import { openPanel } from "./ui/card.js";
 import { resetTheme } from "./charts/engine.js";
@@ -71,6 +72,7 @@ function setStatus(message, kind = "info") {
 async function init() {
   wireControls();
   const url = readUrl();
+  state.telemetryComparison = url.telemetryComparison;
 
   try {
     setStatus("Conectando con el servidor…");
@@ -176,6 +178,9 @@ async function loadSession(preferredSection) {
   const round = Number(nodes.eventSel.value);
   const code = nodes.sessionSel.value;
   if (!round || !code) return;
+  if (!comparisonAnchoredToSession(state.telemetryComparison, { year, round, session: code })) {
+    state.telemetryComparison = null;
+  }
 
   state.year = year;
   state.round = round;
@@ -269,12 +274,23 @@ function buildNav() {
     onclick: () => navigate(section),
   }, labelFor(section))));
   nodes.nav.classList.remove("hidden");
+  keepActiveNavVisible();
+}
+
+function keepActiveNavVisible() {
+  const active = nodes.nav.querySelector('[aria-selected="true"]');
+  if (!active || nodes.nav.scrollWidth <= nodes.nav.clientWidth) return;
+  requestAnimationFrame(() => active.scrollIntoView({
+    block: "nearest",
+    inline: "center",
+  }));
 }
 
 function markNav() {
   for (const button of nodes.nav.children) {
     button.setAttribute("aria-selected", String(button.dataset.section === state.section));
   }
+  keepActiveNavVisible();
 }
 
 export async function navigate(section) {

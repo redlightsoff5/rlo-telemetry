@@ -282,6 +282,11 @@ def lap_payload(row, session=None, *, benchmark: float | None = None) -> dict:
         "pit": bool(row.get("isPit")),
         "deleted": bool(row.get("isDeleted")),
         "speedST": num(row.get("SpeedST"), 1),
+        "sectorTimes": {
+            "s1": td_to_seconds(row.get("Sector1Time")),
+            "s2": td_to_seconds(row.get("Sector2Time")),
+            "s3": td_to_seconds(row.get("Sector3Time")),
+        },
     }
 
 
@@ -692,6 +697,12 @@ def resample_by_distance(tel: pd.DataFrame, grid_fraction: np.ndarray) -> dict |
         out["x"] = np.interp(grid_fraction, frac, tel["X"].to_numpy(dtype=float))
         out["y"] = np.interp(grid_fraction, frac, tel["Y"].to_numpy(dtype=float))
     return out
+
+def adaptive_mini_sector_count(lap_distance: float) -> int:
+    """Current v2 resolution rule: approximately 150–200 m per mini-sector."""
+    if not lap_distance or lap_distance <= 0:
+        return 25
+    return int(max(20, min(40, round(lap_distance / 170))))
 
 
 def mini_sector_dominance(tels: list[pd.DataFrame], n_sectors: int) -> dict | None:
@@ -1110,7 +1121,7 @@ __all__ = [
     "LONG_RUN_TOLERANCE",
     "lap_frame", "clean_laps", "dist_stats", "kde", "linear_slope", "lap_payload",
     "ideal_lap", "detect_stints", "fuel_coefficient", "fuel_correct_stint",
-    "full_throttle_share", "resample_by_distance", "mini_sector_dominance",
+    "full_throttle_share", "resample_by_distance", "adaptive_mini_sector_count", "mini_sector_dominance",
     "smooth", "derived_accelerations", "peak_sustained_deceleration",
     "SUSTAINED_WINDOW_S",
     "DRIVING_STATE", "LIFT_AND_COAST",

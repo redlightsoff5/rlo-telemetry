@@ -20,6 +20,7 @@ from __future__ import annotations
 
 import datetime as _dt
 import hashlib
+import re
 import logging
 import os
 import sys
@@ -137,7 +138,10 @@ def index():
     # entry, and because ES module imports resolve relatively, versioning the
     # entry point moves the entire graph with it — no build step needed.
     v = _asset_version()
-    for asset in ("css/tokens.css", "css/base.css", "css/components.css"):
+    # Every local stylesheet the page links, not a hand-kept list: a sheet left
+    # off this rewrite keeps its unversioned URL and can be served stale against
+    # new markup after a deploy, which is the exact failure the prefix prevents.
+    for asset in re.findall(r'href="((?:css|js)/[^"]+)"', html):
         html = html.replace(f'href="{asset}"', f'href="/v/{v}/{asset}"')
     html = html.replace('src="js/main.js"', f'src="/v/{v}/js/main.js"')
     return _revalidate(app.response_class(html, mimetype="text/html"))

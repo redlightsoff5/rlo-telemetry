@@ -1,0 +1,274 @@
+/* Phase 2 telemetry workspace: engineering density, explicit identity, map context. */
+
+.telemetry-request-status:empty { display: none; }
+.request-banner {
+  display: flex; align-items: center; gap: var(--s-2);
+  margin: 0 0 var(--s-3); padding: var(--s-2) var(--s-3);
+  border: 1px solid rgba(70, 213, 200, .28); border-radius: var(--r-sm);
+  background: var(--accent-soft); color: var(--text-2); font-size: var(--fs-sm);
+}
+.request-banner .spinner {
+  width: 12px; height: 12px; flex: 0 0 auto; border-radius: 50%;
+  border: 2px solid var(--border-strong); border-top-color: var(--accent);
+  animation: telemetry-spin .8s linear infinite;
+}
+@keyframes telemetry-spin { to { transform: rotate(360deg); } }
+
+.historical-host:empty { display: none; }
+.historical-form {
+  margin-top: var(--s-3); border: 1px solid var(--border-strong);
+  border-radius: var(--r); background: var(--surface-2); padding: var(--s-3);
+}
+.historical-form-head,
+.history-actions { display: flex; align-items: center; justify-content: space-between; gap: var(--s-3); }
+.historical-form-head > div { display: flex; flex-direction: column; gap: 2px; }
+.historical-form-head strong { font-size: var(--fs-sm); }
+.historical-form-head span,
+.history-status { color: var(--text-2); font-size: var(--fs-xs); }
+.history-fields {
+  display: grid; grid-template-columns: repeat(5, minmax(120px, 1fr));
+  gap: var(--s-2); margin: var(--s-3) 0;
+}
+.history-field { display: flex; flex-direction: column; gap: var(--s-1); min-width: 0; }
+.history-field select,
+.telemetry-reference-select,
+.series-pick select,
+.map-subject select {
+  min-height: 34px; min-width: 0; max-width: 100%;
+  border: 1px solid var(--border); border-radius: var(--r-sm);
+  background: var(--surface-3); padding: 4px var(--s-2); font-size: var(--fs-xs);
+}
+.history-actions { justify-content: flex-end; }
+.history-actions .history-status { margin-right: auto; }
+
+.series-pick {
+  display: grid; align-items: center;
+  grid-template-columns: 3px minmax(95px, auto) auto minmax(130px, auto) minmax(155px, auto) minmax(115px, 1fr) auto;
+  gap: var(--s-2);
+}
+.series-pick .who { white-space: nowrap; }
+.series-pick .make-ref { font-size: var(--fs-micro); padding: 3px 6px; white-space: nowrap; }
+.series-pick .lap-value { text-align: right; }
+.history-add { white-space: nowrap; }
+
+.telemetry-workspace {
+  --trace-pct: 65;
+  display: grid;
+  grid-template-columns: minmax(520px, calc(var(--trace-pct) * 1%)) 8px minmax(300px, 1fr);
+  grid-template-areas: "traces divider map";
+  gap: 0 var(--s-2); align-items: start;
+}
+.workspace-traces { grid-area: traces; min-width: 0; }
+.workspace-map {
+  grid-area: map; min-width: 0; position: sticky;
+  top: calc(var(--topbar-h) + 76px);
+  max-height: calc(100vh - var(--topbar-h) - 92px); overflow: auto;
+}
+.workspace-divider {
+  grid-area: divider; align-self: stretch; min-height: 240px;
+  position: relative; cursor: col-resize; touch-action: none;
+  border-radius: 4px; background: transparent;
+}
+.workspace-divider::before {
+  content: ""; position: absolute; top: 0; bottom: 0; left: 3px; width: 1px;
+  background: var(--border); transition: background .15s, width .15s;
+}
+.workspace-divider:hover::before,
+.telemetry-workspace.is-resizing .workspace-divider::before { width: 2px; background: var(--accent); }
+.workspace-reset {
+  position: sticky; top: calc(var(--topbar-h) + 104px); z-index: 2;
+  width: 20px; height: 24px; margin-left: -6px; padding: 0;
+  border: 1px solid var(--border); border-radius: 9px;
+  background: var(--surface-2); color: var(--text-3); font-size: 11px;
+}
+.workspace-reset:hover { color: var(--text); border-color: var(--border-strong); }
+.telemetry-workspace .trackmap { aspect-ratio: 4 / 3; min-height: 270px; }
+
+.channels-control { flex: 1 1 100%; }
+.channel-picker { display: flex; flex-wrap: wrap; gap: var(--s-1); }
+.channel-chip {
+  border: 1px solid var(--border); border-radius: var(--r-sm);
+  background: var(--surface-2); color: var(--text-2);
+  min-height: 30px; padding: 3px var(--s-2); font-size: var(--fs-xs); font-weight: 620;
+}
+.channel-chip[aria-pressed="true"] { border-color: var(--accent); background: var(--accent-soft); color: var(--text); }
+.channel-chip[data-partial="true"]::after { content: " ◐"; color: var(--accent); }
+.channel-chip[data-required="true"] { cursor: default; }
+.channel-chip:disabled { opacity: .38; cursor: not-allowed; }
+
+.compatibility-note {
+  display: flex; align-items: baseline; gap: var(--s-2); margin-bottom: var(--s-3);
+  border: 1px solid var(--border); border-radius: var(--r-sm);
+  padding: var(--s-2) var(--s-3); color: var(--text-2); font-size: var(--fs-xs);
+}
+.compatibility-note.caution { border-color: rgba(225, 164, 65, .42); background: rgba(225, 164, 65, .07); }
+.compatibility-note.info { margin-bottom: var(--s-4); border-color: rgba(70, 213, 200, .3); background: var(--accent-soft); }
+.compatibility-note strong { color: var(--text); white-space: nowrap; }
+
+.comparison-summary { margin: 0 0 var(--s-3); border: 1px solid var(--border); border-radius: var(--r-sm); }
+.comparison-summary table.data th,
+.comparison-summary table.data td { padding: 5px var(--s-2); font-size: var(--fs-xs); }
+.comparison-summary table.data thead th { font-size: 9px; }
+.comparison-summary tbody tr.is-reference { background: rgba(225, 6, 0, .055); }
+.comparison-summary tbody th { text-align: left; font-weight: 650; }
+.summary-series { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
+.summary-series .bar { width: 3px; height: 13px; border-radius: 2px; }
+
+.line-key {
+  display: inline-block; width: 20px; height: 0; flex: 0 0 auto;
+  border-top: 2px solid currentColor;
+}
+.line-key[data-dash="1"] { border-top-style: dashed; }
+.line-key[data-dash="2"] { border-top-style: dotted; }
+.line-key[data-dash="3"] { border-top: 0; height: 2px; background: repeating-linear-gradient(90deg, currentColor 0 8px, transparent 8px 11px, currentColor 11px 13px, transparent 13px 16px); }
+.focus-chip .line-key { color: var(--text-2); width: 16px; }
+.focus-chip { min-height: 30px; }
+
+.map-subject.is-disabled { opacity: .5; }
+.map-legend { display: grid; gap: var(--s-2); }
+.numeric-scale {
+  display: grid; grid-template-columns: auto auto minmax(60px, 1fr) auto;
+  align-items: center; gap: var(--s-2); color: var(--text-2); font-size: var(--fs-micro);
+}
+.scale-title { color: var(--text-3); text-transform: uppercase; letter-spacing: .07em; }
+.scale-value { font-family: var(--font-mono); white-space: nowrap; }
+.scale-ramp { height: 7px; border-radius: 4px; border: 1px solid rgba(255,255,255,.12); }
+
+.hud-grid-wrap { overflow-x: auto; -webkit-overflow-scrolling: touch; }
+.hud-grid { min-width: max-content; }
+
+@media (max-width: 1100px) {
+  .telemetry-workspace {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-areas: "map" "traces";
+    gap: var(--s-3) 0;
+  }
+  .workspace-divider { display: none; }
+  .workspace-map { position: relative; top: auto; max-height: none; overflow: visible; }
+  .telemetry-workspace .trackmap { aspect-ratio: 16 / 8; min-height: 260px; }
+  .history-fields { grid-template-columns: repeat(3, minmax(130px, 1fr)); }
+}
+
+@media (max-width: 760px) {
+  .telemetry-workspace .trackmap { aspect-ratio: 16 / 10; min-height: 205px; }
+  .history-fields { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .historical-form-head { align-items: flex-start; }
+  .series-pick {
+    grid-template-columns: 3px minmax(90px, 1fr) auto auto;
+    gap: var(--s-2);
+  }
+  .series-pick select { grid-column: 2 / -1; min-height: 40px; }
+  .series-pick .lap-value { grid-column: 2 / -1; text-align: left; }
+  .channel-chip { min-height: 38px; }
+  .focus-chip { min-height: 38px; }
+  .comparison-summary { max-height: 190px; }
+  .compatibility-note { align-items: flex-start; flex-direction: column; }
+  .transport { gap: var(--s-2); }
+  .transport .readout { flex: 1 1 100%; overflow-x: auto; flex-wrap: nowrap; }
+  .lap-cell { width: 36px; height: 38px; font-size: 10px; }
+  .lap-grid th.lapno { min-width: 36px; }
+}
+
+@media (max-width: 430px) {
+  .history-fields { grid-template-columns: 1fr; }
+  .history-actions { align-items: stretch; flex-direction: column; }
+  .history-actions .btn { min-height: 42px; }
+  .telemetry-workspace .trackmap { min-height: 190px; }
+  .numeric-scale { grid-template-columns: auto 1fr auto; }
+  .numeric-scale .scale-title { grid-column: 1 / -1; }
+  .comparison-summary table.data th,
+  .comparison-summary table.data td { padding: 6px 8px; }
+  .topbar { gap: 5px; padding-inline: 8px; }
+  .brand { gap: 4px; min-width: 0; }
+  .brand .wordmark { font-size: 11px; }
+  .brand .wordmark span { display: none; }
+  .context-switch { margin-left: 0; }
+  .context-switch button { padding-inline: 6px; font-size: 8px; }
+  .icon-link { padding-inline: 6px; font-size: 9px; }
+}
+
+/* ==========================================================================
+   Above-the-fold density.
+   --------------------------------------------------------------------------
+   The workspace is the analysis; everything above it is addressing. On a
+   1440x900 desktop the map and the first trace have to be reachable without
+   scrolling, so this view is deliberately tighter than the generic card idiom
+   used elsewhere in the app. Nothing is removed: the standing explanation
+   moved into the card's own Método panel, and the on-screen signature is
+   dropped only where the card has no canvas to sign and its exports sign
+   themselves. Every rule here is scoped to .telemetry-view.
+   ========================================================================== */
+
+/* Title and analysis tabs share one row, replacing a 66px section head plus a
+   separate 36px tab strip. */
+.telemetry-view .telemetry-head {
+  display: flex; align-items: center; gap: var(--s-4);
+  margin: var(--s-2) 0 var(--s-3);
+  border-bottom: 1px solid var(--border);
+}
+.telemetry-view .telemetry-head h2 {
+  font-size: var(--fs-md); font-weight: 680; flex: 0 0 auto;
+  padding-bottom: var(--s-2); cursor: help;
+}
+.telemetry-view .telemetry-head .subtabs { margin: 0 0 -1px; flex: 1 1 auto; }
+
+/* The selection card carries controls, not prose. */
+.telemetry-view [data-card="telemetry-selection"] .card-head {
+  padding: var(--s-3) var(--s-3) var(--s-2);
+}
+.telemetry-view [data-card="telemetry-selection"] .card-controls {
+  padding: var(--s-2) var(--s-3);
+}
+.telemetry-view [data-card="telemetry-selection"] .card-body {
+  padding: var(--s-2) var(--s-3) var(--s-3);
+}
+.telemetry-view [data-card="telemetry-selection"] .card-note {
+  padding: 0 var(--s-3) var(--s-3);
+}
+/* No canvas to sign here, and both of this card's exports draw their own
+   watermark, so the on-screen block is redundant rather than load-bearing. */
+.telemetry-view [data-card="telemetry-selection"] .card-sign { display: none; }
+.telemetry-view [data-card="telemetry-selection"] { margin-bottom: var(--s-3); }
+
+/* Give the picks room to breathe horizontally instead of vertically. */
+.telemetry-view .lap-picks { gap: var(--s-1); }
+
+/* Narrow screens scroll anyway, so let the header wrap rather than squeeze. */
+@media (max-width: 760px) {
+  .telemetry-view .telemetry-head { flex-wrap: wrap; gap: var(--s-2); }
+  .telemetry-view .telemetry-head h2 { padding-bottom: 0; }
+  .telemetry-view .telemetry-head .subtabs { flex-basis: 100%; }
+}
+
+/* Workspace cards carry a chart each, so their chrome is addressing too. These
+   are the same rules as the generic card, one step tighter, and only here. */
+.telemetry-view .card-head { padding: var(--s-3) var(--s-3) var(--s-2); }
+/* A 220px basis forces the tools onto their own line in the ~460px map column;
+   a smaller basis lets the title and the tools share one row again. */
+.telemetry-view .card-head .head-text { flex: 1 1 120px; }
+.telemetry-view .card-controls { padding: var(--s-2) var(--s-3); gap: var(--s-2) var(--s-3); }
+.telemetry-view .card-body { padding: var(--s-3); }
+.telemetry-view .transport { padding: var(--s-2) var(--s-3); }
+.telemetry-view .card-note { padding: var(--s-2) var(--s-3); }
+.telemetry-view .hud { padding: var(--s-2); }
+.telemetry-view .comparison-summary { margin-bottom: var(--s-2); }
+
+/* The selection card's head row spends a full line on a three-word title while
+   a thousand pixels sit empty beside it. Put the meta on that same line. */
+.telemetry-view [data-card="telemetry-selection"] .card-head {
+  align-items: center; padding: var(--s-2) var(--s-3);
+}
+.telemetry-view [data-card="telemetry-selection"] .card-head .head-text {
+  display: flex; align-items: baseline; gap: var(--s-3); flex-wrap: wrap;
+}
+.telemetry-view [data-card="telemetry-selection"] .card-head .meta { margin-top: 0; }
+.telemetry-view .telemetry-head { margin-top: 0; }
+.telemetry-view [data-card="telemetry-selection"] { margin-bottom: var(--s-2); }
+
+/* In the ~460px map column the meta wraps to three lines and makes the head
+   taller than the controls below it. Keep every value, on one line. */
+.telemetry-view [data-card="track-map"] .card-head .meta {
+  flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none;
+}
+.telemetry-view [data-card="track-map"] .card-head .meta::-webkit-scrollbar { display: none; }
+.telemetry-view [data-card="track-map"] .card-head .meta span { white-space: nowrap; }

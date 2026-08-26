@@ -1,0 +1,314 @@
+/* Pure telemetry workspace model helpers.
+ *
+ * The same-session GET endpoint and the cross-session POST endpoint intentionally
+ * keep their specialised server contracts.  This module removes that transport
+ * detail before data reaches the workspace: every rendered series has a stable
+ * identity, complete source metadata and honest per-channel availability.
+ */
+
+import {
+  canonicalLapRef, canonicalSessionRef, canonicalTelemetryComparison,
+} from "./telemetryState.js";
+
+export const TELEMETRY_CHANNELS = [
+  "delta", "speed", "throttle", "brake", "gear", "rpm", "drs", "aLong", "aLat", "phase", "x", "y",
+];
+
+export function sessionKey(value) {
+  const ref = canonicalSessionRef(value);
+  return `${ref.year}:${ref.eventKey}:r${ref.round ?? "?"}:${ref.session}`;
+}
+
+export function sourceKey(value) {
+  const ref = canonicalLapRef(value);
+  return `${sessionKey(ref.sessionRef)}:${ref.driver}`;
+}
+
+export function resolvedSeriesId(value, lapNumber) {
+  const lapRef = canonicalLapRef(value);
+  const lap = Number(lapNumber);
+  if (!Number.isInteger(lap) || lap <= 0) throw new TypeError("resolved lapNumber must be a positive integer");
+  return `${sourceKey(lapRef)}:${lap}`;
+}
+
+export function lapForRule(driver, selectionRule = "fastest", manualLap = null) {
+  const laps = (driver?.laps || []).filter((lap) => Number.isFinite(lap.seconds));
+  if (!laps.length) return null;
+  if (selectionRule === "manual") {
+    const wanted = Number(manualLap);
+    return laps.find((lap) => lap.lap === wanted) || null;
+  }
+  if (selectionRule === "representative") {
+    const representative = laps.filter((lap) => lap.clean);
+    if (!representative.length) return null;
+    return representative.reduce((best, lap) => (best.seconds <= lap.seconds ? best : lap));
+  }
+  return laps.reduce((best, lap) => (best.seconds <= lap.seconds ? best : lap));
+}
+
+export function lapRefFor(source, selectionRule = "fastest", manualLap = null) {
+  return canonicalLapRef({
+    sessionRef: source.sessionRef,
+    driver: source.driver,
+    selectionRule,
+    ...(selectionRule === "manual" ? { lapNumber: manualLap } : {}),
+  });
+}
+
+export function comparisonRequest(reference, comparisons) {
+  return canonicalTelemetryComparison({ reference, comparisons });
+}
+
+export function selectionUsesComparisonService(lapRefs, currentSession) {
+  const current = sessionKey(currentSession);
+  return lapRefs.some((lapRef) => sessionKey(lapRef.sessionRef || lapRef) !== current);
+}
+
+export function formatSeriesLabel(series, { currentYear, currentSession, includeLap = false } = {}) {
+  const parts = [series.driver, String(series.year)];
+  if (currentSession && series.session !== currentSession) parts.push(series.session);
+  if (includeLap && Number.isInteger(Number(series.lap))) parts.push(`V${series.lap}`);
+  return parts.join(" · ");
+}
+
+export function seasonDashIndex(year, currentYear, allYears = []) {
+  const years = [...new Set(allYears.map(Number).filter(Number.isFinite))].sort((a, b) => b - a);
+  const anchor = Number(currentYear);
+  const index = years.indexOf(Number(year));
+  if (Number(year) === anchor) return 0;
+  return Math.max(1, index < 0 ? Math.min(3, Math.max(1, anchor - Number(year))) : Math.min(3, index));
+}
+
+export function toggleSeriesId(source, seriesId) {
+  const next = new Set(source || []);
+  if (next.has(seriesId)) next.delete(seriesId); else next.add(seriesId);
+  return next;
+}
+
+export function referenceFirst(seriesIds, referenceSeriesId) {
+  if (!seriesIds.includes(referenceSeriesId)) throw new TypeError("reference series must be selected");
+  return [referenceSeriesId, ...seriesIds.filter((id) => id !== referenceSeriesId)];
+}
+
+export function createRequestGate() {
+  let current = 0;
+  return {
+    begin() { current += 1; return current; },
+    isCurrent(token) { return token === current; },
+    invalidate() { current += 1; },
+  };
+}
+
+function isAvailable(value, key) {
+  if (!Array.isArray(value) || !value.length) return false;
+  if (key === "phase") return value.some((item) => typeof item === "string" && item.length);
+  return value.some(Number.isFinite);
+}
+
+export function availabilityForSeries(series) {
+  const supplied = series.channelAvailability || {};
+  return Object.fromEntries(TELEMETRY_CHANNELS.map((key) => {
+    if (supplied[key]) return [key, supplied[key]];
+    const available = key === "delta" || isAvailable(series[key], key);
+    return [key, available
+      ? { available: true }
+      : { available: false, reason: "Canal no disponible para la vuelta de origen" }];
+  }));
+}
+
+export function channelAvailabilitySummary(series) {
+  return Object.fromEntries(TELEMETRY_CHANNELS.map((key) => {
+    const availableFor = [];
+    const unavailableFor = [];
+    for (const item of series) {
+      const available = item.channelAvailability?.[key]?.available === true;
+      (available ? availableFor : unavailableFor).push(item.id);
+    }
+    return [key, {
+      available: availableFor.length > 0,
+      availableCount: availableFor.length,
+      totalCount: series.length,
+      availableFor,
+      unavailableFor,
+    }];
+  }));
+}
+
+function sectorTimes(value) {
+  const sectors = value?.sectorTimes || value?.source?.lap?.sectorTimes || null;
+  if (!sectors) return { s1: null, s2: null, s3: null };
+  return {
+    s1: Number.isFinite(sectors.s1) ? sectors.s1 : null,
+    s2: Number.isFinite(sectors.s2) ? sectors.s2 : null,
+    s3: Number.isFinite(sectors.s3) ? sectors.s3 : null,
+  };
+}
+
+function styleSeries(series, currentYear, allYears, currentSession) {
+  const channelAvailability = availabilityForSeries(series);
+  const styled = {
+    ...series,
+    channelAvailability,
+    sectorTimes: sectorTimes(series),
+    dashIndex: allYears.length > 1
+      ? seasonDashIndex(series.year, currentYear, allYears)
+      : (series.styleIndex || 0),
+  };
+  styled.label = formatSeriesLabel(styled, { currentYear, currentSession });
+  styled.fullLabel = formatSeriesLabel(styled, { currentYear, currentSession, includeLap: true });
+  return styled;
+}
+
+export function adaptSameSessionPayload(payload, {
+  sessionRef, event, selections, currentYear = sessionRef.year,
+}) {
+  const selectedByDriver = new Map(selections.map((selection) => [selection.lapRef.driver, selection]));
+  const years = [sessionRef.year];
+  const series = (payload.drivers || []).map((driver) => {
+    const selection = selectedByDriver.get(driver.driver);
+    const lapRef = selection?.lapRef || lapRefFor({ sessionRef, driver: driver.driver }, "manual", driver.lap);
+    const source = {
+      sessionRef: { ...sessionRef, event },
+      driver: {
+        abbreviation: driver.driver,
+        name: selection?.driver?.name || driver.driver,
+        team: selection?.driver?.team || driver.team || null,
+      },
+      lap: {
+        number: Number(driver.lap),
+        selectionRule: lapRef.selectionRule,
+        requestedLapNumber: lapRef.lapNumber,
+        time: driver.lapTime,
+        sectorTimes: sectorTimes(selection?.lap),
+      },
+    };
+    return styleSeries({
+      ...driver,
+      id: resolvedSeriesId(lapRef, driver.lap),
+      source,
+      driverName: source.driver.name,
+      team: source.driver.team,
+      year: sessionRef.year,
+      eventKey: sessionRef.eventKey,
+      event,
+      round: sessionRef.round,
+      session: sessionRef.session,
+      selectionRule: lapRef.selectionRule,
+      sectorTimes: source.lap.sectorTimes,
+    }, currentYear, years, sessionRef.session);
+  });
+  const reference = series[0];
+  return {
+    ...payload,
+    schemaVersion: "2.0-workspace",
+    reference: reference?.id || null,
+    referenceSeriesId: reference?.id || null,
+    referenceLabel: reference?.label || null,
+    drivers: series,
+    series,
+    compatibility: { status: "normal", compatible: true, eventKey: sessionRef.eventKey, warnings: [] },
+    channelAvailability: channelAvailabilitySummary(series),
+  };
+}
+
+export function adaptSameSessionDominance(payload, data) {
+  if (!payload) return null;
+  const byDriver = new Map(data.drivers.map((series) => [series.driver, series]));
+  return {
+    ...payload,
+    drivers: (payload.drivers || []).map((driver) => {
+      const series = byDriver.get(driver.driver);
+      return series ? { ...driver, ...series } : driver;
+    }),
+  };
+}
+
+export function adaptSameSessionLift(payload, data) {
+  if (!payload) return null;
+  const byDriver = new Map(data.drivers.map((series) => [series.driver, series]));
+  return {
+    ...payload,
+    drivers: (payload.drivers || []).map((driver) => {
+      const series = byDriver.get(driver.driver);
+      return series ? { ...driver, id: series.id, label: series.label } : driver;
+    }),
+  };
+}
+
+export function adaptCrossSessionPayload(payload, { currentYear, currentSession }) {
+  const years = (payload.series || []).map((series) => series.year);
+  const series = (payload.series || []).map((item) => styleSeries(item, currentYear, years, currentSession));
+  const data = {
+    ...payload,
+    reference: payload.referenceSeriesId,
+    referenceLabel: series.find((item) => item.id === payload.referenceSeriesId)?.label || payload.referenceSeriesId,
+    drivers: series,
+    series,
+    channelAvailability: channelAvailabilitySummary(series),
+  };
+  const dominance = payload.dominance ? {
+    ...payload.dominance,
+    drivers: series.map((item) => ({
+      id: item.id, driver: item.driver, label: item.label, color: item.color,
+      styleIndex: item.styleIndex, dashIndex: item.dashIndex, lapTime: item.lapTime,
+    })),
+  } : null;
+  return { data, dominance, lift: null };
+}
+
+/* ---- Export shaping -------------------------------------------------------
+   Pure row builders, kept here so the export contract can be tested without a
+   DOM. Every row carries full source identity, and an absent channel exports as
+   an empty cell — never as a fabricated zero. */
+
+export function telemetryCsv(data) {
+  return data.drivers.flatMap((series) => data.distance.map((distanceValue, index) => ({
+    series_id: series.id,
+    year: series.year,
+    event: series.eventKey || series.event || "",
+    session: series.session,
+    driver: series.driver,
+    lap: series.lap,
+    selection_rule: series.selectionRule,
+    distance_m: distanceValue,
+    speed_kmh: series.speed?.[index] ?? "",
+    throttle_pct: series.throttle?.[index] ?? "",
+    brake: series.brake?.[index] ?? "",
+    gear: series.gear?.[index] ?? "",
+    rpm: series.rpm?.[index] ?? "",
+    drs: series.drs?.[index] ?? "",
+    g_long: series.aLong?.[index] ?? "",
+    g_lat: series.aLat?.[index] ?? "",
+    phase: series.phase?.[index] ?? "",
+    delta_s: series.delta?.[index] ?? "",
+  })));
+}
+
+export function mapCsv(data, dominance, mode, subject) {
+  if (mode === "dominance" && dominance) {
+    return dominance.miniSectors.winner.map((winner, index) => {
+      const series = data.drivers[winner];
+      return {
+        mini_sector: index + 1,
+        winner_series_id: series?.id || "",
+        winner_year: series?.year || "",
+        winner_session: series?.session || "",
+        winner_driver: series?.driver || "",
+        winner_lap: series?.lap || "",
+        margin_s: dominance.miniSectors.margin?.[index] ?? "",
+      };
+    });
+  }
+  return data.distance.map((distanceValue, index) => ({
+    series_id: subject?.id || "",
+    year: subject?.year || "",
+    event: subject?.eventKey || subject?.event || "",
+    session: subject?.session || "",
+    driver: subject?.driver || "",
+    lap: subject?.lap || "",
+    selection_rule: subject?.selectionRule || "",
+    map_mode: mode,
+    distance_m: distanceValue,
+    value: subject?.[mode]?.[index] ?? "",
+  }));
+}

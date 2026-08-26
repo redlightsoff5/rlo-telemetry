@@ -16,8 +16,11 @@ export class ApiError extends Error {
   }
 }
 
-async function request(path) {
-  const response = await fetch(path, { headers: { Accept: "application/json" } });
+async function request(path, options = {}) {
+  const response = await fetch(path, {
+    ...options,
+    headers: { Accept: "application/json", ...(options.headers || {}) },
+  });
   let data = null;
   try {
     data = await response.json();
@@ -45,6 +48,30 @@ export function get(path, { fresh = false } = {}) {
   inflight.set(path, promise);
   return promise;
 }
+/** POST JSON with de-duplication and memoisation by the complete request body. */
+export function post(path, body, { fresh = false } = {}) {
+  const encoded = JSON.stringify(body);
+  const key = `POST ${path}\n${encoded}`;
+  if (!fresh && cache.has(key)) return Promise.resolve(cache.get(key));
+  if (inflight.has(key)) return inflight.get(key);
+  const promise = request(path, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: encoded,
+  })
+    .then((data) => {
+      cache.set(key, data);
+      inflight.delete(key);
+      return data;
+    })
+    .catch((error) => {
+      inflight.delete(key);
+      throw error;
+    });
+  inflight.set(key, promise);
+  return promise;
+}
+
 
 /**
  * The Space sleeps after a period of inactivity and every deploy restarts it,
@@ -96,6 +123,7 @@ export const api = {
   energy: (base, drivers) =>
     get(`/api/v2/energy?${base}${drivers ? `&drivers=${encodeURIComponent(drivers)}` : ""}`),
   energyRanking: (base) => get(`/api/v2/energyranking?${base}`),
+  telemetryComparison: (payload) => post("/api/v2/telemetry/compare", payload),
   energyRace: (base, drivers, laps) =>
     get(`/api/v2/energyrace?${base}${drivers ? `&drivers=${encodeURIComponent(drivers)}` : ""}${laps ? `&laps=${laps}` : ""}`),
   dominance: (base, drivers, threshold) =>

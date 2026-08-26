@@ -5,6 +5,10 @@
  * long-run projection. Nothing renders a "load a race to use this" placeholder,
  * because the tab that would need one is simply not shown.
  */
+import {
+  deserializeTelemetryComparison, serializeTelemetryComparison,
+} from "./telemetryState.js";
+
 
 export const state = {
   context: "session",     // "session" | "season"
@@ -19,6 +23,7 @@ export const state = {
   meta: null,             // event/session metadata from the overview payload
   kind: null,             // "practice" | "quali" | "race"
   loaded: false,
+  telemetryComparison: null, // Canonical LapRefs; populated by URL/developer path in Phase 1.
 };
 
 export const SESSION_LABELS = {
@@ -112,6 +117,7 @@ export function readUrl() {
     round: params.get("r") ? Number(params.get("r")) : null,
     session: params.get("s") || null,
     section: params.get("v") || null,
+    telemetryComparison: deserializeTelemetryComparison(params.get("tc")),
   };
 }
 
@@ -126,6 +132,8 @@ export function writeUrl() {
     params.set("y", state.year);
   }
   if (state.section) params.set("v", state.section);
+  const telemetryState = serializeTelemetryComparison(state.telemetryComparison);
+  if (telemetryState) params.set("tc", telemetryState);
   const next = `#${params.toString()}`;
   if (location.hash !== next) history.replaceState(null, "", next);
 }

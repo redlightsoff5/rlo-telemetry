@@ -342,7 +342,7 @@ def _layer_loaded(session, layer: str) -> bool:
 
 
 def load_session(year: int, rnd: int, code: str, *, laps=True, telemetry=False,
-                 weather=False, messages=False):
+                 weather=False, messages=False, return_info=False):
     """Load (and memoise) a FastF1 session.
 
     Re-uses an already-loaded session when it holds at least as much data as the
@@ -363,6 +363,7 @@ def load_session(year: int, rnd: int, code: str, *, laps=True, telemetry=False,
     key = _cache_key(year, rnd, code)
     with _session_lock:
         hit = _SESSION_CACHE.get(key)
+        upgraded = False
         if hit is not None:
             age = time.time() - hit["ts"]
             expired = hit.get("provisional") and age > _PROVISIONAL_TTL
@@ -371,6 +372,13 @@ def load_session(year: int, rnd: int, code: str, *, laps=True, telemetry=False,
             if not expired and all(have.get(k) or not v for k, v in need.items()):
                 _SESSION_CACHE.move_to_end(key)
                 log.info("session %s HIT (age %.0fs) layers=%s", key, age, _layers(have))
+                if return_info:
+                    return hit["session"], {
+                        "key": key,
+                        "cacheHit": True,
+                        "cacheUpgrade": False,
+                        "layers": dict(have),
+                    }
                 return hit["session"]
             log.info(
                 "session %s %s (age %.0fs) have=%s need=%s",
@@ -383,6 +391,7 @@ def load_session(year: int, rnd: int, code: str, *, laps=True, telemetry=False,
             telemetry = telemetry or have.get("telemetry", False)
             weather = weather or have.get("weather", False)
             messages = messages or have.get("messages", False)
+            upgraded = not expired
             # A stale provisional entry is re-fetched from scratch: re-loading
             # into the same Session object would keep whatever partial frames it
             # already holds.
@@ -417,6 +426,13 @@ def load_session(year: int, rnd: int, code: str, *, laps=True, telemetry=False,
             key, _layers(requested), _layers(loaded), provisional,
             " lease=%ds" % _PROVISIONAL_TTL if provisional else "",
         )
+        if return_info:
+            return session, {
+                "key": key,
+                "cacheHit": False,
+                "cacheUpgrade": upgraded,
+                "layers": dict(loaded),
+            }
         return session
 
 

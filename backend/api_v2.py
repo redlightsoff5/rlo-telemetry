@@ -11,12 +11,19 @@ assumptions and limitations. That block is what the ⓘ buttons in the UI show.
 from __future__ import annotations
 
 from collections import OrderedDict
+from copy import deepcopy
 
 import numpy as np
 import pandas as pd
 from flask import Blueprint, jsonify, request
 
 import fastf1.exceptions
+from comparison import (
+    ComparisonRequest,
+    ComparisonService,
+    ComparisonValidationError,
+    comparison_cache_key,
+)
 
 from core import (
     COMPOUND_SHORT,
@@ -59,6 +66,7 @@ from metrics import (
     lap_frame,
     lap_payload,
     linear_slope,
+    adaptive_mini_sector_count,
     mini_sector_dominance,
     order_by_results,
     team_aggregate,
@@ -110,6 +118,13 @@ def _lap_telemetry(session, abbr, lap_no, key):
     Returns ``(lap, telemetry)``. A lap whose trace is too short or has no
     distance channel is unusable for any distance-synchronised comparison, and
     saying so here means every caller drops the same laps for the same reason.
+
+    An explicitly requested lap that does not exist raises instead. Quietly
+    answering with the fastest lap would put a different lap than the one asked
+    for behind the same label, which is the one thing a telemetry comparison
+    cannot do — and it would disagree with the canonical POST service, which
+    already refuses. ``lap_no=None`` means "no lap was specified", so resolving
+    the fastest there is the answer to the question, not a substitution.
     """
     cache_key = (key, abbr, lap_no)
     hit = _TEL_CACHE.get(cache_key)
@@ -123,8 +138,13 @@ def _lap_telemetry(session, abbr, lap_no, key):
         lap = None
         if lap_no:
             sub = d_laps[d_laps["LapNumber"] == lap_no]
-            if not sub.empty:
-                lap = sub.iloc[0]
+            if sub.empty:
+                raise ComparisonValidationError(
+                    f"La vuelta {lap_no} de {abbr} no existe en esta sesión.",
+                    code="manual_lap_not_found", status=422,
+                    details={"driver": abbr, "requestedLapNumber": lap_no},
+                )
+            lap = sub.iloc[0]
         if lap is None:
             lap = d_laps.pick_fastest()
         try:
@@ -141,6 +161,30 @@ def _lap_telemetry(session, abbr, lap_no, key):
     while len(_TEL_CACHE) > _TEL_CACHE_MAX:
         _TEL_CACHE.popitem(last=False)
     return result
+
+
+def _parse_lap_pick(item):
+    """``ABBR`` or ``ABBR:LAP`` -> ``(abbr, lap_no or None)``.
+
+    A lap token that is present but not a positive integer is a malformed
+    request, not a request for the fastest lap.
+    """
+    abbr, _, lap_txt = item.partition(":")
+    abbr = abbr.strip().upper()
+    lap_txt = lap_txt.strip()
+    if not lap_txt:
+        return abbr, None
+    try:
+        lap_no = int(lap_txt)
+    except ValueError:
+        lap_no = 0
+    if lap_no <= 0:
+        raise ComparisonValidationError(
+            f"Número de vuelta no válido para {abbr}: {lap_txt!r}.",
+            code="invalid_lap_number", status=400,
+            details={"driver": abbr, "requestedLapNumber": lap_txt},
+        )
+    return abbr, lap_no
 
 
 def _prepare(code_default=None, *, telemetry=False, weather=False):
@@ -180,7 +224,12 @@ def _cached(name, builder):
     hit = payload_cache_get(key)
     if hit is not None:
         return jsonify(hit)
-    ctx, err = builder()
+    try:
+        ctx, err = builder()
+    except ComparisonValidationError as exc:
+        # An explicitly requested lap that does not exist is the caller's to
+        # fix, and it must never be cached as if it were an answer.
+        return jsonify(exc.payload()), exc.status
     if err is not None:
         return err
     payload, session = ctx
@@ -1266,12 +1315,7 @@ def liftcoast():
 
         picks = []
         for item in wanted[:MAX_COMPARE_DRIVERS]:
-            abbr, _, lap_txt = item.partition(":")
-            try:
-                lap_no = int(lap_txt) if lap_txt else None
-            except ValueError:
-                lap_no = None
-            picks.append((abbr, lap_no))
+            picks.append(_parse_lap_pick(item))
         if not picks:
             fastest = df.dropna(subset=["secs"]).sort_values("secs").drop_duplicates("Driver")
             picks = [(d, None) for d in fastest["Driver"].head(2)]
@@ -1350,12 +1394,7 @@ def dominance():
 
         picks = []
         for item in wanted[:MAX_COMPARE_DRIVERS]:
-            abbr, _, lap_txt = item.partition(":")
-            try:
-                lap_no = int(lap_txt) if lap_txt else None
-            except ValueError:
-                lap_no = None
-            picks.append((abbr, lap_no))
+            picks.append(_parse_lap_pick(item))
         if len(picks) < 2:
             fastest = df.dropna(subset=["secs"]).sort_values("secs").drop_duplicates("Driver")
             picks = [(d, None) for d in fastest["Driver"].head(2)]
@@ -1435,9 +1474,7 @@ def dominance():
 
 def _mini_sector_count(lap_distance: float) -> int:
     """Resolution scaled to circuit length: ~150–200 m per mini-sector."""
-    if not lap_distance or lap_distance <= 0:
-        return 25
-    return int(max(20, min(40, round(lap_distance / 170))))
+    return adaptive_mini_sector_count(lap_distance)
 
 
 def _corners(session):
@@ -1750,6 +1787,43 @@ def degradation_v2():
 
 
 # --------------------------------------------------------------------------- #
+# Canonical telemetry comparison across sessions and seasons
+# --------------------------------------------------------------------------- #
+_COMPARISON_SERVICE = ComparisonService()
+
+
+@bp.route("/telemetry/compare", methods=["POST"])
+def telemetry_compare():
+    """Compare explicit LapRefs without inheriting legacy endpoint semantics."""
+    try:
+        request_model = ComparisonRequest.from_payload(request.get_json(silent=True))
+        cache_key = comparison_cache_key(request_model)
+    except ComparisonValidationError as exc:
+        return jsonify(exc.payload()), exc.status
+
+    cached = payload_cache_get(cache_key)
+    if cached is not None:
+        payload = deepcopy(cached)
+        performance = payload.setdefault("performance", {})
+        performance["cachedProcessingMs"] = performance.get("processingMs")
+        performance["processingMs"] = 0.0
+        performance["resultCacheHit"] = True
+        performance["sessionLoadCalls"] = 0
+        performance["sessionsLoaded"] = 0
+        performance["sessionCacheHits"] = 0
+        performance["sessionCacheUpgrades"] = 0
+        return jsonify(payload)
+
+    try:
+        result = _COMPARISON_SERVICE.compare(request_model)
+    except ComparisonValidationError as exc:
+        return jsonify(exc.payload()), exc.status
+
+    if not result.provisional:
+        payload_cache_put(cache_key, result.payload)
+    return jsonify(result.payload)
+
+# --------------------------------------------------------------------------- #
 # 9. Lap compare — distance-synchronised telemetry traces
 # --------------------------------------------------------------------------- #
 @bp.route("/lapcompare")
@@ -1762,12 +1836,7 @@ def lapcompare():
         wanted = [d.strip().upper() for d in (request.args.get("drivers") or "").split(",") if d.strip()]
         picks = []
         for item in wanted[:MAX_COMPARE_DRIVERS]:
-            abbr, _, lap_txt = item.partition(":")
-            try:
-                lap_no = int(lap_txt) if lap_txt else None
-            except ValueError:
-                lap_no = None
-            picks.append((abbr, lap_no))
+            picks.append(_parse_lap_pick(item))
         if len(picks) < 2:
             fastest = df.dropna(subset=["secs"]).sort_values("secs").drop_duplicates("Driver")
             picks = [(d, None) for d in fastest["Driver"].head(2)]
@@ -1792,7 +1861,12 @@ def lapcompare():
                 "compound": lap.get("Compound") if isinstance(lap.get("Compound"), str) else None,
                 "tyreAge": num(lap.get("TyreLife"), 0),
                 "lapDistance": num(float(dist[-1]), 1),
-                "_d": d, "_tel": tel,
+                "sectorTimes": {
+                    "s1": td_to_seconds(lap.get("Sector1Time")),
+                    "s2": td_to_seconds(lap.get("Sector2Time")),
+                    "s3": td_to_seconds(lap.get("Sector3Time")),
+                },
+                "_d": d, "_tel": tel, "_lap": lap,
             })
         if len(entries) < 2:
             return None, api_error("Se necesitan dos vueltas con telemetría para comparar.", 404)
@@ -1825,6 +1899,27 @@ def lapcompare():
                 row["aLong"] = [num(v, 2) for v in np.interp(frac, d, accel["aLong"])]
                 if accel.get("aLat") is not None:
                     row["aLat"] = [num(v, 2) for v in np.interp(frac, d, accel["aLat"])]
+            # Derived pedal-state phase, using the SAME thresholds and the same
+            # priority as the cross-session comparison service, so the channel
+            # means exactly one thing wherever it appears. Without this the
+            # workspace could offer Fase for a historical comparison and not for
+            # the current session, which is the same question asked twice.
+            # This is pedal state, NOT power-unit deployment.
+            quality = telemetry_quality(tel)
+            if quality.get("throttle") and quality.get("brake"):
+                phase = []
+                for thr_v, brk_v in zip(g("Throttle"), g("Brake")):
+                    if not (np.isfinite(thr_v) and np.isfinite(brk_v)):
+                        phase.append(None)
+                    elif brk_v > DRIVING_STATE["brake_active"]:
+                        phase.append("braking")
+                    elif thr_v >= DRIVING_STATE["full_throttle_pct"]:
+                        phase.append("full_throttle")
+                    elif thr_v <= DRIVING_STATE["coast_throttle_pct"]:
+                        phase.append("coasting")
+                    else:
+                        phase.append("partial_throttle")
+                row["phase"] = phase
             if "X" in tel and "Y" in tel:
                 row["x"] = [num(v, 1) for v in g("X")]
                 row["y"] = [num(v, 1) for v in g("Y")]
@@ -1839,7 +1934,7 @@ def lapcompare():
             "referenceTime": [num(v, 3) for v in ref_time],
             "drivers": out,
             "corners": _corners(session),
-            "sectorBounds": _sector_bounds(session, ref["_tel"], float(ref["lapDistance"])),
+            "sectorBounds": _sector_bounds(ref["_lap"], ref["_tel"], float(ref["lapDistance"])),
             "deltaConvention": {
                 "reference": ref["driver"],
                 "positive": f"por encima de 0 = {ref['driver']} va por delante",
@@ -1850,7 +1945,7 @@ def lapcompare():
                 "filtering": "Vueltas elegidas por el usuario; por defecto la más rápida de cada piloto.",
                 "calculation": "Todos los canales se re-muestrean sobre una malla común de FRACCIÓN de vuelta (0–1) y se dibujan sobre la distancia de la vuelta de referencia. El delta es la diferencia de tiempo transcurrido en cada punto.",
                 "assumptions": "Las dos vueltas empiezan y acaban en la línea de meta; normalizar por fracción garantiza que el delta final coincide con la diferencia real de tiempo de vuelta.",
-                "limitations": "La telemetría está muestreada a intervalos irregulares e interpolada; los picos muy cortos pueden suavizarse ligeramente. Las aceleraciones longitudinal y lateral NO se transmiten: se derivan de la velocidad y de la curvatura de la trazada registrada, así que son estimaciones comparables entre pilotos de la misma sesión, no los valores del telemetry del equipo.",
+                "limitations": "La telemetría está muestreada a intervalos irregulares e interpolada; los picos muy cortos pueden suavizarse ligeramente. Las aceleraciones longitudinal y lateral NO se transmiten: se derivan de la velocidad y de la curvatura de la trazada registrada, así que son estimaciones comparables entre pilotos de la misma sesión, no los valores del telemetry del equipo. La fase de conducción es una clasificación DERIVADA de los pedales (freno, gas a fondo, levantado, parcial); no es el despliegue de la unidad de potencia.",
             },
         }
         return (payload, session), None
@@ -1858,15 +1953,19 @@ def lapcompare():
     return _cached("lapcompare", build)
 
 
-def _sector_bounds(session, tel, lap_distance):
-    """Distance at which each sector ends, from the reference lap's timing."""
+def _sector_bounds(lap, tel, lap_distance):
+    """Distance at which each sector ends, from the EXPLICIT reference lap.
+
+    Reading the session's fastest lap here instead would draw the dividers of a
+    different lap across a comparison whose reference is not that lap, which is
+    exactly the explicit-reference guarantee the workspace is built on. This
+    matches ``comparison.py::_sector_bounds`` so both request paths agree.
+    """
     try:
-        laps = session.laps
-        if laps is None or laps.empty:
+        if lap is None:
             return []
-        fastest = laps.pick_fastest()
-        s1 = fastest.get("Sector1Time")
-        s2 = fastest.get("Sector2Time")
+        s1 = lap.get("Sector1Time")
+        s2 = lap.get("Sector2Time")
         if pd.isna(s1) or pd.isna(s2):
             return []
         t = tel["Time"].dt.total_seconds().to_numpy(dtype=float)
@@ -1989,7 +2088,7 @@ def energy_detail():
                 continue
             if bounds_cache is None:
                 try:
-                    bounds_cache = _sector_bounds(session, lap.get_telemetry(),
+                    bounds_cache = _sector_bounds(lap, lap.get_telemetry(),
                                                   lap_distance or 0.0)
                 except Exception:  # noqa: BLE001
                     bounds_cache = []

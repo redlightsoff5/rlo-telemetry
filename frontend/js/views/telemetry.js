@@ -19,6 +19,7 @@
 import { el, mount, clear, dismissable } from "../dom.js";
 import { api } from "../api.js";
 import { state, exportContext } from "../state.js";
+import { buildTelemetryController } from "../telemetryController.js";
 import { withState, emptyState } from "../ui/states.js";
 import { chartCard } from "../ui/card.js";
 import { segmented, searchableSelect, searchableMulti, groupByTeam } from "../ui/controls.js";
@@ -56,10 +57,13 @@ const LAP_MODES = [
 export async function renderTelemetry(target, { trackChart }) {
   return withState(target, async () => {
     const catalogue = await api.lapsCatalogue(state.base);
-    return build(catalogue, trackChart);
+    return buildTelemetryController({
+      catalogue, trackChart, workspace, lapExplorerCard, sync,
+    });
   }, { steps: ["Descargando el catálogo de vueltas", "Preparando el workspace"] });
 }
 
+/* The workspace and lap explorer below are shared by both request paths. */
 function build(catalogue, trackChart) {
   sync.listeners.clear();
   sync.index = null;
@@ -631,7 +635,27 @@ function explorerTable(catalogue) {
 /* Workspace: traces + sticky map + transport                                  */
 /* ========================================================================== */
 function workspace(data, dominance, lift, sel, trackChart) {
-  const ui = { channels: "essential", mapMode: dominance ? "dominance" : "speed", corners: true, speed: 1 };
+  const channelDefs = [
+    { key: "delta", label: "Delta", required: true },
+    { key: "speed", label: "Velocidad", required: true },
+    { key: "throttle", label: "Acelerador" },
+    { key: "brake", label: "Freno" },
+    { key: "gear", label: "Marcha" },
+    { key: "rpm", label: "RPM" },
+    { key: "drs", label: "DRS" },
+    { key: "aLong", label: "G longitudinal" },
+    { key: "aLat", label: "G lateral" },
+    { key: "phase", label: "Fase" },
+  ];
+  let savedChannels = null;
+  try { savedChannels = JSON.parse(localStorage.getItem("rlo.telemetry.channels") || "null"); } catch { /* private mode */ }
+  const channels = new Set(Array.isArray(savedChannels) ? savedChannels : ["delta", "speed", "throttle", "brake"]);
+  channels.add("delta");
+  channels.add("speed");
+  const ui = {
+    channels, mapMode: dominance ? "dominance" : "speed", mapSubject: data.reference,
+    corners: true, speed: 1,
+  };
   const playback = { playing: false, t: 0, total: 0, stop: null, last: 0 };
   const refTime = data.referenceTime || [];
   playback.total = refTime.length ? refTime[refTime.length - 1] : 0;
@@ -656,17 +680,17 @@ function workspace(data, dominance, lift, sel, trackChart) {
   /* ---- the focus model -------------------------------------------------- #
      Reference and focused cars at full strength; everything else recedes but
      stays on screen, because the field is what makes a gap mean anything. */
-  const visibleDrivers = () => data.drivers.filter((d) => !isHidden(d.driver));
+  const visibleDrivers = () => data.drivers.filter((d) => !isHidden(d.id));
   const crowded = () => data.drivers.length > CROWD;
-  const isHidden = (abbr) => sel.hidden.has(abbr) && abbr !== data.reference;
-  const isEmphasised = (abbr) => {
-    if (hovered) return abbr === hovered;
-    if (sel.focus.size) return sel.focus.has(abbr) || abbr === data.reference;
+  const isHidden = (seriesId) => sel.hidden.has(seriesId) && seriesId !== data.reference;
+  const isEmphasised = (seriesId) => {
+    if (hovered) return seriesId === hovered;
+    if (sel.focus.size) return sel.focus.has(seriesId) || seriesId === data.reference;
     return !crowded();
   };
-  const alphaFor = (abbr) => {
-    if (abbr === data.reference) return 1;
-    if (isEmphasised(abbr)) return 1;
+  const alphaFor = (seriesId) => {
+    if (seriesId === data.reference) return 1;
+    if (isEmphasised(seriesId)) return 1;
     return hovered || sel.focus.size || crowded() ? 0.35 : 1;
   };
 
@@ -679,7 +703,7 @@ function workspace(data, dominance, lift, sel, trackChart) {
     filename: "comparacion-vueltas",
     methodology: data.methodology,
     context: () => exportContext(),
-    csv: () => data.distance.map((d, i) => {
+    csv: () => telemetryCsv(data) || data.distance.map((d, i) => {
       const row = { distancia_m: d };
       for (const s of data.drivers) {
         row[`${s.driver}_velocidad_kmh`] = s.speed[i];
@@ -697,7 +721,7 @@ function workspace(data, dominance, lift, sel, trackChart) {
   });
   tracesCard.node.querySelector(".card-controls")
     .insertAdjacentElement("beforebegin", transport());
-  tracesCard.setBody(hud.node, tracesBox, focusBar);
+  tracesCard.setBody(compatibilityNotice(data.compatibility), comparisonSummary(data), hud.node, tracesBox, focusBar);
   // The full-screen view is the SAME chart, adopted into the same workspace:
   // it joins the cursor, gets its own HUD, and playback keeps driving it.
   // A shared image of the channels is worth much more with the circuit beside
@@ -714,15 +738,7 @@ function workspace(data, dominance, lift, sel, trackChart) {
   const tracesChart = trackChart(createChart(tracesBox, tracesSpecFor()));
   tracesCard.setChart(tracesChart, tracesSpecFor);
   tracesCard.setControls([
-    segmented({
-      label: "Canales",
-      options: [
-        { value: "essential", label: "Esencial", title: "Delta, velocidad, acelerador, freno y marcha" },
-        { value: "expert", label: "Expert", title: "Añade RPM, DRS y aceleraciones derivadas" },
-      ],
-      value: ui.channels,
-      onChange: (v) => { ui.channels = v; tracesChart.update(tracesSpecFor()); },
-    }),
+    channelControl(),
     segmented({
       label: "Curvas",
       options: [{ value: "on", label: "Mostrar" }, { value: "off", label: "Ocultar" }],
@@ -737,15 +753,22 @@ function workspace(data, dominance, lift, sel, trackChart) {
   ]);
   tracesCard.setNote(`Por encima de 0 el delta indica que ${data.reference} va por delante. En la línea de meta coincide exactamente con la diferencia de tiempo de vuelta.`);
   renderFocusBar();
+  // Series IDs drive interaction; human-readable source identity drives labels.
+  tracesCard.setMeta([
+    `referencia ${data.referenceLabel || data.drivers[0]?.label || data.reference}`,
+    `${data.drivers.length} vueltas`, "sincronizadas por distancia",
+  ]);
+  tracesCard.setNote(`El delta es tiempo transcurrido de cada serie menos ${data.referenceLabel || "la referencia"}; la referencia termina exactamente en 0.000 s.`);
 
   /* ---- estimated lift & coast, flattened into paintable distance windows ---- */
   // One entry per detected event: the stretch of lap between lifting off and
   // getting on the brakes, tagged with whose it is. The map paints these and
   // nothing else, so a bare circuit means nobody lifted.
   const liftZones = (lift?.drivers || []).flatMap((d) => {
-    const meta = data.drivers.find((x) => x.driver === d.driver);
+    const meta = data.drivers.find((x) => x.id === d.id || x.driver === d.driver);
     return (d.liftCoast?.events || []).map((e) => ({
-      driver: d.driver,
+      id: meta?.id || d.id,
+      driver: meta?.label || d.driver,
       color: meta?.color || d.color,
       from: e.liftDistance,
       to: e.brakeDistance,
@@ -787,14 +810,35 @@ function workspace(data, dominance, lift, sel, trackChart) {
     { value: "liftcoast", label: "Lift & Coast", title: "Tramos donde se levanta antes de frenar (estimado)" },
   ].filter((m) => (m.value !== "dominance" || dominance)
     && (m.value !== "liftcoast" || liftZones.length));
+  const mapSubjectSelect = el("select", {
+    "aria-label": "Serie mostrada en el mapa",
+    onchange: (event) => {
+      ui.mapSubject = event.target.value;
+      mapChart.update(mapSpecFor());
+      renderMapLegend();
+    },
+  }, data.drivers.map((series) => el("option", {
+    value: series.id, selected: series.id === ui.mapSubject,
+  }, series.fullLabel || series.label || series.driver)));
+  const mapSubjectControl = el("div.control-group.map-subject",
+    el("span.micro", {}, "Mapa"), mapSubjectSelect);
   mapCard.setControls([
     segmented({
       label: "Modo",
       options: MAP_MODES,
       value: ui.mapMode,
-      onChange: (v) => { ui.mapMode = v; mapChart.update(mapSpecFor()); renderMapLegend(); },
+      onChange: (v) => {
+        ui.mapMode = v;
+        mapSubjectSelect.disabled = v === "dominance";
+        mapSubjectControl.classList.toggle("is-disabled", v === "dominance");
+        mapChart.update(mapSpecFor());
+        renderMapLegend();
+      },
     }),
+    mapSubjectControl,
   ]);
+  mapSubjectSelect.disabled = ui.mapMode === "dominance";
+  mapSubjectControl.classList.toggle("is-disabled", ui.mapMode === "dominance");
   renderMapLegend();
 
   /* ---- keep both charts on the shared cursor ---- */
@@ -809,9 +853,16 @@ function workspace(data, dominance, lift, sel, trackChart) {
   updateReadout();
   updateClock();
 
+  const divider = el("div.workspace-divider", {
+    role: "separator", "aria-label": "Redimensionar gráfico y mapa", "aria-orientation": "vertical",
+  }, el("button.workspace-reset", {
+    type: "button", title: "Restablecer 65 / 35",
+  }, "↺"));
   const node = el("div.workspace",
-    el("div", tracesCard.node),
+    el("div.workspace-traces", tracesCard.node),
+    divider,
     el("div.workspace-map", mapCard.node));
+  configureWorkspaceSplit(node, divider);
   return node;
 
   /* ---------------- focus legend ---------------- */

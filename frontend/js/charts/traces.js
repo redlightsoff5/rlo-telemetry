@@ -37,6 +37,9 @@ export function tracesSpec(opts) {
   // Every panel's name sits in the gap ABOVE it, never on top of its data.
   const LABEL_BAND = 17;
   const GAP = 9;
+  const legendSeries = series.filter((item) => !item.hidden);
+  const legendColumns = Math.max(2, Math.floor((typeof window === "undefined" ? 900 : window.innerWidth) / 190));
+  const legendRows = Math.ceil(legendSeries.length / legendColumns);
 
   return {
     height: () => Math.round(totalWeight + (LABEL_BAND + GAP) * panels.length + 46),
@@ -46,6 +49,8 @@ export function tracesSpec(opts) {
         const values = panel.ticks || [0, 100];
         return values.map((v) => (panel.format ? panel.format(v) : String(v)));
       });
+      const renderLegendColumns = Math.max(2, Math.floor((g.width - g.s(90)) / g.s(145)));
+      const renderLegendRows = Math.ceil(legendSeries.length / renderLegendColumns);
       const p = g.reserve({
         yTicks: yTickSamples.concat(["-0.00", "000"]),
         xTicks: ["0000 m"],
@@ -54,7 +59,7 @@ export function tracesSpec(opts) {
         // panel, so that band has to be bought before the plot rect is set —
         // otherwise the top row is clipped by the edge of the canvas.
         top: 8,
-        topLabels: LABEL_BAND + TYPE.micro * 1.6,
+        topLabels: LABEL_BAND + TYPE.micro * 1.6 + renderLegendRows * 15,
         right: 16,
         left: 8,
       });
@@ -81,6 +86,23 @@ export function tracesSpec(opts) {
       // Hidden series leave the plot entirely, including the axis domain: a
       // car you have switched off must not keep stretching the scale.
       const visible = series.filter((s) => !s.hidden);
+      // Source identity is part of the canvas so PNG exports remain clear.
+      const columns = Math.max(2, Math.floor(p.w / g.s(145)));
+      const itemWidth = p.w / columns;
+      const rows = Math.ceil(legendSeries.length / columns);
+      const legendTop = p.y0 - g.s(LABEL_BAND + TYPE.micro * 1.6 + rows * 15);
+      legendSeries.forEach((item, index) => {
+        const column = index % columns;
+        const row = Math.floor(index / columns);
+        const lx = p.x0 + column * itemWidth;
+        const ly = legendTop + g.s(8 + row * 15);
+        g.line(lx, ly, lx + g.s(18), ly, {
+          color: readable(item.color), width: g.s(1.6), dash: dashFor(item.dashIndex ?? item.styleIndex),
+        });
+        g.text(item.label || item.id, lx + g.s(24), ly, {
+          size: TYPE.micro, color: g.t.text2, baseline: "middle",
+        });
+      });
 
       for (const { panel, top: y0, bottom: y1 } of layout) {
         const values = visible.flatMap((s) => s.values[panel.key] || []).filter(Number.isFinite);
@@ -165,7 +187,7 @@ export function tracesSpec(opts) {
             });
           }
           const width = (panel.key === "delta" ? 2 : 1.4) * (s.emphasis ? 1.15 : 1);
-          g.path(pts, { color, width: g.s(width), dash: dashFor(s.styleIndex), alpha: opacity });
+          g.path(pts, { color, width: g.s(width), dash: dashFor(s.dashIndex ?? s.styleIndex), alpha: opacity });
         }
         ctx.restore();
       }

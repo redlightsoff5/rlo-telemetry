@@ -1,0 +1,653 @@
+/* Telemetry selection and request orchestration.
+ *
+ * Current-session interaction stays on the fast GET path.  The moment a
+ * different SessionRef is present, one canonical POST supplies the exact same
+ * workspace through telemetryModel's adapter.
+ */
+
+import { el, mount, clear } from "./dom.js";
+import { api } from "./api.js";
+import {
+  state, writeUrl, exportContext, SESSION_LABELS, SESSION_ES,
+} from "./state.js";
+import { chartCard } from "./ui/card.js";
+import { searchableMulti, groupByTeam } from "./ui/controls.js";
+import { emptyState } from "./ui/states.js";
+import { driverCardImage, MAX_DRIVER_CARDS } from "./export/driverCards.js";
+import { drivingBlock } from "./views/driving.js";
+import { dynamicsBlock } from "./views/dynamics.js";
+import { telemetryWorkspace } from "./telemetryWorkspace.js";
+import {
+  adaptCrossSessionPayload, adaptSameSessionDominance, adaptSameSessionLift,
+  adaptSameSessionPayload, comparisonRequest, createRequestGate, formatSeriesLabel,
+  lapForRule, lapRefFor, resolvedSeriesId, selectionUsesComparisonService,
+  sessionKey, sourceKey,
+} from "./telemetryModel.js";
+import {
+  canonicalEventKey, canonicalSessionCode, MAX_TELEMETRY_SERIES,
+} from "./telemetryState.js";
+import {
+  DASH, lapTime, isNum, readable, compoundColor, compoundLabel, compoundShort,
+} from "./format.js";
+
+const LAP_MODES = [
+  { value: "fastest", label: "Vuelta rápida" },
+  { value: "representative", label: "Mejor representativa" },
+  { value: "manual", label: "Manual" },
+];
+
+function eventKeyForCurrent() {
+  return canonicalEventKey(state.event?.location || state.meta?.location || state.event?.name || state.meta?.event);
+}
+
+function currentSessionRef() {
+  return {
+    year: state.year,
+    eventKey: eventKeyForCurrent(),
+    round: state.round,
+    session: canonicalSessionCode(state.session),
+  };
+}
+
+function labelForSource(source, lap = null) {
+  return formatSeriesLabel({
+    driver: source.driver,
+    year: source.sessionRef.year,
+    session: source.sessionRef.session,
+    lap: lap?.lap,
+  }, { currentYear: state.year, currentSession: state.session, includeLap: !!lap });
+}
+
+function sessionBase(ref) {
+  return `year=${ref.year}&round=${ref.round}&session=${ref.session}`;
+}
+
+export async function buildTelemetryController({
+  catalogue, trackChart, lapExplorerCard, sync,
+}) {
+  sync.listeners.clear();
+  sync.index = null;
+
+  const currentRef = currentSessionRef();
+  const currentSessionKey = sessionKey(currentRef);
+  const root = el("div.telemetry-view");
+
+  if ((catalogue.drivers || []).length < 2) {
+    root.append(emptyState("Telemetría no disponible", "Esta sesión no tiene vueltas suficientes para comparar."));
+    return root;
+  }
+
+  /* What the backend actually resolved for each source, keyed by source key.
+     The client can predict "fastest" from the lap catalogue, but the server
+     resolves it through FastF1's pick_fastest, which prefers an ACCURATE lap
+     and so can legitimately land on a different lap than the raw quickest.
+     Displaying the prediction would promise a lap the analysis never used, and
+     would build series IDs that no longer match the ones focus/hide hold. */
+  const resolvedLaps = new Map();
+  const sources = new Map();
+  const currentKeys = new Map();
+  for (const driver of catalogue.drivers) {
+    const lapRef = lapRefFor({ sessionRef: currentRef, driver: driver.driver }, "fastest");
+    const key = sourceKey(lapRef);
+    currentKeys.set(driver.driver, key);
+    sources.set(key, {
+      key, origin: "current", sessionRef: currentRef,
+      driver: driver.driver, driverData: driver, catalogue,
+    });
+  }
+
+  const first = catalogue.drivers[0].driver;
+  const second = catalogue.drivers[1].driver;
+  const sel = {
+    referenceKey: currentKeys.get(first),
+    compareKeys: [currentKeys.get(second)],
+    lapMode: new Map(),
+    manualLap: new Map(),
+    focus: new Set(),
+    hidden: new Set(),
+  };
+  for (const key of sources.keys()) sel.lapMode.set(key, "fastest");
+
+  await restoreState();
+
+  const selectorSlot = el("div");
+  const requestStatus = el("div.telemetry-request-status", { role: "status", "aria-live": "polite" });
+  const workspaceSlot = el("div");
+  const explorerSlot = el("div");
+  const tabPane = el("div");
+  const comparePane = el("div", requestStatus, workspaceSlot, explorerSlot);
+  let activeTab = "compare";
+  const tabs = [
+    { id: "compare", label: "Comparación" },
+    { id: "driving", label: "Conducción & energía" },
+    { id: "dynamics", label: "Dinámica" },
+  ];
+  const tabsNav = el("div.subtabs", { role: "tablist" }, tabs.map((tab) => el("button", {
+    type: "button", role: "tab", dataset: { tab: tab.id },
+    "aria-selected": String(tab.id === activeTab),
+    onclick: () => selectTab(tab.id),
+  }, tab.label)));
+  root.append(
+    el("div.telemetry-head",
+      el("h2", {
+        title: "Un workspace sincronizado: vueltas, canales y circuito comparten el mismo punto de la vuelta.",
+      }, "Telemetría"),
+      tabsNav),
+    selectorSlot, comparePane, tabPane);
+
+  const explorer = lapExplorerCard(catalogue, {
+    isSelected: (abbr) => activeKeys().includes(currentKeys.get(abbr)),
+    referenceOf: () => sources.get(sel.referenceKey)?.driver,
+    lapOf: (abbr) => selectedLap(currentKeys.get(abbr))?.lap,
+    assign: (abbr, lapNumber, { asReference = false } = {}) => {
+      const key = currentKeys.get(abbr);
+      sel.lapMode.set(key, "manual");
+      sel.manualLap.set(key, lapNumber);
+      addKey(key, { asReference });
+    },
+  });
+  mount(explorerSlot, explorer.node);
+
+  const selector = selectorCard();
+  mount(selectorSlot, selector.node);
+
+  let lastCompare = null;
+  let lastRequestWasHistorical = false;
+  const gate = createRequestGate();
+  let debounce = null;
+  let delayedStatus = null;
+
+  function rebuild({ immediate = false } = {}) {
+    pruneVisibility();
+    persistState();
+    selector.render();
+    explorer.refreshSelection();
+    clearTimeout(debounce);
+    debounce = setTimeout(refresh, immediate ? 0 : 300);
+  }
+
+  async function refresh() {
+    const selection = resolvedSelections();
+    if (selection.length < 2) {
+      mount(workspaceSlot, el("section.card", el("div.card-body",
+        emptyState("Añade otra vuelta", "La comparación necesita una referencia y al menos otra vuelta."))));
+      return;
+    }
+    const unresolved = selection.find((item) => !item.lap);
+    if (unresolved) {
+      mount(workspaceSlot, el("section.card", el("div.card-body",
+        emptyState("Vuelta no válida", `${labelForSource(unresolved.source)} no tiene una vuelta válida para la regla seleccionada.`))));
+      return;
+    }
+
+    const refs = selection.map((item) => item.lapRef);
+    const historical = selectionUsesComparisonService(refs, currentRef);
+    const token = gate.begin();
+    lastRequestWasHistorical = historical;
+    setBusy(true);
+    showRequestStatus(selection, historical, !lastCompare);
+    try {
+      let next;
+      if (historical) {
+        const body = comparisonRequest(refs[0], refs.slice(1));
+        const payload = await api.telemetryComparison(body);
+        if (!gate.isCurrent(token)) return;
+        next = adaptCrossSessionPayload(payload, { currentYear: state.year, currentSession: state.session });
+      } else {
+        const spec = selection.map((item) => `${item.source.driver}:${item.lap.lap}`).join(",");
+        const compare = await api.lapCompare(state.base, spec);
+        if (!gate.isCurrent(token)) return;
+        const dominanceRaw = await api.dominance(state.base, spec).catch(() => null);
+        if (!gate.isCurrent(token)) return;
+        const liftRaw = await api.liftCoast(state.base, spec).catch(() => null);
+        if (!gate.isCurrent(token)) return;
+        const data = adaptSameSessionPayload(compare, {
+          sessionRef: currentRef,
+          event: state.meta?.event || state.event?.name || "",
+          selections: selection,
+          currentYear: state.year,
+        });
+        next = {
+          data,
+          dominance: adaptSameSessionDominance(dominanceRaw, data),
+          lift: adaptSameSessionLift(liftRaw, data),
+        };
+      }
+      if (!gate.isCurrent(token)) return;
+      recordResolvedLaps(next.data);
+      selector.setExcluded(next.data.excluded || []);
+      lastCompare = next.data;
+      clearRequestStatus();
+      sync.listeners.clear();
+      mount(workspaceSlot, telemetryWorkspace(next.data, next.dominance, next.lift, sel, trackChart, { sync }));
+      renderTab();
+    } catch (error) {
+      if (!gate.isCurrent(token)) return;
+      clearRequestStatus();
+      mount(workspaceSlot, el("section.card", el("div.card-body",
+        emptyState("No disponible", error.message))));
+    } finally {
+      if (gate.isCurrent(token)) setBusy(false);
+    }
+  }
+
+  function showRequestStatus(selection, historical, empty) {
+    clearTimeout(delayedStatus);
+    const paint = () => {
+      const sessions = [...new Set(selection.map((item) => `${item.source.sessionRef.year} ${item.source.sessionRef.session}`))];
+      const message = historical
+        ? `Cargando telemetría histórica · ${sessions.join(" / ")}`
+        : `Cargando telemetría · ${selection.length} vueltas`;
+      mount(requestStatus, el("div.request-banner", el("span.spinner", { "aria-hidden": "true" }), message));
+      if (empty) mount(workspaceSlot, el("section.card", el("div.card-body", el("div.skeleton", { style: { height: "460px" } }))));
+    };
+    if (historical && !empty) delayedStatus = setTimeout(paint, 180); else paint();
+  }
+
+  function clearRequestStatus() {
+    clearTimeout(delayedStatus);
+    clear(requestStatus);
+  }
+
+  function setBusy(busy) {
+    selector.setBusy(busy && lastRequestWasHistorical);
+  }
+
+  function selectTab(id) {
+    activeTab = id;
+    for (const button of tabsNav.children) {
+      button.setAttribute("aria-selected", String(button.dataset.tab === id));
+    }
+    comparePane.classList.toggle("hidden", id !== "compare");
+    renderTab();
+  }
+
+  function renderTab() {
+    if (activeTab === "compare") { clear(tabPane); return; }
+    if (!lastCompare) {
+      mount(tabPane, el("section.card", el("div.card-body", el("div.skeleton", { style: { height: "280px" } }))));
+      return;
+    }
+    const cross = selectionUsesComparisonService(resolvedSelections().map((item) => item.lapRef), currentRef);
+    const currentSpec = () => resolvedSelections()
+      .filter((item) => sessionKey(item.source.sessionRef) === currentSessionKey)
+      .map((item) => `${item.source.driver}:${item.lap?.lap || ""}`).join(",");
+    const note = cross ? el("div.compatibility-note.info",
+      "Los análisis de frenada y lift & coast de esta pestaña permanecen ligados a la sesión actual; los canales sincronizados sí incluyen todas las temporadas.") : null;
+    if (activeTab === "driving") {
+      mount(tabPane, note, drivingBlock({ trackChart, specOf: currentSpec, compare: lastCompare }));
+    } else {
+      mount(tabPane, note, dynamicsBlock({ trackChart, compare: lastCompare, specOf: currentSpec }));
+    }
+  }
+
+  function activeKeys() {
+    return [sel.referenceKey, ...sel.compareKeys.filter((key) => key !== sel.referenceKey)]
+      .filter((key, index, list) => sources.has(key) && list.indexOf(key) === index)
+      .slice(0, MAX_TELEMETRY_SERIES);
+  }
+
+  function selectedLap(key) {
+    const source = sources.get(key);
+    if (!source) return null;
+    const rule = sel.lapMode.get(key) || "fastest";
+    // A manual lap is already explicit, so nothing can override it.
+    if (rule !== "manual") {
+      const resolved = resolvedLaps.get(key);
+      const hit = resolved != null && (source.driverData.laps || []).find((lap) => lap.lap === resolved);
+      if (hit) return hit;
+    }
+    return lapForRule(source.driverData, rule, sel.manualLap.get(key));
+  }
+
+  /** Map each rendered series back to its source so the selector tells the truth. */
+  function recordResolvedLaps(data) {
+    for (const series of data.drivers || []) {
+      const ref = series.source?.sessionRef;
+      if (!ref || !Number.isInteger(Number(series.lap))) continue;
+      try {
+        resolvedLaps.set(sourceKey({ sessionRef: ref, driver: series.driver }), Number(series.lap));
+      } catch { /* a series we cannot key is simply not corrected */ }
+    }
+  }
+
+  function resolvedSelections() {
+    return activeKeys().map((key) => {
+      const source = sources.get(key);
+      const rule = sel.lapMode.get(key) || "fastest";
+      const lap = selectedLap(key);
+      let lapRef = null;
+      try { lapRef = lapRefFor(source, rule, rule === "manual" ? sel.manualLap.get(key) : null); } catch { /* surfaced below */ }
+      return {
+        key, source, driver: source.driverData, rule, lap,
+        lapRef,
+        seriesId: lapRef && lap ? resolvedSeriesId(lapRef, lap.lap) : null,
+      };
+    });
+  }
+
+  function addKey(key, { asReference = false } = {}) {
+    if (!sources.has(key)) return;
+    if (asReference) setReference(key);
+    else if (key !== sel.referenceKey && !sel.compareKeys.includes(key)) {
+      if (activeKeys().length >= MAX_TELEMETRY_SERIES) return;
+      sel.compareKeys.push(key);
+    }
+    rebuild();
+  }
+
+  function removeKey(key) {
+    if (key === sel.referenceKey) return;
+    sel.compareKeys = sel.compareKeys.filter((item) => item !== key);
+    const source = sources.get(key);
+    if (source?.origin === "historical") sources.delete(key);
+    rebuild();
+  }
+
+  function setReference(key) {
+    if (!sources.has(key) || !activeKeys().includes(key)) return;
+    const old = sel.referenceKey;
+    sel.referenceKey = key;
+    sel.compareKeys = [old, ...sel.compareKeys].filter((item, index, list) => item !== key && list.indexOf(item) === index);
+    rebuild({ immediate: true });
+  }
+
+  function pruneVisibility() {
+    const ids = new Set(resolvedSelections().map((item) => item.seriesId).filter(Boolean));
+    sel.focus = new Set([...sel.focus].filter((id) => ids.has(id)));
+    sel.hidden = new Set([...sel.hidden].filter((id) => ids.has(id)));
+  }
+
+  function persistState() {
+    const resolved = resolvedSelections();
+    if (resolved.length < 2 || resolved.some((item) => !item.lapRef)) return;
+    state.telemetryComparison = comparisonRequest(resolved[0].lapRef, resolved.slice(1).map((item) => item.lapRef));
+    writeUrl();
+  }
+
+  async function restoreState() {
+    const saved = state.telemetryComparison;
+    if (!saved) return;
+    const refs = [saved.reference, ...(saved.comparisons || [])];
+    const restored = [];
+    const catalogues = new Map([[currentSessionKey, catalogue]]);
+    for (const lapRef of refs) {
+      const key = sessionKey(lapRef.sessionRef);
+      let sourceCatalogue = catalogues.get(key);
+      if (!sourceCatalogue) {
+        if (!lapRef.sessionRef.round) continue;
+        sourceCatalogue = await api.lapsCatalogue(sessionBase(lapRef.sessionRef));
+        catalogues.set(key, sourceCatalogue);
+      }
+      const driverData = sourceCatalogue.drivers?.find((driver) => driver.driver === lapRef.driver);
+      if (!driverData) continue;
+      const id = sourceKey(lapRef);
+      if (!sources.has(id)) sources.set(id, {
+        key: id, origin: key === currentSessionKey ? "current" : "historical",
+        sessionRef: lapRef.sessionRef, driver: lapRef.driver, driverData, catalogue: sourceCatalogue,
+      });
+      sel.lapMode.set(id, lapRef.selectionRule);
+      if (lapRef.selectionRule === "manual") sel.manualLap.set(id, lapRef.lapNumber);
+      restored.push(id);
+    }
+    if (restored.length >= 2) {
+      sel.referenceKey = restored[0];
+      sel.compareKeys = restored.slice(1);
+    }
+  }
+
+  function selectorCard() {
+    const picks = el("div.lap-picks");
+    const historyHost = el("div.historical-host");
+    let excluded = [];
+    let busy = false;
+
+    const groups = groupByTeam(catalogue.drivers).map((group) => ({
+      ...group,
+      items: group.items.map((item) => ({ ...item, value: currentKeys.get(item.value) })),
+    }));
+    const comparePicker = searchableMulti({
+      label: "Pilotos de la sesión actual",
+      groups,
+      selected: sel.compareKeys.filter((key) => sources.get(key)?.origin === "current"),
+      addLabel: "Añadir piloto",
+      onChange: (keys) => {
+        const historical = sel.compareKeys.filter((key) => sources.get(key)?.origin === "historical");
+        const current = keys.filter((key) => key !== sel.referenceKey);
+        sel.compareKeys = [...current, ...historical];
+        rebuild();
+      },
+    });
+    const referenceSelect = el("select.telemetry-reference-select", {
+      "aria-label": "Vuelta de referencia",
+      onchange: (event) => setReference(event.target.value),
+    });
+    const referenceControl = el("div.control-group", el("span.micro", {}, "Referencia"), referenceSelect);
+    const historyButton = el("button.token-add.history-add", {
+      type: "button", onclick: () => toggleHistoryForm(),
+    }, "+ Añadir vuelta histórica");
+    const card = chartCard({
+      id: "telemetry-selection",
+      title: "Vueltas comparadas",
+      filename: "seleccion-telemetria",
+      context: () => exportContext(),
+      methodology: {
+        source: "Catálogos de vueltas de las sesiones seleccionadas y telemetría FastF1.",
+        filtering: "Se conservan las reglas rápida, representativa y manual. Una vuelta manual inválida nunca se sustituye.",
+        calculation: "La referencia es explícita. Las temporadas históricas se envían juntas al servicio canónico de comparación.",
+        assumptions: "El evento histórico queda ligado al circuito del workspace actual. Cambiar «Referencia» recalcula delta y dominancia sin reordenar las series por ritmo.",
+        limitations: "Una primera carga histórica puede tardar mientras se preparan las sesiones no almacenadas en caché.",
+      },
+      csv: () => resolvedSelections().map((item, index) => ({
+        series_id: item.seriesId || "", year: item.source.sessionRef.year,
+        event: item.source.sessionRef.eventKey, session: item.source.sessionRef.session,
+        driver: item.source.driver, lap: item.lap?.lap ?? "", selection_rule: item.rule,
+        role: index === 0 ? "reference" : "comparison",
+      })),
+    });
+    card.setControls([referenceControl, comparePicker, historyButton]);
+    card.setBody(picks, historyHost);
+    card.setSocialLayout((format, frame) => {
+      const list = resolvedSelections();
+      if (format === "16:9" || !list.length || list.length > MAX_DRIVER_CARDS) return null;
+      return driverCardImage({
+        ...frame,
+        drivers: list.map((item, index) => ({
+          driver: labelForSource(item.source), team: item.driver.team, color: item.driver.color,
+          role: index === 0 ? "Referencia" : "Comparación", lap: item.lap?.lap,
+          lapTime: lapTime(item.lap?.seconds), compound: item.lap?.compound ? compoundLabel(item.lap.compound) : null,
+          rule: LAP_MODES.find((mode) => mode.value === item.rule)?.label,
+        })),
+      });
+    });
+
+    function render() {
+      const selections = resolvedSelections();
+      mount(referenceSelect, selections.map((item, index) => el("option", {
+        value: item.key, selected: item.key === sel.referenceKey,
+      }, `${labelForSource(item.source, item.lap)}${index === 0 ? " · REF" : ""}`)));
+      referenceSelect.value = sel.referenceKey;
+      comparePicker.setSelected(sel.compareKeys.filter((key) => sources.get(key)?.origin === "current"));
+      card.setMeta([`${selections.length} de ${MAX_TELEMETRY_SERIES} vueltas`, `${new Set(selections.map((item) => item.source.sessionRef.year)).size} temporadas`]);
+      card.setNote(excluded.length
+        ? `${excluded.length} vuelta(s) sin telemetría utilizable. La referencia conserva el cero del delta.`
+        : null);
+      mount(picks, selections.map((item, index) => lapPick(item, index === 0)));
+      historyButton.disabled = busy || selections.length >= MAX_TELEMETRY_SERIES;
+    }
+
+    function lapPick(item, isReference) {
+      const mode = item.rule;
+      const source = item.source;
+      const select = el("select", {
+        "aria-label": `Regla de vuelta de ${labelForSource(source)}`,
+        onchange: (event) => {
+          const next = event.target.value;
+          sel.lapMode.set(item.key, next);
+          resolvedLaps.delete(item.key);
+          if (next === "manual" && !sel.manualLap.has(item.key)) {
+            sel.manualLap.set(item.key, lapForRule(source.driverData, "fastest")?.lap);
+          }
+          rebuild();
+        },
+      }, LAP_MODES.map((rule) => el("option", { value: rule.value, selected: rule.value === mode }, rule.label)));
+      const manual = mode === "manual" ? el("select", {
+        "aria-label": `Vuelta manual de ${labelForSource(source)}`,
+        onchange: (event) => { sel.manualLap.set(item.key, Number(event.target.value)); rebuild(); },
+      }, source.driverData.laps.filter((lap) => isNum(lap.seconds)).map((lap) => el("option", {
+        value: lap.lap, selected: lap.lap === item.lap?.lap,
+      }, `V${lap.lap} · ${lapTime(lap.seconds)}${lap.compound ? ` · ${compoundShort(lap.compound)}` : ""}${lap.clean ? "" : " · excluida"}`))) : null;
+      return el("div.lap-pick.series-pick", { class: isReference ? "is-reference" : "", dataset: { series: item.seriesId || item.key } },
+        el("span.bar", { style: { background: readable(source.driverData.color) } }),
+        el("span.who", {}, labelForSource(source)),
+        isReference ? el("span.ref-tag", {}, "REF") : el("button.tool-btn.make-ref", {
+          type: "button", onclick: () => setReference(item.key), title: "Usar como referencia",
+        }, "Hacer ref"),
+        select, manual,
+        el("span.lap-value", {}, item.lap ? `V${item.lap.lap} · ${lapTime(item.lap.seconds)}` : "sin vuelta válida"),
+        source.origin === "historical" && !isReference ? el("button.token-x", {
+          type: "button", "aria-label": `Quitar ${labelForSource(source)}`, onclick: () => removeKey(item.key),
+        }, "×") : null);
+    }
+
+    async function toggleHistoryForm() {
+      if (historyHost.firstChild) { clear(historyHost); return; }
+      const form = historicalForm({ onAdded: (source, rule, manualLap) => {
+        sources.set(source.key, source);
+        sel.lapMode.set(source.key, rule);
+        if (rule === "manual") sel.manualLap.set(source.key, manualLap);
+        if (!sel.compareKeys.includes(source.key)) sel.compareKeys.push(source.key);
+        clear(historyHost);
+        rebuild({ immediate: true });
+      } });
+      mount(historyHost, form);
+    }
+
+    return {
+      node: card.node,
+      render,
+      setExcluded(value) { excluded = value || []; render(); },
+      setBusy(value) { busy = value; render(); },
+    };
+  }
+
+  function historicalForm({ onAdded }) {
+    const years = [...new Set([...(state.seasons || []), state.year])]
+      .map(Number).filter(Number.isFinite).sort((a, b) => b - a);
+    const season = el("select", { "aria-label": "Temporada histórica" }, years.map((year) => el("option", {
+      value: year, selected: year === state.year - 1,
+    }, String(year))));
+    const session = el("select", { "aria-label": "Sesión histórica", disabled: true });
+    const driver = el("select", { "aria-label": "Piloto histórico", disabled: true });
+    const rule = el("select", { "aria-label": "Regla de vuelta histórica", disabled: true },
+      LAP_MODES.map((mode) => el("option", { value: mode.value }, mode.label)));
+    const manual = el("select", { "aria-label": "Vuelta manual histórica", class: "hidden" });
+    const status = el("span.history-status", { role: "status" });
+    const add = el("button.btn.btn-primary", { type: "button", disabled: true }, "Añadir a la comparación");
+    let prepared = null;
+    let token = 0;
+
+    const field = (label, control) => el("label.history-field", el("span.micro", {}, label), control);
+    const form = el("div.historical-form",
+      el("div.historical-form-head",
+        el("div", el("strong", {}, "Añadir vuelta histórica"),
+          el("span", {}, `Evento fijado: ${state.meta?.event || state.event?.name || currentRef.eventKey}`)),
+        el("button.token-x", { type: "button", "aria-label": "Cerrar", onclick: () => clear(form.parentElement) }, "×")),
+      el("div.history-fields",
+        field("Temporada", season), field("Sesión", session), field("Piloto", driver),
+        field("Vuelta", rule), field("Número", manual)),
+      el("div.history-actions", status, add));
+
+    season.addEventListener("change", prepareSeason);
+    session.addEventListener("change", prepareCatalogue);
+    driver.addEventListener("change", renderManual);
+    rule.addEventListener("change", () => {
+      manual.classList.toggle("hidden", rule.value !== "manual");
+      renderManual();
+    });
+    add.addEventListener("click", () => {
+      if (!prepared) return;
+      const driverData = prepared.catalogue.drivers.find((item) => item.driver === driver.value);
+      if (!driverData) return;
+      const lapRef = lapRefFor({ sessionRef: prepared.sessionRef, driver: driver.value }, rule.value,
+        rule.value === "manual" ? Number(manual.value) : null);
+      const key = sourceKey(lapRef);
+      if (sources.has(key) && activeKeys().includes(key)) {
+        status.textContent = "Esa sesión y piloto ya están en la comparación.";
+        return;
+      }
+      onAdded({
+        key, origin: "historical", sessionRef: prepared.sessionRef,
+        driver: driver.value, driverData, catalogue: prepared.catalogue,
+      }, rule.value, rule.value === "manual" ? Number(manual.value) : null);
+    });
+
+    prepareSeason();
+    return form;
+
+    async function prepareSeason() {
+      const own = ++token;
+      prepared = null;
+      add.disabled = true;
+      session.disabled = true;
+      driver.disabled = true;
+      rule.disabled = true;
+      status.textContent = `Preparando calendario ${season.value}…`;
+      try {
+        const schedule = await api.schedule(Number(season.value));
+        if (own !== token) return;
+        const event = schedule.events.find((item) => canonicalEventKey(item.location || item.name) === currentRef.eventKey);
+        if (!event) throw new Error("El evento actual no existe en esa temporada.");
+        const options = event.sessions.map((name) => ({ name, code: SESSION_LABELS[name] || name }))
+          .filter((item) => SESSION_ES[item.code]);
+        mount(session, options.map((item) => el("option", {
+          value: item.code,
+          selected: item.code === state.session || (state.session === "Q" && item.code === "Q"),
+        }, SESSION_ES[item.code] || item.name)));
+        session.disabled = false;
+        session.dataset.round = event.round;
+        await prepareCatalogue();
+      } catch (error) {
+        if (own === token) status.textContent = error.message;
+      }
+    }
+
+    async function prepareCatalogue() {
+      const own = ++token;
+      prepared = null;
+      add.disabled = true;
+      driver.disabled = true;
+      rule.disabled = true;
+      status.textContent = `Cargando vueltas · ${season.value} ${session.value}…`;
+      try {
+        const ref = {
+          year: Number(season.value), eventKey: currentRef.eventKey,
+          round: Number(session.dataset.round), session: session.value,
+        };
+        const sourceCatalogue = await api.lapsCatalogue(sessionBase(ref));
+        if (own !== token) return;
+        mount(driver, sourceCatalogue.drivers.map((item) => el("option", { value: item.driver },
+          `${item.driver}${item.name ? ` · ${item.name}` : ""}`)));
+        prepared = { sessionRef: ref, catalogue: sourceCatalogue };
+        driver.disabled = false;
+        rule.disabled = false;
+        add.disabled = false;
+        status.textContent = `${sourceCatalogue.drivers.length} pilotos disponibles`;
+        renderManual();
+      } catch (error) {
+        if (own === token) status.textContent = error.message;
+      }
+    }
+
+    function renderManual() {
+      if (!prepared || rule.value !== "manual") return;
+      const data = prepared.catalogue.drivers.find((item) => item.driver === driver.value);
+      mount(manual, (data?.laps || []).filter((lap) => isNum(lap.seconds)).map((lap) => el("option", {
+        value: lap.lap,
+      }, `V${lap.lap} · ${lapTime(lap.seconds)}${lap.compound ? ` · ${compoundShort(lap.compound)}` : ""}${lap.clean ? "" : " · excluida"}`)));
+    }
+  }
+
+  rebuild({ immediate: true });
+  return root;
+}
