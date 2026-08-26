@@ -754,3 +754,56 @@ table.data td.pos { color: var(--text-3); text-align: left; width: 2.4em; }
 .reg-notes p { margin: 0 0 var(--s-2); color: var(--text-3); }
 .model-detail { margin-top: var(--s-3); }
 .model-detail p { margin: 0 0 var(--s-2); color: var(--text-2); }
+
+/* ==========================================================================
+   Energy: driver/lap selection and SoC semantics (Phase 3.5)
+   ========================================================================== */
+.energy-drivers { display: flex; flex-wrap: wrap; gap: var(--s-1); }
+.energy-driver {
+  display: inline-flex; align-items: center; gap: 5px;
+  padding: 3px var(--s-2); border-radius: var(--r-sm);
+  border: 1px solid var(--border); background: var(--surface-2);
+  color: var(--text-2); font-family: var(--font-mono);
+  font-size: var(--fs-xs); font-weight: 650;
+}
+.energy-driver .bar { width: 3px; height: 13px; border-radius: 1px; }
+.energy-driver[data-on="true"] { border-color: var(--accent); color: var(--text); background: var(--surface-3); }
+.energy-driver:disabled { opacity: .38; cursor: not-allowed; }
+.energy-driver .energy-off { color: var(--text-3); }
+
+.energy-laprefs { display: flex; flex-wrap: wrap; gap: var(--s-2); margin-top: var(--s-3); }
+.energy-lapref {
+  display: inline-flex; align-items: center; gap: var(--s-2);
+  padding: 3px var(--s-2); border: 1px solid var(--border-strong);
+  border-radius: var(--r-sm); background: var(--surface-2); font-size: var(--fs-xs);
+}
+.energy-lapref .bar { width: 3px; height: 14px; border-radius: 1px; }
+.energy-lapref .mono { font-family: var(--font-mono); color: var(--text); }
+.energy-lapref .tag {
+  font-family: var(--font-mono); font-size: var(--fs-micro); font-weight: 700;
+  letter-spacing: .05em; color: var(--text-3);
+}
+.energy-manual { display: inline-flex; align-items: center; gap: var(--s-2); }
+.energy-unavailable { margin-top: var(--s-2); color: var(--text-3); }
+
+.soc-semantics { display: grid; gap: var(--s-2); }
+.soc-row {
+  display: grid; grid-template-columns: minmax(150px, 1fr) minmax(120px, auto) 2fr;
+  gap: var(--s-3); align-items: baseline;
+  padding-bottom: var(--s-2); border-bottom: 1px solid var(--border);
+}
+.soc-row .k { color: var(--text-2); font-size: var(--fs-sm); }
+.soc-row .v { font-family: var(--font-mono); font-weight: 680; color: var(--text); }
+.soc-row .n { color: var(--text-3); }
+
+.provenance { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s-2); margin-top: var(--s-3); }
+.provenance .tag {
+  padding: 2px 6px; border-radius: var(--r-sm); font-family: var(--font-mono);
+  font-size: var(--fs-micro); font-weight: 700; letter-spacing: .05em;
+}
+.provenance .tag.observed { border: 1px solid #3f7fbf; color: #6fa8e0; }
+.provenance .tag.modelled { border: 1px solid #b8901f; color: #e0b53c; }
+
+@media (max-width: 760px) {
+  .soc-row { grid-template-columns: 1fr; gap: 2px; }
+}

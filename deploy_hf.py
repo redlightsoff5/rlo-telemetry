@@ -15,6 +15,11 @@ REPO_ID = "redlightsoff5/rlotelemetry"
 IGNORE = [
     ".venv/*", "cache/*", ".git/*", ".claude/*",
     "**/__pycache__/*", "*.pyc", "*.log",
+    # Local-only working artifacts. These are gitignored, so keeping them out
+    # of git alone was never enough: this upload reads the FOLDER, not the
+    # repo, and would publish ~10 MB of generated evidence renders to a public
+    # Space. Anything added to .gitignore for that reason belongs here too.
+    "audit-evidence/*", "export-review/*",
 ]
 
 api = HfApi()

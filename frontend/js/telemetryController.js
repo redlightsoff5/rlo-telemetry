@@ -72,8 +72,9 @@ export async function buildTelemetryController({
   const currentSessionKey = sessionKey(currentRef);
   const root = el("div.telemetry-view");
 
-  if ((catalogue.drivers || []).length < 2) {
-    root.append(emptyState("Telemetría no disponible", "Esta sesión no tiene vueltas suficientes para comparar."));
+  // One driver with a usable lap is enough to analyse a session.
+  if (!(catalogue.drivers || []).length) {
+    root.append(emptyState("Telemetría no disponible", "Esta sesión no tiene vueltas con telemetría utilizable."));
     return root;
   }
 
@@ -97,10 +98,9 @@ export async function buildTelemetryController({
   }
 
   const first = catalogue.drivers[0].driver;
-  const second = catalogue.drivers[1].driver;
   const sel = {
     referenceKey: currentKeys.get(first),
-    compareKeys: [currentKeys.get(second)],
+    compareKeys: [],
     lapMode: new Map(),
     manualLap: new Map(),
     focus: new Set(),
@@ -168,9 +168,9 @@ export async function buildTelemetryController({
 
   async function refresh() {
     const selection = resolvedSelections();
-    if (selection.length < 2) {
+    if (!selection.length) {
       mount(workspaceSlot, el("section.card", el("div.card-body",
-        emptyState("Añade otra vuelta", "La comparación necesita una referencia y al menos otra vuelta."))));
+        emptyState("Elige una vuelta", "Selecciona un piloto y una vuelta para analizarla."))));
       return;
     }
     const unresolved = selection.find((item) => !item.lap);
@@ -197,7 +197,11 @@ export async function buildTelemetryController({
         const spec = selection.map((item) => `${item.source.driver}:${item.lap.lap}`).join(",");
         const compare = await api.lapCompare(state.base, spec);
         if (!gate.isCurrent(token)) return;
-        const dominanceRaw = await api.dominance(state.base, spec).catch(() => null);
+        // Dominance compares laps against each other, so with one lap there is
+        // no question to ask and the request is not made at all.
+        const dominanceRaw = selection.length > 1
+          ? await api.dominance(state.base, spec).catch(() => null)
+          : null;
         if (!gate.isCurrent(token)) return;
         const liftRaw = await api.liftCoast(state.base, spec).catch(() => null);
         if (!gate.isCurrent(token)) return;
@@ -360,7 +364,7 @@ export async function buildTelemetryController({
 
   function persistState() {
     const resolved = resolvedSelections();
-    if (resolved.length < 2 || resolved.some((item) => !item.lapRef)) return;
+    if (!resolved.length || resolved.some((item) => !item.lapRef)) return;
     state.telemetryComparison = comparisonRequest(resolved[0].lapRef, resolved.slice(1).map((item) => item.lapRef));
     writeUrl();
   }
@@ -390,7 +394,7 @@ export async function buildTelemetryController({
       if (lapRef.selectionRule === "manual") sel.manualLap.set(id, lapRef.lapNumber);
       restored.push(id);
     }
-    if (restored.length >= 2) {
+    if (restored.length) {
       sel.referenceKey = restored[0];
       sel.compareKeys = restored.slice(1);
     }
@@ -505,9 +509,12 @@ export async function buildTelemetryController({
         }, "Hacer ref"),
         select, manual,
         el("span.lap-value", {}, item.lap ? `V${item.lap.lap} · ${lapTime(item.lap.seconds)}` : "sin vuelta válida"),
-        source.origin === "historical" && !isReference ? el("button.token-x", {
+        // Every comparison can be removed, not just historical ones. Now that
+        // comparison is optional rather than the price of entry, getting back
+        // to a single lap has to be one click from the lap that added it.
+        isReference ? null : el("button.token-x", {
           type: "button", "aria-label": `Quitar ${labelForSource(source)}`, onclick: () => removeKey(item.key),
-        }, "×") : null);
+        }, "×"));
     }
 
     async function toggleHistoryForm() {

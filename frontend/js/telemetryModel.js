@@ -109,10 +109,19 @@ export function availabilityForSeries(series) {
   const supplied = series.channelAvailability || {};
   return Object.fromEntries(TELEMETRY_CHANNELS.map((key) => {
     if (supplied[key]) return [key, supplied[key]];
-    const available = key === "delta" || isAvailable(series[key], key);
+    // Delta used to be assumed present. With a single selected lap there is
+    // nothing to take a delta against, and the backend now omits the channel
+    // rather than sending a row of zeros — so availability is read from the
+    // data like every other channel.
+    const available = isAvailable(series[key], key);
     return [key, available
       ? { available: true }
-      : { available: false, reason: "Canal no disponible para la vuelta de origen" }];
+      : {
+          available: false,
+          reason: key === "delta"
+            ? "El delta necesita una segunda vuelta con la que comparar"
+            : "Canal no disponible para la vuelta de origen",
+        }];
   }));
 }
 
@@ -207,6 +216,7 @@ export function adaptSameSessionPayload(payload, {
     drivers: series,
     series,
     compatibility: { status: "normal", compatible: true, eventKey: sessionRef.eventKey, warnings: [] },
+    comparative: payload.comparative || { available: series.length > 1, seriesCount: series.length },
     channelAvailability: channelAvailabilitySummary(series),
   };
 }
@@ -244,6 +254,7 @@ export function adaptCrossSessionPayload(payload, { currentYear, currentSession 
     referenceLabel: series.find((item) => item.id === payload.referenceSeriesId)?.label || payload.referenceSeriesId,
     drivers: series,
     series,
+    comparative: payload.comparative || { available: series.length > 1, seriesCount: series.length },
     channelAvailability: channelAvailabilitySummary(series),
   };
   const dominance = payload.dominance ? {

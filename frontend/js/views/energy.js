@@ -44,6 +44,9 @@ const ESTIMATE_NOTE =
 
 /* The order recovery sources are always shown in, so two charts never disagree
    about which colour means braking. */
+const MAX_ENERGY_DRIVERS = 4;
+const LAP_RULE_ES = { fastest: "MEJOR", representative: "REPRESENTATIVA", manual: "MANUAL" };
+
 const SOURCE_ORDER = [
   ["BRAKING_REGEN", "Frenada"],
   ["LIFT_COAST_REGEN", "Lift & coast"],
@@ -71,8 +74,20 @@ export async function renderEnergy(root, { trackChart }) {
   const rankSlot = el("div");
   root.append(regSlot, detailSlot, raceSlot, rankSlot);
 
+  // The roster is the cheap input check for every driver in the session. It
+  // decides who the selector offers; the expensive model runs only for the
+  // driver and lap actually chosen.
+  let roster = null;
+  try {
+    roster = await api.energyRoster(state.base);
+  } catch { /* the detail view degrades to its own defaults */ }
+  if (roster && !energySel.picks.length) {
+    energySel.picks = roster.drivers.filter((d) => d.available)
+      .slice(0, 2).map((d) => d.driver);
+  }
+
   const work = [
-    loadDetail(detailSlot, regSlot, trackChart),
+    loadDetail(detailSlot, regSlot, trackChart, roster),
     loadRanking(rankSlot, trackChart),
   ];
   // A stint only exists in a race or a sprint. Offering the evolution view for
@@ -117,11 +132,21 @@ function regulationCard(card) {
 /* ========================================================================== */
 /* Per-lap detail: SoC, MGU-K, waterfall, breakdown, maps                      */
 /* ========================================================================== */
-async function loadDetail(slot, regSlot, trackChart) {
+/* Selection state for the energy detail. The roster says WHO can be analysed;
+   the picks say who and which lap actually is. Both are exact identities: a lap
+   named here is the lap the model runs on, or the request fails. */
+const energySel = { picks: [], rule: "fastest", manual: new Map() };
+
+async function loadDetail(slot, regSlot, trackChart, roster) {
   mount(slot, loadingCard("Gestión energética"));
+  const spec = energySel.picks
+    .map((abbr) => (energySel.rule === "manual" && energySel.manual.get(abbr)
+      ? `${abbr}:${energySel.manual.get(abbr)}`
+      : abbr))
+    .join(",");
   let data;
   try {
-    data = await api.energy(state.base, "");
+    data = await api.energy(state.base, spec, energySel.rule);
   } catch (error) {
     mount(slot, plainCard("Gestión energética", emptyState("No disponible", error.message)));
     return;
@@ -147,6 +172,8 @@ async function loadDetail(slot, regSlot, trackChart) {
 
   const render = () => {
     mount(wrap,
+      energySelectorCard(roster, data, () => loadDetail(slot, regSlot, trackChart, roster)),
+      socSemanticsCard(data, available),
       summaryCards(data, available),
       traceCard(data, available, ui, render, trackChart),
       waterfallCard(data, available, trackChart),
@@ -159,6 +186,162 @@ async function loadDetail(slot, regSlot, trackChart) {
 }
 
 /* ---------- Summary cards, one per driver ---------- */
+function energySelectorCard(roster, data, rerender) {
+  const drivers = roster?.drivers || [];
+  const analysed = data.drivers || [];
+
+  const chip = (entry) => {
+    const on = energySel.picks.includes(entry.driver);
+    return el("button.energy-driver", {
+      type: "button",
+      disabled: !entry.available,
+      "aria-pressed": String(on),
+      dataset: { on: String(on) },
+      // A driver the model cannot analyse says why, rather than vanishing.
+      title: entry.available
+        ? `${entry.driver}${entry.team ? ` · ${entry.team}` : ""}`
+        : `${entry.driver} · no disponible — ${entry.reason}`,
+      onclick: () => {
+        if (!entry.available) return;
+        const next = new Set(energySel.picks);
+        if (next.has(entry.driver)) next.delete(entry.driver); else next.add(entry.driver);
+        energySel.picks = [...next].slice(0, MAX_ENERGY_DRIVERS);
+        if (energySel.rule === "manual") {
+          for (const abbr of energySel.picks) {
+            if (energySel.manual.has(abbr)) continue;
+            const first = (data.lapOptions?.[abbr] || [])[0];
+            if (first) energySel.manual.set(abbr, first.lap);
+          }
+        }
+        rerender();
+      },
+    },
+    el("span.bar", { style: { background: entry.color || "#666" } }),
+    entry.driver,
+    entry.available ? null : el("span.energy-off", {}, "—"));
+  };
+
+  const ruleControl = segmented({
+    label: "Vuelta",
+    options: [
+      { value: "fastest", label: "Mejor" },
+      { value: "representative", label: "Representativa" },
+      { value: "manual", label: "Manual" },
+    ],
+    value: energySel.rule,
+    onChange: (value) => {
+      // Switching to Manual seeds each driver with the lap already on screen,
+      // so the rule never leaves the UI in a state the backend must refuse.
+      if (value === "manual") {
+        for (const entry of analysed) {
+          if (Number.isInteger(entry.lap) && !energySel.manual.has(entry.driver)) {
+            energySel.manual.set(entry.driver, entry.lap);
+          }
+        }
+        // A driver picked but not yet analysed has no lap to seed from, so it
+        // falls back to its first timed lap rather than sending nothing.
+        for (const abbr of energySel.picks) {
+          if (energySel.manual.has(abbr)) continue;
+          const first = (data.lapOptions?.[abbr] || [])[0];
+          if (first) energySel.manual.set(abbr, first.lap);
+        }
+      }
+      energySel.rule = value;
+      rerender();
+    },
+  });
+
+  const manualControls = energySel.rule === "manual"
+    ? energySel.picks.map((abbr) => {
+      const laps = (data.lapOptions?.[abbr]) || [];
+      const select = el("select", {
+        "aria-label": `Vuelta manual de ${abbr}`,
+        onchange: (event) => { energySel.manual.set(abbr, Number(event.target.value)); rerender(); },
+      }, laps.map((lap) => el("option", {
+        value: lap.lap, selected: lap.lap === energySel.manual.get(abbr),
+      }, `V${lap.lap}${lap.time ? ` · ${lap.time}` : ""}`)));
+      return el("label.energy-manual", el("span.micro", {}, abbr), select);
+    })
+    : [];
+
+  const unavailable = drivers.filter((d) => !d.available);
+
+  const card = chartCard({
+    id: "energy-selection",
+    title: "Piloto y vuelta",
+    filename: "seleccion-energia",
+    context: () => exportContext(),
+    methodology: roster?.methodology,
+  });
+  card.setControls([ruleControl, ...manualControls]);
+  card.setBody(
+    el("div.energy-drivers", drivers.map(chip)),
+    // The exact identity the model actually ran on, so the page can never show
+    // one lap's number above another lap's analysis.
+    el("div.energy-laprefs", analysed.map((d) => el("div.energy-lapref",
+      el("span.bar", { style: { background: d.color || "#666" } }),
+      el("strong", {}, d.driver),
+      el("span.mono", {}, `V${d.lap}`),
+      el("span.micro", {}, d.lapTime || DASH),
+      el("span.tag", {}, LAP_RULE_ES[d.selectionRule] || d.selectionRule || "")))),
+    unavailable.length
+      ? el("p.micro.energy-unavailable", {},
+        `${unavailable.length} piloto(s) sin datos suficientes: `
+        + unavailable.map((d) => `${d.driver} (${d.reason})`).join(" · "))
+      : null);
+  card.setMeta([
+    `${roster?.availableCount ?? analysed.length} de ${drivers.length || analysed.length} disponibles`,
+    `mínimo ${roster?.minSamples ?? "?"} muestras`,
+  ]);
+  card.setNote("La comprobación de disponibilidad solo mira las entradas del modelo; "
+    + "el modelo energético se ejecuta únicamente para la vuelta seleccionada.");
+  return card.node;
+}
+
+/* What the model can and cannot say about the state of charge, stated before
+   any SoC number is shown. */
+function socSemanticsCard(data, drivers) {
+  const first = drivers[0];
+  const soc = first?.soc || {};
+  const windowMj = soc.windowMj ?? data.model?.windowMj;
+  const rows = [
+    ["Ventana reglamentaria ΔSoC", windowMj != null ? `${Number(windowMj).toFixed(2)} MJ` : DASH,
+     "Artículo C5.2.9 — diferencia máxima entre SoC máximo y mínimo. No es la capacidad de la batería."],
+    ["SoC absoluto", soc.absolute
+      ? `${Number(soc.startMj).toFixed(2)} MJ al inicio`
+      : "no observable con datos públicos",
+     soc.absolute
+       ? "Las restricciones de la ventana fijan el nivel en esta vuelta."
+       : (soc.absoluteReason || "El nivel de partida no queda determinado por la ventana.")],
+    ["Intervalo E0 factible",
+     (soc.feasibleE0LowMj != null && soc.feasibleE0HighMj != null)
+       ? `${soc.feasibleE0LowMj.toFixed(2)} – ${soc.feasibleE0HighMj.toFixed(2)} MJ`
+       : DASH,
+     "Todo nivel inicial dentro de este intervalo mantiene la vuelta dentro de la ventana."],
+    ["Recorrido en la vuelta", soc.spanMj != null ? `${soc.spanMj.toFixed(2)} MJ` : DASH,
+     "Diferencia entre el punto más alto y el más bajo del trazado modelado."],
+  ];
+  const card = chartCard({
+    id: "energy-soc-semantics",
+    title: "Qué significa el SoC aquí",
+    filename: "soc-semantica",
+    context: () => exportContext(),
+  });
+  card.setBody(
+    el("div.soc-semantics", rows.map(([label, value, note]) => el("div.soc-row",
+      el("span.k", {}, label),
+      el("span.v", {}, value),
+      el("span.n.micro", {}, note)))),
+    el("div.provenance",
+      el("span.tag.observed", {}, "DATOS OBSERVADOS · FastF1"),
+      el("span.micro", {}, "velocidad · acelerador · freno · marcha · RPM"),
+      el("span.tag.modelled", {}, "MODELO RLO"),
+      el("span.micro", {}, "despliegue MGU-K · recuperación · ΔSoC · banda factible")));
+  card.setNote("ΔSoC desde inicio parte de 0.00 MJ y no necesita conocer el nivel absoluto. "
+    + "La trayectoria normalizada ancla su MÁXIMO al techo de la ventana; no fuerza la primera muestra.");
+  return card.node;
+}
+
 function summaryCards(data, drivers) {
   const cards = drivers.map((d) => {
     const soc = d.soc;

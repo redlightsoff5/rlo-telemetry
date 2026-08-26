@@ -75,6 +75,8 @@ export function telemetryWorkspace(data, dominance, lift, sel, trackChart, { syn
     channels,
     mapMode: ["dominance", "delta", "speed", "throttle", "brake", "gear", "liftcoast"].includes(savedMapMode)
       ? savedMapMode : (dominance ? "dominance" : "speed"),
+    // Corrected below once the available modes are known: a stored preference
+    // for dominance or delta cannot survive into a single-lap workspace.
     mapSubject: data.drivers.some((series) => series.id === savedMapSubject)
       ? savedMapSubject : data.reference,
     corners: true,
@@ -137,6 +139,9 @@ export function telemetryWorkspace(data, dominance, lift, sel, trackChart, { syn
     return hovered || sel.focus.size || crowded() ? 0.32 : 1;
   };
   const visibleSeries = () => data.drivers.filter((series) => !isHidden(series.id));
+  /* Whether this workspace can answer comparative questions at all. The backend
+     states it; the fallback covers an older cached payload. */
+  const comparative = () => data.comparative?.available ?? (data.drivers.length > 1);
   const reference = () => data.drivers.find((series) => series.id === data.reference) || data.drivers[0];
   const subject = () => data.drivers.find((series) => series.id === ui.mapSubject) || reference();
 
@@ -274,6 +279,8 @@ export function telemetryWorkspace(data, dominance, lift, sel, trackChart, { syn
     { value: "gear", label: "Marcha" },
     { value: "liftcoast", label: "Lift & Coast", title: "Estimación de levantar antes de frenar" },
   ].filter((mode) => (mode.value !== "dominance" || dominance)
+    // Colouring the circuit by delta needs a lap to take the delta against.
+    && (mode.value !== "delta" || comparative())
     && (mode.value !== "liftcoast" || liftZones.length));
   const mapSubjectSelect = el("select", {
     "aria-label": "Serie mostrada en el mapa",
@@ -301,6 +308,10 @@ export function telemetryWorkspace(data, dominance, lift, sel, trackChart, { syn
     }),
     mapSubjectControl,
   ]);
+  if (!mapModes.some((mode) => mode.value === ui.mapMode)) {
+    ui.mapMode = mapModes[0]?.value || "speed";
+    mapChart.update(mapSpecFor());
+  }
   syncMapSubjectControl();
   renderMapLegend();
   renderRangeBar();
@@ -861,8 +872,12 @@ function createHud(data, visible) {
   const grid = el("div.hud-grid");
   gridWrap.append(grid);
   const node = el("div.hud", context, gridWrap);
+  // With one lap selected there is nothing to take a delta against, so the row
+  // is dropped rather than showing every sample as 0.000 — a number that would
+  // say only that a lap equals itself.
+  const canCompare = data.comparative?.available ?? ((data.drivers?.length || 0) > 1);
   const channels = [
-    { key: "delta", label: "Delta", unit: "s", format: (series, index) => (series.id === data.reference ? "0.000" : delta(series.delta?.[index])) },
+    ...(canCompare ? [{ key: "delta", label: "Delta", unit: "s", format: (series, index) => (series.id === data.reference ? "0.000" : delta(series.delta?.[index])) }] : []),
     { key: "speed", label: "Speed", unit: "km/h", format: (series, index) => round(series.speed?.[index]) },
     { key: "throttle", label: "Throttle", unit: "%", format: (series, index) => round(series.throttle?.[index]) },
     { key: "brake", label: "Brake", unit: "", format: (series, index) => (isNum(series.brake?.[index]) ? (series.brake[index] ? "ON" : "OFF") : DASH) },

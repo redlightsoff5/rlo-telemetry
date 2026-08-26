@@ -286,5 +286,81 @@ class MultiSessionComparisonTests(unittest.TestCase):
         self.assertIn("missing samples", payload["excluded"][0]["reason"])
 
 
+class SingleLapComparisonTests(MultiSessionComparisonTests):
+    """One lap is a complete analysis; only comparative quantities need two."""
+
+    def test_a_single_lap_is_a_valid_request(self):
+        payload = self.service.compare({
+            "reference": {"year": 2026, "eventKey": "zandvoort", "round": 5,
+                          "session": "Q", "driver": "ALO", "selectionRule": "fastest"},
+            "comparisons": [],
+        }).payload
+        self.assertEqual(len(payload["series"]), 1)
+        self.assertFalse(payload["comparative"]["available"])
+        self.assertEqual(payload["comparative"]["seriesCount"], 1)
+        self.assertIn("necesitan una segunda vuelta", payload["comparative"]["reason"])
+
+    def test_a_missing_comparisons_key_is_a_single_lap_not_an_error(self):
+        payload = self.service.compare({
+            "reference": {"year": 2026, "eventKey": "zandvoort", "round": 5,
+                          "session": "Q", "driver": "ALO", "selectionRule": "fastest"},
+        }).payload
+        self.assertEqual(len(payload["series"]), 1)
+
+    def test_a_single_lap_keeps_every_non_comparative_channel(self):
+        series = self.service.compare({
+            "reference": {"year": 2026, "eventKey": "zandvoort", "round": 5,
+                          "session": "Q", "driver": "ALO", "selectionRule": "fastest"},
+            "comparisons": [],
+        }).payload["series"][0]
+        for channel in ("speed", "throttle", "brake", "gear"):
+            self.assertIn(channel, series, channel)
+            self.assertTrue(series["channelAvailability"][channel]["available"], channel)
+
+    def test_a_single_lap_publishes_no_delta_and_no_zero_trace(self):
+        """The decisive one: a lap against itself is zero, which is not a result."""
+        series = self.service.compare({
+            "reference": {"year": 2026, "eventKey": "zandvoort", "round": 5,
+                          "session": "Q", "driver": "ALO", "selectionRule": "fastest"},
+            "comparisons": [],
+        }).payload["series"][0]
+        self.assertNotIn("delta", series)
+        self.assertFalse(series["channelAvailability"]["delta"]["available"])
+        self.assertIn("segunda vuelta", series["channelAvailability"]["delta"]["reason"])
+
+    def test_a_single_lap_has_no_dominance(self):
+        payload = self.service.compare({
+            "reference": {"year": 2026, "eventKey": "zandvoort", "round": 5,
+                          "session": "Q", "driver": "ALO", "selectionRule": "fastest"},
+            "comparisons": [],
+        }).payload
+        self.assertIsNone(payload["dominance"])
+
+    def test_adding_a_second_lap_activates_the_comparative_answers(self):
+        payload = self.service.compare({
+            "reference": {"year": 2026, "eventKey": "zandvoort", "round": 5,
+                          "session": "Q", "driver": "ALO", "selectionRule": "fastest"},
+            "comparisons": [{"year": 2026, "eventKey": "zandvoort", "round": 5,
+                             "session": "Q", "driver": "NOR", "selectionRule": "fastest"}],
+        }).payload
+        self.assertTrue(payload["comparative"]["available"])
+        self.assertIsNotNone(payload["dominance"])
+        for series in payload["series"]:
+            self.assertIn("delta", series)
+            self.assertTrue(series["channelAvailability"]["delta"]["available"])
+        # And the reference still anchors the delta at zero.
+        self.assertEqual(payload["series"][0]["delta"][-1], 0.0)
+
+    def test_a_lap_with_unusable_telemetry_is_still_refused(self):
+        with self.assertRaises(ComparisonValidationError) as caught:
+            self.service.compare({
+                "reference": {"year": 2026, "eventKey": "zandvoort", "round": 5,
+                              "session": "Q", "driver": "BAD", "selectionRule": "fastest"},
+                "comparisons": [],
+            })
+        self.assertIn(caught.exception.code,
+                      {"driver_not_found", "insufficient_telemetry", "reference_telemetry_unavailable"})
+
+
 if __name__ == "__main__":
     unittest.main()

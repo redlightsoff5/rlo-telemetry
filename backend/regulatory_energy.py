@@ -48,6 +48,9 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field, asdict
 
+import re
+import unicodedata
+
 import numpy as np
 
 # --------------------------------------------------------------------------- #
@@ -248,6 +251,9 @@ class EnergyRegulation:
     limits: dict = field(default_factory=dict)
     envelope_modes: tuple = ("normal",)
     notes: list = field(default_factory=list)
+    # Which limits, if any, a verified per-Competition override replaced.
+    # Empty means no override is configured — NOT that the default applies.
+    event_overrides: list = field(default_factory=list)
 
     def limit(self, name: str) -> Limit | None:
         return self.limits.get(name)
@@ -281,8 +287,55 @@ def _envelope_curve_json(modes) -> dict:
     return out
 
 
+# --------------------------------------------------------------------------- #
+# Per-Competition overrides
+#
+# Article B7.2.1(b) hands the applied recharge figure, the adjusted curves and
+# the designated sectors to the TEAMS, in a document that is not published. That
+# is why `recharge_per_lap` carries a range rather than a number, and it is why
+# this table is EMPTY: there is nowhere public to read the per-event value from.
+#
+# The table exists so that a value which DOES become publicly verifiable can be
+# added in one place, without touching the resolver or the UI. An entry must
+# carry a citation that a reader can check; "a prompt said so" is not one.
+#
+# Key:  (season, canonical event key, session kind)  ->  {limit name: Limit}
+# Use `from_round` inside an entry when a change applies from a given round
+# onward, so a mid-season regulation change is representable rather than
+# retro-applied to the whole year.
+# --------------------------------------------------------------------------- #
+EVENT_ENERGY_OVERRIDES: dict[tuple[int, str, str], dict] = {}
+
+
+def canonical_event_key(event: str | None) -> str | None:
+    """Lowercase, punctuation-free event identity, matching the telemetry keys."""
+    if not isinstance(event, str) or not event.strip():
+        return None
+    ascii_value = unicodedata.normalize("NFKD", event).encode("ascii", "ignore").decode("ascii")
+    return re.sub(r"[^a-z0-9]+", "-", ascii_value.lower()).strip("-") or None
+
+
+def event_energy_override(year: int, event: str | None, session_kind: str,
+                          round_number: int | None = None) -> dict:
+    """Any publicly verifiable per-Competition override for this session.
+
+    Returns an empty dict when none is configured — which is the current state
+    for every event. Callers must treat "no override" as "the applied value is
+    not public", never as "the default applies".
+    """
+    key = (int(year), canonical_event_key(event) or "", str(session_kind))
+    entry = EVENT_ENERGY_OVERRIDES.get(key)
+    if not entry:
+        return {}
+    from_round = entry.get("from_round")
+    if from_round is not None and (round_number is None or int(round_number) < int(from_round)):
+        return {}
+    return {name: limit for name, limit in entry.items()
+            if name not in ("from_round", "source")}
+
+
 def get_energy_regulation(year: int, event: str | None = None,
-                          session: str = "R") -> EnergyRegulation:
+                          session: str = "R", round_number: int | None = None) -> EnergyRegulation:
     """Resolve the energy envelope that applies to one session.
 
     ``session`` is the RLO session code (FP1/FP2/FP3/SQ/S/Q/R). The result is
@@ -386,9 +439,18 @@ def get_energy_regulation(year: int, event: str | None = None,
         "límite de recarga aplicado, sectores, línea de detección — se entrega a "
         "los equipos y no es público. Lo que no se puede leer, aquí no se inventa.")
 
+    # A publicly verifiable per-Competition value, if one has been configured,
+    # replaces the range for that limit. Nothing is configured today.
+    overrides = event_energy_override(year, event, kind, round_number)
+    for name, limit in overrides.items():
+        limits[name] = limit
+    if overrides:
+        notes.append("Se aplica un límite específico verificado para esta prueba.")
+
     return EnergyRegulation(
         year=int(year), event=event, session=code, session_kind=kind,
-        limits=limits, envelope_modes=modes, notes=notes)
+        limits=limits, envelope_modes=modes, notes=notes,
+        event_overrides=sorted(overrides))
 
 
 def regulation_card(reg: EnergyRegulation) -> dict:
@@ -448,10 +510,25 @@ def regulation_card(reg: EnergyRegulation) -> dict:
             "label": "Adicional con Overtake",
             "text": f"+{RECHARGE_OVERTAKE_BONUS_MJ:g} MJ", "article": "C5.2.10(iii)"})
     doc = DOCUMENTS["technical"]
+    # The per-Competition override, stated as absent rather than left out. A UI
+    # that shows nothing here cannot distinguish "no override configured" from
+    # "this card forgot to ask".
+    event_limit = {
+        "applied": bool(reg.event_overrides),
+        "limits": list(reg.event_overrides),
+        "text": ("Sin límite específico verificado para esta prueba"
+                 if not reg.event_overrides
+                 else "Aplicado: " + ", ".join(reg.event_overrides)),
+        "article": "B7.2.1(b)",
+        "note": ("El documento por competición no es público, así que no se "
+                 "configura ningún valor específico salvo que exista una fuente "
+                 "verificable."),
+    }
     return {
         "rows": rows,
         "rechargeEnvelope": envelope,
         "rechargeEnvelopeLabel": "Envolvente reglamentaria de recarga por vuelta",
+        "eventLimit": event_limit,
         "session": reg.session,
         "sessionKind": reg.session_kind,
         "version": reg.version,

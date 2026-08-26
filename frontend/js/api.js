@@ -120,8 +120,11 @@ export const api = {
   longruns: (base, minLaps) => get(`/api/v2/longruns?${base}${minLaps ? `&minLaps=${minLaps}` : ""}`),
   lapsCatalogue: (base) => get(`/api/v2/laps?${base}`),
   lapCompare: (base, drivers) => get(`/api/v2/lapcompare?${base}&drivers=${encodeURIComponent(drivers)}`),
-  energy: (base, drivers) =>
-    get(`/api/v2/energy?${base}${drivers ? `&drivers=${encodeURIComponent(drivers)}` : ""}`),
+  energy: (base, drivers, rule) =>
+    get(`/api/v2/energy?${base}${drivers ? `&drivers=${encodeURIComponent(drivers)}` : ""}`
+      + `${rule ? `&rule=${encodeURIComponent(rule)}` : ""}`),
+  /* Which drivers the model can analyse. A cheap input check, not a solve. */
+  energyRoster: (base) => get(`/api/v2/energyroster?${base}`),
   energyRanking: (base) => get(`/api/v2/energyranking?${base}`),
   telemetryComparison: (payload) => post("/api/v2/telemetry/compare", payload),
   energyRace: (base, drivers, laps) =>

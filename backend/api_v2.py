@@ -75,13 +75,15 @@ from metrics import (
 
 from energy import (
     ENERGY_MODEL_VERSION,
+    ENERGY_REQUIRED_CHANNELS,
     ENERGY_THRESHOLDS,
     STATE_LABELS,
     analyse_driver_lap,
+    lap_energy_eligibility,
     methodology as energy_methodology,
     prepare_session,
 )
-from regulatory_energy import REGULATION_VERSION, regulation_card
+from regulatory_energy import REGULATION_VERSION, get_energy_regulation, regulation_card
 
 bp = Blueprint("v2", __name__, url_prefix="/api/v2")
 
@@ -1838,7 +1840,10 @@ def lapcompare():
         picks = []
         for item in wanted[:MAX_COMPARE_DRIVERS]:
             picks.append(_parse_lap_pick(item))
-        if len(picks) < 2:
+        # Only an empty request falls back to a default pair. Asking for one
+        # driver means one driver: telemetry is worth reading on its own, and
+        # silently adding a second car is the app choosing the question.
+        if not picks:
             fastest = df.dropna(subset=["secs"]).sort_values("secs").drop_duplicates("Driver")
             picks = [(d, None) for d in fastest["Driver"].head(2)]
 
@@ -1872,8 +1877,9 @@ def lapcompare():
                 },
                 "_d": d, "_tel": tel, "_lap": lap,
             })
-        if len(entries) < 2:
-            return None, api_error("Se necesitan dos vueltas con telemetría para comparar.", 404)
+        if not entries:
+            return None, api_error("Ninguna de las vueltas pedidas tiene telemetría utilizable.", 404)
+        single = len(entries) == 1
 
         ref = entries[0]
         grid = frac * float(ref["lapDistance"])
@@ -1892,12 +1898,13 @@ def lapcompare():
                 "gear": [int(round(v)) for v in g("nGear")],
                 "rpm": [int(v) for v in g("RPM")],
                 "drs": [int(v >= 10) for v in g("DRS")],
-                "delta": [num(v, 3) for v in (t - ref_time)],
                 # Elapsed time on the shared grid drives playback, and the
                 # position drives the marker each car leaves on the track map,
                 # so the traces and the map are one synchronised workspace.
                 "time": [num(v, 3) for v in t],
             })
+            if not single:
+                row["delta"] = [num(v, 3) for v in (t - ref_time)]
             accel = derived_accelerations(tel)
             if accel:
                 row["aLong"] = [num(v, 2) for v in np.interp(frac, d, accel["aLong"])]
@@ -1933,6 +1940,14 @@ def lapcompare():
             **ctx["meta"],
             "reference": ref["driver"],
             "excluded": dropped,
+            # Whether this response can answer comparative questions at all,
+            # stated rather than inferred from array lengths by the client.
+            "comparative": {
+                "available": not single,
+                "seriesCount": len(entries),
+                "reason": None if not single
+                          else "Una sola vuelta seleccionada: delta y dominancia necesitan una segunda vuelta",
+            },
             "distance": [num(v, 1) for v in grid],
             "lapDistance": num(float(ref["lapDistance"]), 1),
             "referenceTime": [num(v, 3) for v in ref_time],
@@ -2001,6 +2016,17 @@ _ENERGY_CTX: OrderedDict[tuple, object] = OrderedDict()
 _ENERGY_CTX_MAX = 4
 
 
+def _energy_regulation_supported(ctx) -> bool:
+    """Is there a transcribed rule set for this session at all.
+
+    A pure configuration lookup — no telemetry, no calibration — so the roster
+    can answer "the model does not cover 2024" without building a session model
+    it would then throw away.
+    """
+    return get_energy_regulation(
+        ctx["year"], ctx["meta"].get("event"), ctx["code"]).version != "unsupported"
+
+
 def _energy_context(ctx):
     """The session's energy model, built once and re-used.
 
@@ -2052,18 +2078,62 @@ def _energy_picks(df, limit=MAX_COMPARE_DRIVERS):
     return picks
 
 
-def _pick_lap(session, abbr, lap_no):
+VALID_ENERGY_RULES = {"fastest", "representative", "manual"}
+
+
+def _resolve_energy_lap(session, df, kind, abbr, lap_no, rule):
+    """Resolve ONE lap for the energy model under the canonical selection rules.
+
+    The same three rules Telemetry uses, with the same refusal: an explicitly
+    requested lap that does not exist is an error, never the fastest lap wearing
+    the requested lap's number. Energy used to fall through to pick_fastest()
+    here, which meant opening "ALO lap 18" could silently analyse lap 5.
+    """
     laps = session.laps.pick_drivers(abbr)
     if laps is None or laps.empty:
-        return None
-    if lap_no:
+        raise ComparisonValidationError(
+            f"No hay vueltas de {abbr} en esta sesión.",
+            code="driver_not_found", status=422, details={"driver": abbr})
+
+    if rule == "manual" or lap_no:
+        if not lap_no:
+            raise ComparisonValidationError(
+                f"La regla manual necesita un número de vuelta para {abbr}.",
+                code="missing_lap_number", status=400, details={"driver": abbr})
         sub = laps[laps["LapNumber"] == lap_no]
-        if not sub.empty:
-            return sub.iloc[0]
+        if sub.empty:
+            raise ComparisonValidationError(
+                f"La vuelta {lap_no} de {abbr} no existe en esta sesión.",
+                code="manual_lap_not_found", status=422,
+                details={"driver": abbr, "requestedLapNumber": lap_no})
+        return sub.iloc[0], "manual"
+
+    if rule == "representative":
+        # The canonical clean-lap filter, then the quickest lap it retained.
+        cleaned, _report = clean_laps(df, kind)
+        candidates = cleaned[cleaned["Driver"].astype(str).str.upper() == abbr]
+        candidates = candidates[candidates["secs"].notna()]
+        if candidates.empty:
+            raise ComparisonValidationError(
+                f"No hay una vuelta representativa para {abbr}.",
+                code="representative_lap_not_found", status=422, details={"driver": abbr})
+        number = int(candidates.loc[candidates["secs"].idxmin()]["LapNumber"])
+        sub = laps[laps["LapNumber"] == number]
+        if sub.empty:
+            raise ComparisonValidationError(
+                f"No se pudo resolver la vuelta representativa de {abbr}.",
+                code="representative_lap_not_found", status=422, details={"driver": abbr})
+        return sub.iloc[0], "representative"
+
     try:
-        return laps.pick_fastest()
+        lap = laps.pick_fastest()
     except Exception:  # noqa: BLE001
-        return None
+        lap = None
+    if lap is None or pd.isna(lap.get("LapNumber")):
+        raise ComparisonValidationError(
+            f"No hay una vuelta rápida utilizable para {abbr}.",
+            code="fastest_lap_not_found", status=422, details={"driver": abbr})
+    return lap, "fastest"
 
 
 @bp.route("/energy")
@@ -2075,6 +2145,9 @@ def energy_detail():
             return None, err
         session, df = ctx["session"], ctx["df"]
         picks = _energy_picks(df)
+        rule = (request.args.get("rule") or "fastest").strip().lower()
+        if rule not in VALID_ENERGY_RULES:
+            return None, api_error(f"Regla de vuelta no válida: {rule!r}.", 400)
         model = _energy_context(ctx)
         if model.regulation.version == "unsupported":
             return None, api_error(
@@ -2086,10 +2159,11 @@ def energy_detail():
         drivers, dropped = [], []
         bounds_cache = None
         for abbr, lap_no in picks:
-            lap = _pick_lap(session, abbr, lap_no)
-            if lap is None:
-                dropped.append(abbr)
-                continue
+            # A lap the caller named explicitly is resolved or refused; it is
+            # never quietly replaced, and the rule that produced it travels with
+            # the payload so the UI can state which lap it is showing.
+            lap, applied_rule = _resolve_energy_lap(
+                session, df, ctx["kind"], abbr, lap_no, "manual" if lap_no else rule)
             if bounds_cache is None:
                 try:
                     bounds_cache = _sector_bounds(lap, lap.get_telemetry(),
@@ -2107,17 +2181,37 @@ def energy_detail():
             payload["lapTime"] = secs_to_str(td_to_seconds(lap.get("LapTime")))
             payload["compound"] = (lap.get("Compound")
                                    if isinstance(lap.get("Compound"), str) else None)
+            payload["selectionRule"] = applied_rule
+            payload["requestedLapNumber"] = lap_no
+            payload["lapRef"] = {
+                "year": ctx["year"], "round": ctx["round"], "session": ctx["code"],
+                "driver": abbr, "lapNumber": payload.get("lap"), "selectionRule": applied_rule,
+            }
             drivers.append(payload)
 
         if not drivers:
             return None, api_error(
                 "No hay telemetría utilizable para estimar la energía de estas vueltas.", 404)
 
+        # Manual-lap choices for the drivers on screen. The lap frame is already
+        # loaded, so this costs nothing and saves the UI a second round trip.
+        # Every driver in the session, not only the ones on screen: the selector
+        # needs a lap to offer the moment a driver is added, and the frame is
+        # already in memory so the extra rows cost nothing.
+        lap_options = {}
+        timed = df[df["secs"].notna()]
+        for abbr, rows in timed.groupby(timed["Driver"].astype(str).str.upper()):
+            lap_options[str(abbr)] = [
+                {"lap": int(r["LapNumber"]), "time": secs_to_str(r["secs"])}
+                for _, r in rows.sort_values("LapNumber").iterrows()
+            ]
+
         payload = {
             **ctx["meta"],
             "model": model.to_json(),
             "regulationCard": regulation_card(model.regulation),
             "drivers": drivers,
+            "lapOptions": lap_options,
             "excluded": dropped,
             "corners": corners,
             "sectorBounds": bounds_cache or [],
@@ -2129,6 +2223,155 @@ def energy_detail():
         return (payload, session), None
 
     return _cached(_energy_cache_key("energy"), build)
+
+
+@bp.route("/ideallap")
+def ideal_lap_endpoint():
+    """Best valid S1 + S2 + S3 per driver, with the lap each sector came from.
+
+    Validity rule, applied before any sector is considered: a lap the stewards
+    DELETED contributes none of its sectors. A deleted lap is not a slow lap, it
+    is a lap that did not legally happen, and letting its sector stand would put
+    a time in the ideal that the driver was not allowed to keep.
+
+    Pit in/out laps are NOT excluded wholesale — an out lap's third sector can
+    be a perfectly legal flying sector — but a sector is only used when its own
+    time exists. Nothing is stitched: this is arithmetic over sector times, and
+    no telemetry trace is synthesised from it.
+    """
+    def build():
+        ctx, err = _prepare()
+        if err:
+            return None, err
+        session, df = ctx["session"], ctx["df"]
+        if df is None or df.empty:
+            return None, laps_unavailable_error(session)
+
+        valid = df[~df["isDeleted"]] if "isDeleted" in df else df
+        excluded_deleted = int(len(df) - len(valid))
+
+        rows = []
+        for abbr, laps in valid.groupby(valid["Driver"].astype(str).str.upper()):
+            result = ideal_lap(laps)
+            if result["ideal"] is None and result["fastest"] is None:
+                continue
+            info = ctx["colors"].get(abbr, {})
+            rows.append({
+                "driver": str(abbr),
+                "team": laps["Team"].iloc[0] if "Team" in laps else None,
+                "color": info.get("color"), "styleIndex": info.get("styleIndex", 0),
+                "fastest": result["fastest"],
+                "fastestText": secs_to_str(result["fastest"]),
+                "ideal": result["ideal"],
+                "idealText": secs_to_str(result["ideal"]),
+                # Negative or zero: the ideal can never be slower than the real lap.
+                "potential": result["potential"],
+                "sameLap": result["sameLap"],
+                "sectors": [
+                    {"sector": "S1", "seconds": result["s1"], "lap": result["s1Lap"]},
+                    {"sector": "S2", "seconds": result["s2"], "lap": result["s2Lap"]},
+                    {"sector": "S3", "seconds": result["s3"], "lap": result["s3Lap"]},
+                ],
+            })
+        rows.sort(key=lambda r: (r["ideal"] is None, r["ideal"] if r["ideal"] is not None else 0))
+
+        payload = {
+            **ctx["meta"],
+            "drivers": rows,
+            "deletedLapsExcluded": excluded_deleted,
+            "methodology": {
+                "source": "Tiempos de sector de FastF1 para cada vuelta de la sesión.",
+                "filtering": "Se excluyen por completo las vueltas borradas por los "
+                             "comisarios. Un sector solo se usa si tiene tiempo propio.",
+                "calculation": "Vuelta ideal = mejor S1 + mejor S2 + mejor S3, que "
+                               "normalmente proceden de tres vueltas distintas. "
+                               "Potencial = ideal − mejor vuelta real.",
+                "assumptions": "Los tres sectores son combinables como suma de tiempos.",
+                "limitations": "Es aritmética sobre tiempos de sector, no una vuelta "
+                               "reconstruida: no existe telemetría continua de la vuelta "
+                               "ideal y no se sintetiza ninguna.",
+            },
+        }
+        return (payload, session), None
+
+    return _cached("ideallap", build)
+
+
+@bp.route("/energyroster")
+def energy_roster():
+    """Which drivers the energy model can analyse, and why not when it cannot.
+
+    Populating a selector must not cost one full energy solve per driver, so
+    this runs only the cheap input check: the channels ``condition_lap`` reads
+    and the sample-count floor it enforces. The expensive model runs once, for
+    the driver and lap actually chosen.
+    """
+    def build():
+        ctx, err = _prepare(telemetry=True)
+        if err:
+            return None, err
+        session, df = ctx["session"], ctx["df"]
+        model_supported = _energy_regulation_supported(ctx)
+        frame = df.dropna(subset=["secs"]).sort_values("secs")
+        order = order_by_results(session, list(frame["Driver"].drop_duplicates()))
+
+        drivers = []
+        for abbr in order:
+            laps = session.laps.pick_drivers(abbr)
+            if laps is None or laps.empty:
+                drivers.append({"driver": abbr, "available": False,
+                                "reason": "Sin vueltas en esta sesión", "laps": []})
+                continue
+            if not model_supported:
+                drivers.append({
+                    "driver": abbr, "available": False,
+                    "reason": f"El modelo energético no cubre el reglamento de {ctx['year']}",
+                    "laps": []})
+                continue
+            try:
+                probe = laps.pick_fastest()
+            except Exception:  # noqa: BLE001
+                probe = None
+            if probe is None:
+                drivers.append({"driver": abbr, "available": False,
+                                "reason": "Sin vuelta cronometrada utilizable", "laps": []})
+                continue
+            eligibility = lap_energy_eligibility(probe)
+            info = ctx["colors"].get(abbr, {})
+            drivers.append({
+                "driver": abbr,
+                "team": probe.get("Team") if isinstance(probe.get("Team"), str) else None,
+                "color": info.get("color"),
+                "styleIndex": info.get("styleIndex", 0),
+                "available": eligibility["available"],
+                "reason": eligibility["reason"],
+                # The lap the check was run against, so a UI can say what it
+                # tested rather than implying every lap was verified.
+                "probedLap": int(probe["LapNumber"]) if pd.notna(probe.get("LapNumber")) else None,
+                "validSamples": eligibility["samples"],
+            })
+
+        payload = {
+            **ctx["meta"],
+            "drivers": drivers,
+            "availableCount": sum(1 for d in drivers if d["available"]),
+            "requiredChannels": list(ENERGY_REQUIRED_CHANNELS),
+            "minSamples": ENERGY_THRESHOLDS["min_samples"],
+            "methodology": {
+                "source": "Canales de coche de FastF1 para la vuelta rápida de cada piloto.",
+                "filtering": "Comprobación de entrada únicamente: canales presentes y "
+                             f"al menos {ENERGY_THRESHOLDS['min_samples']} muestras válidas.",
+                "calculation": "No se ejecuta el modelo energético para poblar esta lista; "
+                               "solo se verifican sus entradas.",
+                "assumptions": "La vuelta rápida sirve de sonda para el piloto. Una vuelta "
+                               "concreta se valida al analizarla.",
+                "limitations": "Que las entradas existan no garantiza que el modelo converja "
+                               "para una vuelta dada.",
+            },
+        }
+        return (payload, session), None
+
+    return _cached("energyroster", build)
 
 
 @bp.route("/energyranking")
@@ -2158,8 +2401,13 @@ def energy_ranking():
             sub = fastest[fastest["Driver"] == abbr]
             if sub.empty:
                 continue
-            lap = _pick_lap(session, abbr, int(sub.iloc[0]["LapNumber"]))
-            if lap is None:
+            # The ranking names each driver's own fastest lap explicitly. If
+            # that exact lap cannot be found the driver is omitted from the
+            # ranking — never swapped for a different lap of theirs.
+            try:
+                lap, _rule = _resolve_energy_lap(
+                    session, df, ctx["kind"], abbr, int(sub.iloc[0]["LapNumber"]), "manual")
+            except ComparisonValidationError:
                 continue
             payload = analyse_driver_lap(session, model, abbr, lap,
                                          with_traces=False, with_sensitivity=True)

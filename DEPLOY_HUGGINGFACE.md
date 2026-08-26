@@ -25,7 +25,7 @@ cd "C:\Users\apari\Claude code\f1-insights-hub"
 .venv\Scripts\hf.exe auth whoami         # should print: redlightsoff5
 
 # Clean replace: --delete "*" removes the old files, the upload adds the new ones
-.venv\Scripts\hf.exe upload redlightsoff5/rlotelemetry . . --repo-type=space --delete "*" --exclude ".venv/*" --exclude "cache/*" --exclude ".git/*" --exclude ".claude/*" --exclude "**/__pycache__/*"
+.venv\Scripts\hf.exe upload redlightsoff5/rlotelemetry . . --repo-type=space --delete "*" --exclude ".venv/*" --exclude "cache/*" --exclude ".git/*" --exclude ".claude/*" --exclude "**/__pycache__/*" --exclude "audit-evidence/*" --exclude "export-review/*"
 ```
 
 HuggingFace detects the `Dockerfile`, rebuilds the Space automatically (watch the

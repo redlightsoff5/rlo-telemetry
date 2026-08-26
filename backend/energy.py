@@ -2167,6 +2167,28 @@ def build_traces(sig: LapSignals, dyn: Dynamics, mguk: MgukEstimate,
     trace["socDeltaMj"] = [num(float(x), 4) for x in delta]
     trace["socDeltaPct"] = [num(float(x) / window_mj * 100.0, 2) for x in delta]
 
+    # Cumulative deployment and recovery, integrated from the SAME step series
+    # the balance uses, so the curves and the totals cannot disagree. Both start
+    # at zero and rise; neither is a state of charge and neither is called one.
+    steps = np.asarray(store.step_mj, dtype=float)
+    deployed_cum = np.concatenate(([0.0], np.cumsum(np.maximum(steps, 0.0))))
+    recovered_cum = np.concatenate(([0.0], np.cumsum(-np.minimum(steps, 0.0))))
+    trace["deployedCumMj"] = [num(float(x), 4) for x in np.interp(grid, d, deployed_cum)]
+    trace["recoveredCumMj"] = [num(float(x), 4) for x in np.interp(grid, d, recovered_cum)]
+
+    # A representative trajectory for display ONLY, slid so that its highest
+    # point sits on the top of the regulatory window. It is the same shape as
+    # socDeltaMj — the shape is what the model determines — and it is never the
+    # measured level: article C5.2.9 bounds the SPAN between max and min SoC,
+    # it does not say where within the window a lap begins. The first sample is
+    # therefore NOT forced to the window top.
+    # `delta` is already on the display grid, so it is shifted in place. Passing
+    # it back through np.interp against the raw sample distances is what broke
+    # the Hungarian race lap: two arrays of different lengths.
+    normalised = delta - float(np.max(delta)) + window_mj
+    trace["socNormalisedMj"] = [num(float(x), 4) for x in normalised]
+    trace["socNormalisedConvention"] = "max(SoC) anclado al techo de la ventana reglamentaria"
+
     # The uncertainty band. It is a share of the window, applied symmetrically:
     # the sensitivity walk gives one width for the lap, not a width per metre,
     # and pretending otherwise would draw a shape the analysis does not have.
@@ -2344,6 +2366,23 @@ def analyse_lap(car: pd.DataFrame, position: pd.DataFrame | None,
         "gated": gated,
         "soc": {
             "absolute": store.absolute,
+            # The interval of starting levels that satisfies 0 <= E0 + C[k] <= W
+            # for every sample. It is the honest answer whether or not it is
+            # narrow enough to call the level pinned, so it is always published.
+            "feasibleE0LowMj": num(store.e0_low_mj, 3),
+            "feasibleE0HighMj": num(store.e0_high_mj, 3),
+            "feasibleWidthMj": num(
+                None if (store.e0_low_mj is None or store.e0_high_mj is None)
+                else store.e0_high_mj - store.e0_low_mj, 3),
+            "windowMj": num(window, 2),
+            "spanMj": num(store.span_mj, 3),
+            "deployedMj": num(store.deployed_mj, 3),
+            "recoveredMj": num(store.recovered_mj, 3),
+            # Absolute SoC is not observable from public data unless the window
+            # constraints happen to pin it. Say so in the payload rather than
+            # leaving a null for the UI to interpret.
+            "absoluteReason": None if store.absolute else (
+                store.reason or "El nivel absoluto del ES no es observable con datos públicos"),
             "startMj": num(store.e0_mj if store.absolute else None, 3),
             "startPct": num(store.e0_mj / window * 100
                             if (store.absolute and store.e0_mj is not None) else None, 1),
@@ -2792,6 +2831,63 @@ def prepare_session(session, year: int, rnd: int, code: str, event: str | None,
         ctx.baselines[team] = build_deploy_baseline(pairs)
 
     return ctx
+
+
+# The channels condition_lap() reads. Named once, here, so the cheap
+# eligibility check below cannot drift from what the model actually needs.
+ENERGY_REQUIRED_CHANNELS = ("Speed", "Time", "Distance", "Throttle", "Brake", "nGear", "RPM")
+
+_CHANNEL_ES = {
+    "Speed": "velocidad", "Time": "tiempo", "Distance": "distancia",
+    "Throttle": "acelerador", "Brake": "freno", "nGear": "marcha", "RPM": "RPM",
+}
+
+
+def lap_energy_eligibility(lap_row) -> dict:
+    """Can this lap be modelled — answered WITHOUT running the model.
+
+    Populating a driver selector must not cost twenty full energy solves. The
+    expensive part of an analysis is the longitudinal balance, the MGU-K
+    estimate, the state classification and the sensitivity band; none of that is
+    needed to know whether the inputs exist. This applies exactly the two gates
+    ``condition_lap`` applies — the channels it reads, and
+    ``ENERGY_THRESHOLDS["min_samples"]`` valid samples after outlier rejection —
+    and nothing else.
+
+    Returns ``{"available": bool, "reason": str|None, "samples": int}``.
+    """
+    minimum = ENERGY_THRESHOLDS["min_samples"]
+    try:
+        car = lap_row.get_car_data().add_distance()
+    except Exception as exc:  # noqa: BLE001
+        return {"available": False, "samples": 0,
+                "reason": f"No se pudo leer la telemetría del coche ({type(exc).__name__})"}
+    if car is None or car.empty:
+        return {"available": False, "samples": 0,
+                "reason": "La vuelta no tiene telemetría de coche"}
+
+    missing = [c for c in ENERGY_REQUIRED_CHANNELS if c not in car]
+    if missing:
+        names = ", ".join(_CHANNEL_ES.get(c, c) for c in missing)
+        return {"available": False, "samples": int(len(car)),
+                "reason": f"Faltan datos de {names}"}
+
+    # The same validity mask condition_lap uses, without building the signals.
+    t = car["Time"].dt.total_seconds().to_numpy(dtype=float)
+    v = pd.to_numeric(car["Speed"], errors="coerce").to_numpy(dtype=float)
+    d = pd.to_numeric(car["Distance"], errors="coerce").to_numpy(dtype=float)
+    thr = pd.to_numeric(car["Throttle"], errors="coerce").to_numpy(dtype=float)
+    gear = pd.to_numeric(car["nGear"], errors="coerce").to_numpy(dtype=float)
+    rpm = pd.to_numeric(car["RPM"], errors="coerce").to_numpy(dtype=float)
+    ok = (np.isfinite(t) & np.isfinite(v) & np.isfinite(d) & np.isfinite(thr)
+          & np.isfinite(rpm) & np.isfinite(gear)
+          & (v >= 0) & (v < 400) & (rpm >= 0) & (rpm < 20000))
+    ok[1:] &= np.diff(t) > 0
+    samples = int(ok.sum())
+    if samples < minimum:
+        return {"available": False, "samples": samples,
+                "reason": f"Solo {samples} muestras válidas; el modelo necesita {minimum}"}
+    return {"available": True, "samples": samples, "reason": None}
 
 
 def analyse_driver_lap(session, ctx: SessionEnergy, abbr: str, lap_row,

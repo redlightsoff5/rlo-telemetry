@@ -204,11 +204,16 @@ class ComparisonRequest:
         if "reference" not in raw:
             raise ComparisonValidationError(
                 "Falta la vuelta de referencia.", code="missing_reference", status=400)
-        comparisons = raw.get("comparisons")
-        if not isinstance(comparisons, list) or not comparisons:
+        # A single lap is a complete analysis: speed, channels, map, playback and
+        # corners all mean something on their own. Only the comparative
+        # quantities need a second lap, and those are omitted rather than faked.
+        comparisons = raw.get("comparisons", [])
+        if comparisons is None:
+            comparisons = []
+        if not isinstance(comparisons, list):
             raise ComparisonValidationError(
-                "Se necesita al menos una vuelta de comparación.",
-                code="missing_comparisons", status=400,
+                "comparisons debe ser una lista.",
+                code="invalid_comparisons", status=400,
             )
         parsed = cls(
             reference=LapRef.from_payload(raw["reference"]),
@@ -866,12 +871,13 @@ class ComparisonService:
             }
             entries.append(entry)
 
-        if len(entries) < 2:
+        if not entries:
             raise ComparisonValidationError(
-                "Se necesitan al menos dos vueltas con Distance y Time utilizables.",
+                "Se necesita al menos una vuelta con Distance y Time utilizables.",
                 code="insufficient_telemetry", status=422,
                 details={"excluded": excluded},
             )
+        single = len(entries) == 1
         ids = [entry["id"] for entry in entries]
         if len(set(ids)) != len(ids):
             raise ComparisonValidationError(
@@ -883,17 +889,30 @@ class ComparisonService:
         reference = entries[0]
         reference_elapsed = reference["_elapsed"]
         for entry in entries:
-            entry["delta"] = _json_array(entry["_elapsed"] - reference_elapsed, 3)
+            if single:
+                # A lap compared with itself is zero everywhere. Publishing that
+                # as a "delta" channel would dress a tautology up as a result.
+                entry["channelAvailability"]["delta"] = {
+                    "available": False,
+                    "reason": "El delta necesita una segunda vuelta con la que comparar",
+                }
+            else:
+                entry["delta"] = _json_array(entry["_elapsed"] - reference_elapsed, 3)
+                # Declared either way, so a client never has to infer a
+                # channel's existence from whether a key happens to be present.
+                entry["channelAvailability"]["delta"] = {"available": True, "derived": True}
 
         lap_distance = float(reference["lapDistance"])
         mini_sector_count = adaptive_mini_sector_count(lap_distance)
-        dominance = mini_sector_dominance(
-            [entry["_telemetry"] for entry in entries], mini_sector_count)
-        if dominance is None:
-            raise ComparisonValidationError(
-                "No se pudo calcular la dominancia con las vueltas resueltas.",
-                code="dominance_unavailable", status=422,
-            )
+        dominance = None
+        if not single:
+            dominance = mini_sector_dominance(
+                [entry["_telemetry"] for entry in entries], mini_sector_count)
+            if dominance is None:
+                raise ComparisonValidationError(
+                    "No se pudo calcular la dominancia con las vueltas resueltas.",
+                    code="dominance_unavailable", status=422,
+                )
 
         ref_telemetry = reference["_telemetry"]
         ref_distance = ref_telemetry["Distance"].to_numpy(dtype=float)
@@ -939,11 +958,19 @@ class ComparisonService:
             "corners": corners,
             "sectorBounds": sector_bounds,
             "channelAvailability": _channel_summary(entries),
-            "dominance": {
+            "dominance": None if dominance is None else {
                 "seriesIds": [entry["id"] for entry in entries],
                 "miniSectorCount": mini_sector_count,
                 "miniSectors": dominance,
                 "track": track,
+            },
+            # What this response can and cannot answer, stated rather than
+            # inferred by the client from array lengths.
+            "comparative": {
+                "available": not single,
+                "seriesCount": len(entries),
+                "reason": None if not single
+                          else "Una sola vuelta seleccionada: delta y dominancia necesitan una segunda vuelta",
             },
             "compatibility": compatibility,
             "deltaConvention": {
