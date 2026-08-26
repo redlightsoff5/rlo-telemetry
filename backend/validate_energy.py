@@ -171,7 +171,7 @@ def solve(car, params=PARAMS, baseline=None, noise_kw=60.0):
     dyn = E.longitudinal_balance(sig, params)
     mguk = E.estimate_mguk_power(dyn, params, REG)
     store = E.estimate_energy_store_state(dyn, mguk, ES_WINDOW_MJ)
-    state, info, expected, clip_prob = E.classify_energy_states(sig, dyn, mguk, noise_kw, baseline)
+    state, info, expected, clip_prob, substate = E.classify_energy_states(sig, dyn, mguk, noise_kw, baseline)
     totals = E.state_totals(state, dyn, mguk, store.step_mj)
     return dict(sig=sig, dyn=dyn, mguk=mguk, store=store, state=state,
                 totals=totals, info=info, expected=expected, clip_prob=clip_prob)
@@ -502,7 +502,7 @@ def physical_checks(session, ctx, drivers, label):
         dyn = E.longitudinal_balance(sig, params)
         mguk = E.estimate_mguk_power(dyn, params, reg)
         noise = cal.noise_floor_kw if cal else E.ENERGY_THRESHOLDS["clipping_min_deficit_kw"]
-        model_state, _, _, _ = E.classify_energy_states(sig, dyn, mguk, noise, base)
+        model_state, _, _, _, _ = E.classify_energy_states(sig, dyn, mguk, noise, base)
 
         thr_m = dyn.throttle_mid
         brk_m = dyn.brake_mid

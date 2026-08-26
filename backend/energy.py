@@ -241,6 +241,56 @@ STATE_ORDER = (
     "UNKNOWN",
 )
 
+# --------------------------------------------------------------------------- #
+# What is inside OTHER_REGEN
+#
+# A quarter of all reported recovery landed in this bucket, which is far too
+# much to leave as "other". Measured on Zandvoort and Hungary qualifying laps it
+# turns out to be one thing wearing a disguise:
+#
+#     throttle          100 % at the 10th percentile AND the 90th
+#     brake             0 %
+#     speed             ~260 km/h
+#     unexplained loss  <= 0 on 95 to 100 % of the intervals
+#
+# That last line is the finding. "Unexplained loss" is how much more energy the
+# car is shedding than aerodynamic drag, rolling resistance and gradient
+# account for — and it is at or below ZERO almost everywhere in this bucket. So
+# there is no observable evidence of anything taking power out of the wheels.
+# What produced the negative residual was the ICE estimate being larger than the
+# crank power, which is a statement about the engine map and not about the car.
+#
+# These sub-states exist to say that out loud, per circuit, in megajoules. They
+# are NOT folded back into braking, lift & coast, partial throttle or
+# superclipping: moving unsupported energy into a named mechanism would launder
+# it. The order below is a precedence, and the first test is the one that
+# matters — whether the physics supports the claim at all.
+# --------------------------------------------------------------------------- #
+OTHER_REGEN_SUBSTATES = (
+    "MODEL_RESIDUAL_REGEN",   # no observable loss beyond drag: the model's own error
+    "THROTTLE_TRANSITION",    # the pedal was moving; a transient, not a state
+    "NON_BRAKE_DECEL",        # really slowing, off the brake, but not a lift & coast
+    "CORNER_PARTIAL",         # part throttle through a corner
+    "STRAIGHT_LIFT_UNKNOWN",  # lifting on a straight, without the L&C signature
+    "UNCLASSIFIED",           # everything the five above did not claim
+)
+
+SUBSTATE_LABELS = {
+    "MODEL_RESIDUAL_REGEN": "Residual del modelo",
+    "THROTTLE_TRANSITION": "Transicion de pedal",
+    "NON_BRAKE_DECEL": "Deceleracion sin freno",
+    "CORNER_PARTIAL": "Gas parcial en curva",
+    "STRAIGHT_LIFT_UNKNOWN": "Levantada en recta",
+    "UNCLASSIFIED": "Sin clasificar",
+}
+
+# How much observable loss beyond drag counts as evidence that something is
+# taking power out of the wheels. Below this there is nothing to attribute.
+SUPPORT_THRESHOLD_KW = 25.0
+# How fast the pedal has to be moving, in percent per interval, for the interval
+# to be a transition rather than a state.
+TRANSITION_THROTTLE_RATE = 20.0
+
 RECOVERY_STATES = ("BRAKING_REGEN", "LIFT_COAST_REGEN", "PARTIAL_THROTTLE_REGEN",
                    "SUPERCLIPPING", "OTHER_REGEN")
 DEPLOY_STATES = ("DEPLOY", "CLIPPING", "REGULATORY_TAPER")
@@ -786,6 +836,88 @@ def estimate_energy_store_state(dyn: Dynamics, mguk: MgukEstimate,
 # --------------------------------------------------------------------------- #
 # 6. Driving states, mutually exclusive by construction
 # --------------------------------------------------------------------------- #
+def _unexplained_loss_kw(dyn: Dynamics) -> np.ndarray:
+    """How much more energy the car is shedding than resistance accounts for.
+
+    Positive means something beyond aerodynamic drag, rolling resistance and
+    gradient is taking power out of the wheels. It is computed from the speed
+    trace and the vehicle parameters only — it never sees the estimated MGU-K
+    power — so it can be used to ask whether a claim of recovery has any
+    observable support behind it.
+    """
+    safe = np.where(dyn.dt > 0, dyn.dt, np.nan)
+    resist = (dyn.e_aero + dyn.e_rolling + dyn.e_gradient) / safe / 1000.0
+    kinetic = dyn.e_kinetic / safe / 1000.0
+    return np.nan_to_num(-kinetic - resist, nan=0.0)
+
+
+def classify_other_regen(sig: LapSignals, dyn: Dynamics,
+                         mask: np.ndarray) -> np.ndarray:
+    """Split the OTHER_REGEN intervals into six mutually exclusive reasons.
+
+    Returns an array of substate names, empty string outside ``mask``. The
+    precedence is deliberate: an interval with no observable support is called
+    what it is BEFORE anything gets to describe where on the circuit it was,
+    because "part throttle through a corner" is a location and
+    "the model is wrong here" is a diagnosis.
+    """
+    out = np.full(dyn.dt.size, "", dtype=object)
+    if not mask.any():
+        return out
+
+    support = _unexplained_loss_kw(dyn)
+    thr = dyn.throttle_mid
+    rate = np.abs(np.diff(np.concatenate(([thr[0]], thr))))
+    curv = dyn.curvature_mid
+    coast = DRIVING_STATE["coast_throttle_pct"]
+    full = ENERGY_THRESHOLDS["superclip_throttle_pct"]
+
+    free = mask.copy()
+
+    m = free & (support <= SUPPORT_THRESHOLD_KW)
+    out[m] = "MODEL_RESIDUAL_REGEN"
+    free &= ~m
+
+    m = free & (rate >= TRANSITION_THROTTLE_RATE)
+    out[m] = "THROTTLE_TRANSITION"
+    free &= ~m
+
+    m = free & (thr <= coast) & (curv <= ENERGY_THRESHOLDS["superclip_max_curvature"])
+    out[m] = "STRAIGHT_LIFT_UNKNOWN"
+    free &= ~m
+
+    m = free & (curv > ENERGY_THRESHOLDS["clipping_max_curvature"]) & (thr < full)
+    out[m] = "CORNER_PARTIAL"
+    free &= ~m
+
+    m = free & (support > SUPPORT_THRESHOLD_KW)
+    out[m] = "NON_BRAKE_DECEL"
+    free &= ~m
+
+    out[free] = "UNCLASSIFIED"
+    return out
+
+
+def substate_totals(substate: np.ndarray, dyn: Dynamics,
+                    step_mj: np.ndarray | None, recovered_mj: float) -> dict:
+    """Megajoules, share of total recovery and sample count, per sub-state."""
+    dt = np.where(dyn.usable, dyn.dt, 0.0)
+    if step_mj is None:
+        step_mj = np.nan_to_num(dyn.p_wheel_kw, nan=0.0) * 0.0
+    out = {}
+    for name in OTHER_REGEN_SUBSTATES:
+        m = substate == name
+        energy = float(-np.sum(np.minimum(step_mj[m], 0.0))) if m.any() else 0.0
+        out[name] = {
+            "energyMj": num(energy, 4),
+            "shareOfRecovery": num(energy / recovered_mj * 100 if recovered_mj > 0 else 0.0, 2),
+            "samples": int(m.sum()),
+            "seconds": num(float(np.sum(dt[m])), 2),
+            "label": SUBSTATE_LABELS[name],
+        }
+    return out
+
+
 class DeployBaseline:
     """What this car normally deploys at a given speed and gear.
 
@@ -1017,7 +1149,9 @@ def classify_energy_states(sig: LapSignals, dyn: Dynamics, mguk: MgukEstimate,
         "taperOnsetKmh": num(taper_onset_kmh("normal"), 1),
         "baseline": baseline.to_json() if (baseline is not None and baseline.usable) else None,
     }
-    return state, info, np.asarray(expected, dtype=float), clip_probability
+    substate = classify_other_regen(sig, dyn, state == "OTHER_REGEN")
+    return (state, info, np.asarray(expected, dtype=float), clip_probability,
+            substate)
 
 
 def state_totals(state: np.ndarray, dyn: Dynamics, mguk: MgukEstimate,
@@ -2167,7 +2301,7 @@ def analyse_lap(car: pd.DataFrame, position: pd.DataFrame | None,
             "suficiente confianza. " + payload["reason"])
         return payload
 
-    state, state_info, expected_kw, clip_prob = classify_energy_states(
+    state, state_info, expected_kw, clip_prob, substate = classify_energy_states(
         sig, dyn, mguk, noise_floor, baseline)
 
     # Confidence gating.
@@ -2246,6 +2380,17 @@ def analyse_lap(car: pd.DataFrame, position: pd.DataFrame | None,
         "recovery": {
             "totalMj": num(store.recovered_mj, 3),
             "bySource": balance["bySource"],
+            "otherBreakdown": substate_totals(substate, dyn, store.step_mj,
+                                              store.recovered_mj),
+            # Recovery the speed trace actually supports: the total minus the
+            # part that only exists because the ICE estimate came out above the
+            # crank power. It is published ALONGSIDE the total, never instead of
+            # it, and the unsupported part is never moved into a named mechanism
+            # — laundering it into "braking" would be worse than the bucket.
+            "supportedMj": num(
+                store.recovered_mj
+                - (substate_totals(substate, dyn, store.step_mj, store.recovered_mj)
+                   ["MODEL_RESIDUAL_REGEN"]["energyMj"] or 0.0), 3),
             "peakKw": num(sustained_peak_kw(p_dc, dyn.dt, -1), 1),
             "limitLow": num(reg.limits["recharge_per_lap"].low, 2),
             "limitHigh": num(reg.limits["recharge_per_lap"].high, 2),

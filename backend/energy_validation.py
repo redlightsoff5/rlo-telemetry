@@ -325,7 +325,7 @@ def clipping_stability(session, ctx, drivers, corners) -> dict:
             params = centre.replace(cda_m2=cda)
             dyn = E.longitudinal_balance(sig, params)
             mguk = E.estimate_mguk_power(dyn, params, ctx.regulation)
-            state, _, _, _ = E.classify_energy_states(
+            state, _, _, _, _ = E.classify_energy_states(
                 sig, dyn, mguk, cal.noise_floor_kw, baseline)
             dt = np.where(dyn.usable, dyn.dt, 0.0)
             flags[name] = (state == "CLIPPING", dt)
@@ -384,7 +384,7 @@ def superclipping_validation(session, ctx, drivers, corners) -> dict:
         dyn = E.longitudinal_balance(sig, params)
         mguk = E.estimate_mguk_power(dyn, params, ctx.regulation)
         noise = cal.noise_floor_kw if cal else E.ENERGY_THRESHOLDS["clipping_min_deficit_kw"]
-        state, _, _, _ = E.classify_energy_states(sig, dyn, mguk, noise, baseline)
+        state, _, _, _, _ = E.classify_energy_states(sig, dyn, mguk, noise, baseline)
 
         th = E.ENERGY_THRESHOLDS
         v = dyn.v_mid
