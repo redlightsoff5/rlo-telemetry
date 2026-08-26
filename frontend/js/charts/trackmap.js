@@ -60,6 +60,17 @@ export function trackMapSpec(opts) {
         color: "rgba(0,0,0,0.55)", width: lineWidth + g.s(4),
       });
 
+      // The map stays the WHOLE circuit even when the traces are zoomed: it is
+      // the spatial context that tells you where the zoomed window is. The
+      // window is shown by fading the rest of the lap, never by cropping —
+      // cropping would remove exactly the context the map is here to give.
+      // This is an opacity overlay, so it does not touch dominance or speed
+      // colouring underneath.
+      const window = opts.rangeIndices ? opts.rangeIndices() : null;
+      const windowed = Array.isArray(window) && window.length === 2 && window[1] > window[0]
+        && !(window[0] <= 0 && window[1] >= xs.length - 1);
+      const insideWindow = (i) => !windowed || (i >= window[0] && i <= window[1]);
+
       const ctx = g.ctx;
       ctx.save();
       ctx.lineCap = "round";
@@ -68,14 +79,28 @@ export function trackMapSpec(opts) {
         const color = opts.colorAt(i) || NEUTRAL;
         const isActive = g.active && g.active.index != null &&
           Math.abs(g.active.index - i) <= Math.max(2, xs.length / 200);
+        const dimmed = windowed && !insideWindow(i);
         ctx.beginPath();
+        ctx.globalAlpha = dimmed ? 0.22 : 1;
         ctx.strokeStyle = isActive ? "#ffffff" : color;
-        ctx.lineWidth = isActive ? lineWidth + g.s(2) : lineWidth;
+        ctx.lineWidth = isActive ? lineWidth + g.s(2) : (dimmed ? lineWidth * 0.72 : lineWidth);
         ctx.moveTo(px(xs[i - 1]), py(ys[i - 1]));
         ctx.lineTo(px(xs[i]), py(ys[i]));
         ctx.stroke();
       }
+      ctx.globalAlpha = 1;
       ctx.restore();
+
+      // Where the visible window starts and ends, so the boundary is readable
+      // even on a mode whose colours already vary along the lap.
+      if (windowed) {
+        for (const [edge, label] of [[window[0], "◀"], [window[1], "▶"]]) {
+          const index = Math.min(xs.length - 1, Math.max(0, edge));
+          g.marker("circle", px(xs[index]), py(ys[index]), g.s(4.2), {
+            fill: g.t.accent, stroke: "#0b0c0e", lineWidth: g.s(1.4),
+          });
+        }
+      }
 
       // Hit targets along the trace (sub-sampled: one per few pixels is plenty).
       const step = Math.max(1, Math.floor(xs.length / 260));

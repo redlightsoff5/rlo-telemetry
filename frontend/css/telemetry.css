@@ -272,3 +272,47 @@
 }
 .telemetry-view [data-card="track-map"] .card-head .meta::-webkit-scrollbar { display: none; }
 .telemetry-view [data-card="track-map"] .card-head .meta span { white-space: nowrap; }
+
+/* ==========================================================================
+   Visible-range control (Phase 3)
+   --------------------------------------------------------------------------
+   Two buttons, a reset that only exists while it has something to undo, and a
+   numeric readout. Deliberately not a chart toolbar: the range is one piece of
+   state and it gets one row.
+   ========================================================================== */
+.telemetry-view .range-control { gap: var(--s-1); flex-wrap: wrap; }
+.telemetry-view .range-control .tool-btn {
+  min-width: 26px; justify-content: center; font-size: var(--fs-sm); line-height: 1;
+}
+.telemetry-view .range-reset.hidden { display: none; }
+.telemetry-view .range-readout {
+  display: inline-flex; align-items: baseline; gap: var(--s-2);
+  font-family: var(--font-mono); font-size: var(--fs-xs); color: var(--text-2);
+  white-space: nowrap; min-width: 0;
+}
+.telemetry-view .range-readout .range-span { color: var(--text); font-weight: 650; }
+.telemetry-view .range-readout .range-width,
+.telemetry-view .range-readout .range-corners { color: var(--text-3); }
+.telemetry-view .range-readout .range-corners::before { content: "· "; }
+
+/* Dragging the plot pans it; the cursor says so before you try. */
+.telemetry-view .workspace-traces .chart canvas { cursor: grab; touch-action: pan-y; }
+
+/* Race context badges. Lap-level facts, shown as text next to the lap they
+   belong to — never as a distance band, because the source has no distance. */
+.telemetry-view .race-badge {
+  display: inline-flex; align-items: center; gap: 3px;
+  padding: 0 5px; border-radius: var(--r-sm);
+  border: 1px solid var(--border-strong); background: var(--surface-3);
+  font-family: var(--font-mono); font-size: var(--fs-micro); font-weight: 700;
+  letter-spacing: .04em; color: var(--text-2); white-space: nowrap;
+}
+.telemetry-view .race-badge[data-kind="sc"] { border-color: #d8a520; color: #f0c344; }
+.telemetry-view .race-badge[data-kind="vsc"] { border-color: #b8901f; color: #e0b53c; }
+.telemetry-view .race-badge[data-kind="red"] { border-color: #c0392b; color: #e8695b; }
+.telemetry-view .race-badge[data-kind="pit"] { border-color: #3f7fbf; color: #6fa8e0; }
+
+@media (max-width: 760px) {
+  .telemetry-view .range-readout { white-space: normal; }
+  .telemetry-view .range-control { width: 100%; }
+}

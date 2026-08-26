@@ -291,11 +291,24 @@ def driver_colors(abbrs, session) -> dict:
 # concurrent requests don't both download/parse the same session.
 _session_lock = threading.Lock()
 
-# LRU of loaded Session objects. Telemetry-loaded sessions are heavy (hundreds of
-# MB), so the cap is deliberately small — the disk cache still makes a re-load
-# fast, this only avoids re-parsing within a browsing burst.
+# LRU of loaded Session objects. Telemetry-loaded sessions are heavy, so this
+# cap is a memory decision, not a taste one. Measured on this dataset (Win32
+# working set, telemetry+laps loaded):
+#
+#     qualifying   ~80 MB resident   (~110-118 MB of DataFrames)
+#     race        ~160 MB resident   (~190-198 MB of DataFrames)
+#
+# A cap of 3 was too small to hold the thing the app now does: a three-season
+# comparison needs three sessions and the workspace the user is standing in
+# needs a fourth, so every cross-season render evicted a session it was about
+# to want again and re-parsed it from the disk cache.
+#
+# 6 covers reference + three historical seasons + the current session + one
+# spare. Worst case, all six being races, is ~1.1 GB resident on a Space with
+# 16 GB; the usual qualifying mix is ~0.6 GB. Raising it further is a single
+# environment variable and costs roughly 160 MB per extra race session.
 _SESSION_CACHE: "OrderedDict[str, dict]" = OrderedDict()
-_SESSION_CACHE_MAX = int(os.environ.get("F1IH_SESSION_CACHE", "3"))
+_SESSION_CACHE_MAX = max(1, int(os.environ.get("F1IH_SESSION_CACHE", "6")))
 
 # Small cache of computed JSON payloads, keyed by endpoint + query. Analyses are
 # pure functions of a finished session, so re-computing them is pure waste.

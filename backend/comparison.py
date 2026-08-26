@@ -40,6 +40,7 @@ from metrics import (
     derived_accelerations,
     lap_context,
     lap_frame,
+    race_context,
     adaptive_mini_sector_count as _canonical_mini_sector_count,
     mini_sector_dominance,
     resample_by_distance,
@@ -852,6 +853,9 @@ class ComparisonService:
                 "tyreAge": num(lap.get("TyreLife"), 0),
                 "lapDistance": num(lap_distance, 1),
                 "lapContext": lap_context(lap),
+                # Each series keeps its OWN session's race control: a 2026 VSC
+                # is not a fact about the 2024 lap sitting next to it.
+                "raceContext": race_context(lap, canonical_ref.session_ref.session),
                 "channelAvailability": availability,
                 "time": _json_array(elapsed, 3),
                 "_elapsed": elapsed,

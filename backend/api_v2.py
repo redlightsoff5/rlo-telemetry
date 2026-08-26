@@ -57,6 +57,7 @@ from metrics import (
     driving_state,
     estimate_lift_and_coast,
     lap_context,
+    race_context,
     full_throttle_share,
     telemetry_quality,
     DRIVING_STATE,
@@ -1861,6 +1862,9 @@ def lapcompare():
                 "compound": lap.get("Compound") if isinstance(lap.get("Compound"), str) else None,
                 "tyreAge": num(lap.get("TyreLife"), 0),
                 "lapDistance": num(float(dist[-1]), 1),
+                # Race-control context belongs to THIS lap of THIS driver, so
+                # it travels with the series and never with the comparison.
+                "raceContext": race_context(lap, ctx["code"]),
                 "sectorTimes": {
                     "s1": td_to_seconds(lap.get("Sector1Time")),
                     "s2": td_to_seconds(lap.get("Sector2Time")),

@@ -13,7 +13,12 @@ import { createChart, frameLoop } from "./charts/engine.js";
 import { tracesSpec } from "./charts/traces.js";
 import { trackMapSpec, speedRamp, deltaRamp, NEUTRAL } from "./charts/trackmap.js";
 import { tipHtml } from "./views/pace.js";
-import { mapCsv, telemetryCsv } from "./telemetryModel.js";
+import { mapCsv, raceContextBadges, telemetryCsv } from "./telemetryModel.js";
+import {
+  MIN_VISIBLE_M, ZOOM_STEP, clampIndexToRange, cornersInRange, fullRange,
+  indexBoundsForRange, isFullRange, normalizeRange, panRangeByFraction,
+  rangeForNewDomain, rangeLabel, rangeWidthLabel, zoomRange,
+} from "./telemetryRange.js";
 import { DASH, delta, num, isNum, readable } from "./format.js";
 
 const CROWD = 4;
@@ -80,6 +85,46 @@ export function telemetryWorkspace(data, dominance, lift, sel, trackChart, { syn
   playback.total = refTime.length ? refTime[refTime.length - 1] : 0;
   let hovered = null;
 
+  /* ---- the one visible range ------------------------------------------
+     It lives on `sync`, which outlives this workspace, so a re-render after a
+     reference switch or a focus change keeps the window the user chose. A new
+     circuit has a different distance domain and resets it. No chart holds a
+     zoom state: they all read this on every draw. */
+  const lapDistance = Number(data.lapDistance)
+    || (data.distance?.length ? data.distance[data.distance.length - 1] : 0);
+  sync.range = rangeForNewDomain(sync.range, sync.rangeDomain, lapDistance);
+  sync.rangeDomain = lapDistance;
+  const currentRange = () => normalizeRange(sync.range, lapDistance);
+  const atFullRange = () => isFullRange(sync.range, lapDistance);
+  const rangeIndices = () => indexBoundsForRange(data.distance || [], currentRange(), lapDistance);
+
+  /* Guard against a re-entrant loop: a chart emits a range, the workspace
+     re-renders every chart, and a re-rendered chart must not emit again. */
+  let applyingRange = false;
+
+  function setRange(next, { fromPlayback = false } = {}) {
+    if (applyingRange) return;
+    const normalized = normalizeRange(next, lapDistance);
+    const [d0, d1] = currentRange();
+    if (Math.abs(normalized[0] - d0) < 0.01 && Math.abs(normalized[1] - d1) < 0.01) return;
+    applyingRange = true;
+    sync.range = normalized;
+    // Changing what you are looking at while the lap plays is ambiguous, so
+    // playback pauses and the cursor is brought into the new window.
+    if (!fromPlayback && playback.playing) stop();
+    const clamped = clampIndexToRange(sync.index, data.distance || [], normalized, lapDistance);
+    if (clamped !== sync.index) setCursor(sync, clamped);
+    applyingRange = false;
+    redrawForRange();
+  }
+
+  function redrawForRange() {
+    tracesChart.draw();
+    mapChart.draw();
+    renderRangeBar();
+    updateClock();
+  }
+
   const isHidden = (id) => sel.hidden.has(id) && id !== data.reference;
   const crowded = () => data.drivers.length > CROWD;
   const isEmphasised = (id) => {
@@ -103,7 +148,8 @@ export function telemetryWorkspace(data, dominance, lift, sel, trackChart, { syn
     "aria-label": "Posición en la vuelta",
     oninput: (event) => {
       stop();
-      playback.t = (Number(event.target.value) / 1000) * playback.total;
+      const [start, end] = playbackBounds();
+      playback.t = start + (Number(event.target.value) / 1000) * (end - start);
       setCursor(sync, indexForTime(playback.t));
       updateClock();
     },
@@ -111,6 +157,13 @@ export function telemetryWorkspace(data, dominance, lift, sel, trackChart, { syn
   const playButton = el("button.play", {
     type: "button", title: "Reproducir la vuelta", onclick: togglePlayback,
   }, "▶");
+  let speedControl = null;
+  const rangeLabelNode = el("span.range-readout", { role: "status", "aria-live": "polite" });
+  const resetRangeButton = el("button.tool-btn.range-reset", {
+    type: "button", title: "Restablecer zoom a la vuelta completa",
+    "aria-label": "Restablecer zoom a la vuelta completa",
+    onclick: () => setRange(fullRange(lapDistance)),
+  }, "⟲");
 
   const tracesBox = el("div.chart");
   const focusBar = el("div.focus-legend");
@@ -124,6 +177,7 @@ export function telemetryWorkspace(data, dominance, lift, sel, trackChart, { syn
   });
   tracesCard.node.querySelector(".card-controls")
     .insertAdjacentElement("beforebegin", transport());
+  speedControl?.setAttribute("aria-label", "Velocidad de reproducción");
   tracesCard.setBody(
     compatibilityNotice(data.compatibility),
     comparisonSummary(data),
@@ -140,17 +194,36 @@ export function telemetryWorkspace(data, dominance, lift, sel, trackChart, { syn
     expandedHud.update(sync.index);
     return () => sync.listeners.delete(relay);
   });
-  const tracesChart = trackChart(createChart(tracesBox, tracesSpecFor()));
-  tracesCard.setChart(tracesChart, tracesSpecFor);
+  const tracesSpecWithInput = () => ({
+    ...tracesSpecFor(),
+    /* Wheel over the plot zooms about the pointer. `probe` asks whether the
+       gesture would change anything; when it would not — already showing the
+       whole lap and being asked to zoom out further — the answer is false and
+       the engine leaves the event alone so the PAGE scrolls instead. That is
+       what keeps a tall chart from becoming a scroll trap. */
+    onZoom: ({ factor, focal, probe }) => {
+      const next = zoomRange(currentRange(), lapDistance, factor, focal);
+      if (probe) {
+        const [d0, d1] = currentRange();
+        return Math.abs(next[0] - d0) > 0.01 || Math.abs(next[1] - d1) > 0.01;
+      }
+      setRange(next);
+      return true;
+    },
+    onPan: ({ fraction }) => setRange(panRangeByFraction(currentRange(), lapDistance, fraction)),
+  });
+  const tracesChart = trackChart(createChart(tracesBox, tracesSpecWithInput()));
+  tracesCard.setChart(tracesChart, tracesSpecWithInput);
   tracesCard.setControls([
     channelControl(),
+    rangeControl(),
     segmented({
       label: "Curvas",
       options: [{ value: "on", label: "Mostrar" }, { value: "off", label: "Ocultar" }],
       value: "on",
       onChange: (value) => {
         ui.corners = value === "on";
-        tracesChart.update(tracesSpecFor());
+        tracesChart.update(tracesSpecWithInput());
       },
     }),
   ]);
@@ -230,6 +303,7 @@ export function telemetryWorkspace(data, dominance, lift, sel, trackChart, { syn
   ]);
   syncMapSubjectControl();
   renderMapLegend();
+  renderRangeBar();
 
   const onCursor = () => {
     tracesChart.draw();
@@ -254,7 +328,7 @@ export function telemetryWorkspace(data, dominance, lift, sel, trackChart, { syn
   return node;
 
   function redraw() {
-    tracesChart.update(tracesSpecFor());
+    tracesChart.update(tracesSpecWithInput());
     mapChart.update(mapSpecFor());
     renderMapLegend();
   }
@@ -333,7 +407,7 @@ export function telemetryWorkspace(data, dominance, lift, sel, trackChart, { syn
             if (channels.has(channel.key)) channels.delete(channel.key); else channels.add(channel.key);
             try { localStorage.setItem(CHANNEL_STORAGE, JSON.stringify([...channels])); } catch { /* no-op */ }
             render();
-            tracesChart.update(tracesSpecFor());
+            tracesChart.update(tracesSpecWithInput());
           },
         }, `${channel.label}${suffix}`);
       }));
@@ -389,6 +463,7 @@ export function telemetryWorkspace(data, dominance, lift, sel, trackChart, { syn
         corners: ui.corners ? data.corners : [],
         sectors: data.sectorBounds,
         cursor: () => sync.index,
+        range: currentRange,
         tooltip: ({ index }) => channelTooltip(index),
       }),
       onActive: (payload) => setCursor(sync, payload ? payload.index : null),
@@ -445,7 +520,8 @@ export function telemetryWorkspace(data, dominance, lift, sel, trackChart, { syn
         y: ref?.y || [],
         corners: data.corners,
         colorAt,
-        markers: () => (Number.isFinite(sync.index)
+        rangeIndices,
+      markers: () => (Number.isFinite(sync.index)
           ? data.drivers.filter((series) => series.x && series.y && !isHidden(series.id)).map((series) => ({
             x: series.x[sync.index],
             y: series.y[sync.index],
@@ -557,12 +633,60 @@ export function telemetryWorkspace(data, dominance, lift, sel, trackChart, { syn
       playButton,
       scrub,
       clock,
-      segmented({
-        options: [{ value: 0.5, label: "0.5×" }, { value: 1, label: "1×" }, { value: 2, label: "2×" }],
+      // No visible label: `segmented` renders one as a span, and at 375px that
+      // string pushed the 4x button past the right edge of the screen. The
+      // group is named for assistive tech below instead.
+      speedControl = segmented({
+        options: [
+          { value: 0.5, label: "0.5×" }, { value: 1, label: "1×" },
+          { value: 2, label: "2×" }, { value: 4, label: "4×" },
+        ],
         value: 1,
-        onChange: (value) => { ui.speed = Number(value); },
+        // Playback advances by elapsed time, not by frame count, so changing
+        // speed mid-lap simply changes the multiplier — nothing is rebuilt and
+        // the cursor does not jump.
+        onChange: (value) => { ui.speed = Number(value); updateClock(); },
       }),
       readout);
+  }
+
+  /* Zoom controls. Buttons rather than gesture-only, because a wheel is not
+     available on a phone and a gesture is not reachable from a keyboard. */
+  function rangeControl() {
+    const button = (label, title, onclick) => el("button.tool-btn", {
+      type: "button", title, "aria-label": title, onclick,
+    }, label);
+    const zoomBy = (factor) => setRange(zoomRange(currentRange(), lapDistance, factor, 0.5));
+    return el("div.control-group.range-control",
+      el("span.micro", {}, "Zoom"),
+      button("−", "Alejar el rango visible", () => zoomBy(ZOOM_STEP)),
+      button("+", "Acercar el rango visible", () => zoomBy(1 / ZOOM_STEP)),
+      resetRangeButton,
+      rangeLabelNode);
+  }
+
+  function renderRangeBar() {
+    const range = currentRange();
+    const full = atFullRange();
+    resetRangeButton.classList.toggle("hidden", full);
+    const corners = cornersInRange(data.corners, range, lapDistance);
+    mount(rangeLabelNode,
+      el("span.range-span", {}, full ? "vuelta completa" : rangeLabel(range, lapDistance)),
+      full ? null : el("span.range-width", {}, rangeWidthLabel(range, lapDistance)),
+      full || !corners ? null : el("span.range-corners", {}, corners));
+    rangeLabelNode.setAttribute("title", full
+      ? `Vuelta completa · ${Math.round(lapDistance)} m`
+      : `Rango visible ${rangeLabel(range, lapDistance)}${corners ? ` · ${corners}` : ""}`);
+  }
+
+  /* Playback plays what is on screen. With the whole lap visible that is the
+     whole lap; zoomed to a sector it is that sector, and it stops at the edge
+     rather than running on invisibly outside the window. */
+  function playbackBounds() {
+    const [low, high] = rangeIndices();
+    const start = refTime[low] ?? 0;
+    const end = refTime[high] ?? playback.total;
+    return end > start ? [start, end] : [0, playback.total];
   }
 
   function indexForTime(time) {
@@ -583,8 +707,16 @@ export function telemetryWorkspace(data, dominance, lift, sel, trackChart, { syn
   }
 
   function updateClock() {
-    clock.textContent = `${formatClock(playback.t)} / ${formatClock(playback.total)}`;
-    if (playback.total) scrub.value = String(Math.round((playback.t / playback.total) * 1000));
+    const [start, end] = playbackBounds();
+    const span = end - start;
+    // The scrubber spans the ACTIVE window, so dragging inside a 600 m zoom is
+    // as controllable as dragging across a whole lap.
+    clock.textContent = `${formatClock(playback.t - start)} / ${formatClock(span)}`;
+    if (span > 0) {
+      scrub.value = String(Math.round(((playback.t - start) / span) * 1000));
+    }
+    scrub.setAttribute("aria-valuetext",
+      `${formatClock(playback.t - start)} de ${formatClock(span)}${atFullRange() ? "" : " del rango visible"}`);
   }
 
   function updateReadout() {
@@ -606,25 +738,32 @@ export function telemetryWorkspace(data, dominance, lift, sel, trackChart, { syn
   function playbackStep(now) {
     if (!playback.playing) return;
     if (!playback.last) playback.last = now;
+    // Distance advances with real elapsed time, so 4x covers the lap in a
+    // quarter of the wall clock whatever the frame rate manages to be. A
+    // dropped frame costs a drawn position, never a step of progress.
     playback.t += ((now - playback.last) / 1000) * ui.speed;
     playback.last = now;
-    if (playback.t >= playback.total) {
-      playback.t = playback.total;
+    const [start, end] = playbackBounds();
+    if (playback.t >= end) {
+      playback.t = end;
       setCursor(sync, indexForTime(playback.t));
       updateClock();
       stop();
       return;
     }
+    if (playback.t < start) playback.t = start;
     setCursor(sync, indexForTime(playback.t));
     updateClock();
   }
 
   function play() {
     if (!playback.total) return;
-    if (playback.t >= playback.total) playback.t = 0;
+    const [start, end] = playbackBounds();
+    if (playback.t >= end || playback.t < start) playback.t = start;
     playback.playing = true;
     playback.last = 0;
     playButton.textContent = "⏸";
+    playButton.setAttribute("aria-label", "Pausar la reproducción");
     playback.stop = frameLoop(playbackStep);
   }
 
@@ -633,6 +772,7 @@ export function telemetryWorkspace(data, dominance, lift, sel, trackChart, { syn
     playback.stop?.();
     playback.stop = null;
     playButton.textContent = "▶";
+    playButton.setAttribute("aria-label", "Reproducir la vuelta");
   }
 
   function togglePlayback() { if (playback.playing) stop(); else play(); }
@@ -670,7 +810,11 @@ function comparisonSummary(data) {
         el("span.bar", { style: { background: readable(series.color) } }),
         lineKey(series.dashIndex),
         series.label || series.driver,
-        series.id === data.reference ? el("span.ref-tag", {}, "REF") : null)),
+        series.id === data.reference ? el("span.ref-tag", {}, "REF") : null,
+        ...raceContextBadges(series).map((badge) => el("span.race-badge", {
+          dataset: { kind: badge.kind },
+          title: `Vuelta ${series.lap} · ${badge.label} · dato por vuelta, sin posición exacta en la vuelta`,
+        }, badge.label)))),
       el("td", {}, series.lapTime || DASH),
       el("td", {}, series.id === data.reference ? "REF" : (isNum(finalDelta) ? signed(finalDelta, 3) : DASH)),
       el("td", {}, sector("s1")),

@@ -65,7 +65,18 @@ export function tracesSpec(opts) {
       });
       g.frame();
 
-      const x = scaleLinear([distance[0] ?? 0, distance[distance.length - 1] ?? 1], [p.x0, p.x1]);
+      // The visible domain is owned by the workspace, not by this chart, and is
+      // read fresh on every draw — which is also why an export of a zoomed
+      // chart shows the zoom without anyone having to pass it along.
+      const fullDomain = [distance[0] ?? 0, distance[distance.length - 1] ?? 1];
+      const requested = opts.range ? opts.range() : null;
+      const domainX = Array.isArray(requested) && requested.length === 2
+        && Number.isFinite(requested[0]) && Number.isFinite(requested[1])
+        && requested[1] > requested[0]
+        ? requested
+        : fullDomain;
+      const x = scaleLinear(domainX, [p.x0, p.x1]);
+      const inView = (d) => d >= domainX[0] - 1e-6 && d <= domainX[1] + 1e-6;
       const band = g.s(LABEL_BAND);
       const gap = g.s(GAP);
       const usable = p.h - (band + gap) * panels.length;
@@ -104,9 +115,24 @@ export function tracesSpec(opts) {
         });
       });
 
+      // Only the samples inside the window may set a panel's Y scale. Keeping
+      // the whole lap's extent would leave a braking zone squashed into the
+      // bottom eighth of a speed panel that is mostly empty straight.
+      const viewIndices = [];
+      for (let i = 0; i < distance.length; i++) if (inView(distance[i])) viewIndices.push(i);
+      const panelDomain = (panel) => {
+        if (panel.domain) return panel.domain;
+        const values = [];
+        for (const s of visible) {
+          const data = s.values[panel.key];
+          if (!data) continue;
+          for (const i of viewIndices) if (Number.isFinite(data[i])) values.push(data[i]);
+        }
+        return padExtent(extent(values), 0.08, 0.01);
+      };
+
       for (const { panel, top: y0, bottom: y1 } of layout) {
-        const values = visible.flatMap((s) => s.values[panel.key] || []).filter(Number.isFinite);
-        const domain = panel.domain || padExtent(extent(values), 0.08, 0.01);
+        const domain = panelDomain(panel);
         const y = scaleLinear(domain, [y1, y0]);
 
         // Panel background + label
@@ -176,6 +202,12 @@ export function tracesSpec(opts) {
           const pts = [];
           for (let i = 0; i < data.length; i++) {
             if (!Number.isFinite(data[i])) continue;
+            // One sample of margin on each side: without it a zoomed trace
+            // stops a few pixels short of the frame instead of crossing it.
+            const near = inView(distance[i])
+              || (i + 1 < distance.length && inView(distance[i + 1]))
+              || (i > 0 && inView(distance[i - 1]));
+            if (!near) continue;
             pts.push([x(distance[i]), y(data[i])]);
             if (panel.type === "step" && i + 1 < data.length) pts.push([x(distance[i + 1]), y(data[i])]);
           }
@@ -218,13 +250,11 @@ export function tracesSpec(opts) {
       const cursorIndex = Number.isFinite(external)
         ? external
         : (g.active && Number.isFinite(g.active.index) ? g.active.index : null);
-      if (Number.isFinite(cursorIndex)) {
+      if (Number.isFinite(cursorIndex) && inView(distance[cursorIndex])) {
         const cx = x(distance[cursorIndex]);
         g.line(cx, p.y0, cx, p.y1, { color: g.t.accent, width: 1, alpha: 0.85 });
         for (const { panel, top: y0, bottom: y1 } of layout) {
-          const values = visible.flatMap((s) => s.values[panel.key] || []).filter(Number.isFinite);
-          const domain = panel.domain || padExtent(extent(values), 0.08, 0.01);
-          const y = scaleLinear(domain, [y1, y0]);
+          const y = scaleLinear(panelDomain(panel), [y1, y0]);
           series.forEach((s, si) => {
             const data = s.values[panel.key];
             if (!data || s.hidden || (panel.key === "delta" && si === 0)) return;
@@ -237,9 +267,11 @@ export function tracesSpec(opts) {
           });
         }
       }
-      const step = Math.max(1, Math.floor(distance.length / Math.max(60, p.w / 3)));
-      for (let i = 0; i < distance.length; i += step) {
-        g.hitColumn({ index: i }, x(distance[i]), Math.max(3, p.w / (distance.length / step) / 2));
+      const hits = viewIndices.length ? viewIndices : distance.map((_, i) => i);
+      const step = Math.max(1, Math.floor(hits.length / Math.max(60, p.w / 3)));
+      const halfWidth = Math.max(3, p.w / Math.max(1, hits.length / step) / 2);
+      for (let k = 0; k < hits.length; k += step) {
+        g.hitColumn({ index: hits[k] }, x(distance[hits[k]]), halfWidth);
       }
     },
   };

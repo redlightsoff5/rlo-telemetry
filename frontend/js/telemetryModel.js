@@ -256,6 +256,37 @@ export function adaptCrossSessionPayload(payload, { currentYear, currentSession 
   return { data, dominance, lift: null };
 }
 
+/* ---- Race context ----------------------------------------------------------
+   Lap-level facts about one lap of one driver, turned into short badges.
+
+   Deliberately NOT drawn as bands on the distance axis. FastF1's TrackStatus
+   says a lap happened under a safety car but never says for which metres, so a
+   band would have to invent its own start and end. The badge states exactly
+   what the source states: this lap, this status. */
+
+export function raceContextBadges(series) {
+  const context = series?.raceContext;
+  if (!context || context.granularity !== "lap") return [];
+  const badges = [];
+  if (context.red) badges.push({ kind: "red", label: "BANDERA ROJA" });
+  if (context.sc) badges.push({ kind: "sc", label: "SC" });
+  if (context.vsc) badges.push({ kind: "vsc", label: "VSC" });
+  if (!context.sc && !context.vsc && !context.red && context.yellow) {
+    badges.push({ kind: "yellow", label: "AMARILLA" });
+  }
+  // An out lap and an in lap are different laps and read differently.
+  if (context.pitOut) badges.push({ kind: "pit", label: "OUT LAP" });
+  if (context.pitIn) badges.push({ kind: "pit", label: "PIT IN" });
+  return badges;
+}
+
+/** "V28 · VSC · PIT IN", or null when the lap has nothing to declare. */
+export function raceContextSummary(series) {
+  const badges = raceContextBadges(series);
+  if (!badges.length) return null;
+  return badges.map((badge) => badge.label).join(" · ");
+}
+
 /* ---- Export shaping -------------------------------------------------------
    Pure row builders, kept here so the export contract can be tested without a
    DOM. Every row carries full source identity, and an absent channel exports as

@@ -543,12 +543,25 @@ export class Chart {
     this.active = null;
     this.regions = [];
     this._pending = false;
+    // Lets the pointer handler tell whether a listener already repainted this
+    // chart, without the engine knowing anything about who is listening.
+    this._drawCount = 0;
 
     this._onPointer = this._onPointer.bind(this);
     this._onLeave = this._onLeave.bind(this);
+    this._onWheel = this._onWheel.bind(this);
+    this._onDown = this._onDown.bind(this);
+    this._onUp = this._onUp.bind(this);
     this.canvas.addEventListener("pointermove", this._onPointer);
-    this.canvas.addEventListener("pointerdown", this._onPointer);
+    this.canvas.addEventListener("pointerdown", this._onDown);
+    this.canvas.addEventListener("pointerup", this._onUp);
+    this.canvas.addEventListener("pointercancel", this._onUp);
     this.canvas.addEventListener("pointerleave", this._onLeave);
+    // Not passive: a spec that zooms has to be able to keep the page still.
+    this.canvas.addEventListener("wheel", this._onWheel, { passive: false });
+    /* Drag-to-pan state. A press that never moves is a click and still reaches
+       the hit test, so pressing to read a value keeps working. */
+    this._drag = null;
 
     // Views build their cards detached and attach them afterwards. A
     // ResizeObserver started on a detached element never reports the size it
@@ -586,8 +599,11 @@ export class Chart {
     this._observer.disconnect();
     window.removeEventListener("resize", this._onWindowResize);
     this.canvas.removeEventListener("pointermove", this._onPointer);
-    this.canvas.removeEventListener("pointerdown", this._onPointer);
+    this.canvas.removeEventListener("pointerdown", this._onDown);
+    this.canvas.removeEventListener("pointerup", this._onUp);
+    this.canvas.removeEventListener("pointercancel", this._onUp);
     this.canvas.removeEventListener("pointerleave", this._onLeave);
+    this.canvas.removeEventListener("wheel", this._onWheel);
     hideTip();
     this.canvas.remove();
   }
@@ -626,12 +642,69 @@ export class Chart {
     // Every drawing is signed here, once, after the spec has had the canvas.
     // A chart cannot forget it and a chart cannot move it.
     g.watermark();
+    this._drawCount += 1;
     this.regions = g.regions;
+    this.plot = g.plot ? { ...g.plot } : null;
     this.width = width;
     this.height = height;
   }
 
+  /** Where a client X sits inside the plot rect, as 0..1, or null if outside. */
+  _plotFraction(clientX) {
+    const p = this.plot;
+    if (!p || !(p.w > 0)) return null;
+    const x = clientX - this.canvas.getBoundingClientRect().left;
+    if (x < p.x0 || x > p.x1) return null;
+    return (x - p.x0) / p.w;
+  }
+
+  /* Zoom is an INTENT, not a state: the chart says "narrow about here" and the
+     owner of the shared range decides what that means. Nothing about the
+     current domain is remembered on the instance. */
+  _onWheel(event) {
+    const zoom = this.spec.onZoom;
+    if (!zoom) return;
+    const focal = this._plotFraction(event.clientX);
+    if (focal === null) return;
+    // A trackpad pinch arrives as ctrl+wheel; treat it as the same gesture.
+    const delta = event.deltaY;
+    if (!delta) return;
+    const factor = Math.exp(delta * (event.ctrlKey ? 0.01 : 0.0022));
+    // Let the page scroll when the gesture cannot change anything — otherwise
+    // a tall chart becomes a trap you can only scroll past by going around it.
+    if (zoom({ factor, focal, probe: true }) === false) return;
+    event.preventDefault();
+    zoom({ factor, focal });
+  }
+
+  _onDown(event) {
+    if (this.spec.onPan && event.isPrimary && this._plotFraction(event.clientX) !== null) {
+      this._drag = { x: event.clientX, moved: false, id: event.pointerId };
+      try { this.canvas.setPointerCapture(event.pointerId); } catch { /* not capturable */ }
+    }
+    this._onPointer(event);
+  }
+
+  _onUp(event) {
+    if (this._drag) {
+      try { this.canvas.releasePointerCapture(this._drag.id); } catch { /* already gone */ }
+      if (this._drag.moved) this.canvas.style.cursor = "";
+      this._drag = null;
+    }
+  }
+
   _onPointer(event) {
+    if (this._drag) {
+      const dx = event.clientX - this._drag.x;
+      if (!this._drag.moved && Math.abs(dx) < 3) return;   // still a click
+      this._drag.moved = true;
+      this._drag.x = event.clientX;
+      this.canvas.style.cursor = "grabbing";
+      hideTip();
+      // Dragging right shows earlier distance, so the window moves the other way.
+      this.spec.onPan?.({ fraction: -dx / (this.plot?.w || 1) });
+      return;
+    }
     const rect = this.canvas.getBoundingClientRect();
     const x = event.clientX - rect.left;
     const y = event.clientY - rect.top;
@@ -639,9 +712,14 @@ export class Chart {
     if (found !== this.active) {
       this.active = found;
       // Charts that belong to a synchronised workspace announce the hovered
-      // point so their siblings can follow it.
+      // point so their siblings can follow it. In that arrangement the owner
+      // redraws EVERY chart, this one included, so drawing again here paints
+      // the same frame twice. At 22 series across ten channels that second
+      // pass cost about 12 ms of the ~33 ms every mouse move was taking.
+      // Redraw only if announcing the point did not already do it.
+      const drawn = this._drawCount;
       this.spec.onActive?.(found);
-      this.draw();
+      if (this._drawCount === drawn) this.draw();
     }
     if (found && this.spec.tooltip) {
       showTip(this.spec.tooltip(found), event.clientX, event.clientY);

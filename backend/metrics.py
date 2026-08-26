@@ -945,6 +945,62 @@ def lap_context(lap_row) -> dict:
     }
 
 
+# FastF1 publishes TrackStatus as a string of single digits, one per status
+# message seen during the lap. There is no time or distance offset attached, so
+# a lap can be known to have been affected without it ever being knowable WHERE.
+TRACK_STATUS_CODES = {
+    "1": "clear", "2": "yellow", "4": "sc", "5": "red", "6": "vsc", "7": "vsc_ending",
+}
+RACE_SESSION_KINDS = ("R", "S")
+
+
+def race_context(lap_row, session_code: str) -> dict | None:
+    """Race-control context for ONE lap of ONE driver, at lap granularity.
+
+    Returns None outside races and sprints, where safety cars and pit stops are
+    not what the session is about.
+
+    ``granularity`` is always ``"lap"`` and that is the point of this function.
+    ``Laps.TrackStatus`` says the lap was run under a safety car; it does not
+    say for which metres of it, and neither does anything else FastF1 exposes.
+    Callers must therefore render this as a property OF THE LAP and never as a
+    marker at a position along it — a band drawn at an invented distance would
+    read as a measurement.
+    """
+    code = str(session_code or "").upper()
+    if code not in RACE_SESSION_KINDS:
+        return None
+
+    raw = lap_row.get("TrackStatus")
+    digits = "" if raw is None or (isinstance(raw, float) and math.isnan(raw)) else str(raw)
+    seen = {TRACK_STATUS_CODES.get(ch) for ch in digits if ch in TRACK_STATUS_CODES}
+
+    def has(field) -> bool:
+        try:
+            value = lap_row.get(field)
+        except Exception:  # noqa: BLE001
+            return False
+        return value is not None and pd.notna(value)
+
+    context = {
+        "granularity": "lap",
+        "trackStatus": digits or None,
+        "sc": "sc" in seen,
+        "vsc": "vsc" in seen or "vsc_ending" in seen,
+        "red": "red" in seen,
+        "yellow": "yellow" in seen,
+        # Pit timestamps are per-lap facts too. PitInTime being present means
+        # this lap ended in the pit lane; it is NOT a measured stationary time
+        # and must not be presented as one.
+        "pitIn": has("PitInTime"),
+        "pitOut": has("PitOutTime"),
+        "source": "FastF1 Laps.TrackStatus, Laps.PitInTime, Laps.PitOutTime",
+    }
+    context["green"] = not (context["sc"] or context["vsc"]
+                            or context["red"] or context["yellow"])
+    return context
+
+
 def estimate_lift_and_coast(tel: pd.DataFrame, corners: list | None = None,
                             context: dict | None = None) -> dict | None:
     """Coasting that looks like an energy-management lift, per braking zone.
@@ -1124,7 +1180,7 @@ __all__ = [
     "full_throttle_share", "resample_by_distance", "adaptive_mini_sector_count", "mini_sector_dominance",
     "smooth", "derived_accelerations", "peak_sustained_deceleration",
     "SUSTAINED_WINDOW_S",
-    "DRIVING_STATE", "LIFT_AND_COAST",
+    "DRIVING_STATE", "LIFT_AND_COAST", "race_context", "TRACK_STATUS_CODES",
     "driving_state", "telemetry_quality", "estimate_lift_and_coast",
     "lap_context", "LIFT_COAST_EXCLUSIONS",
     "team_aggregate", "order_by_results", "format_gap",
