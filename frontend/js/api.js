@@ -126,6 +126,9 @@ export const api = {
   /* Which drivers the model can analyse. A cheap input check, not a solve. */
   energyRoster: (base) => get(`/api/v2/energyroster?${base}`),
   energyRanking: (base) => get(`/api/v2/energyranking?${base}`),
+  idealLap: (base) => get(`/api/v2/ideallap?${base}`),
+  /* Driving, braking and corner metrics for explicit LapRefs, any season. */
+  lapAnalysis: (body) => post("/api/v2/lapanalysis/compare", body),
   telemetryComparison: (payload) => post("/api/v2/telemetry/compare", payload),
   energyRace: (base, drivers, laps) =>
     get(`/api/v2/energyrace?${base}${drivers ? `&drivers=${encodeURIComponent(drivers)}` : ""}${laps ? `&laps=${laps}` : ""}`),

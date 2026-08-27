@@ -6,7 +6,7 @@
  * because the tab that would need one is simply not shown.
  */
 import {
-  deserializeTelemetryComparison, serializeTelemetryComparison,
+  canonicalLapRef, deserializeTelemetryComparison, serializeTelemetryComparison,
 } from "./telemetryState.js";
 
 
@@ -24,6 +24,14 @@ export const state = {
   kind: null,             // "practice" | "quali" | "race"
   loaded: false,
   telemetryComparison: null, // Canonical LapRefs; populated by URL/developer path in Phase 1.
+  // An exact LapRef handed to Energy by another surface (lap discovery, ideal
+  // lap). Energy consumes it instead of picking its own default, which is what
+  // makes "Abrir en Energía" mean this lap rather than this driver's fastest.
+  energyLapRef: null,
+  // Which analysis tab the telemetry workspace should open on. Driving, braking
+  // and dynamics are tabs of that workspace, not sections of their own, so
+  // "open in Frenada" is a telemetry navigation with a tab attached.
+  telemetryTab: null,
 };
 
 export const SESSION_LABELS = {
@@ -40,9 +48,9 @@ export const SESSION_SHORT = {
 
 /** Which section families exist for each kind of session (spec-driven order). */
 const SESSION_SECTIONS = {
-  practice: ["overview", "pace", "sectors", "telemetry", "energy", "tyres"],
-  quali: ["overview", "pace", "sectors", "telemetry", "energy", "tyres"],
-  race: ["overview", "race", "strategy", "pace", "sectors", "telemetry", "energy"],
+  practice: ["overview", "laps", "pace", "sectors", "telemetry", "energy", "tyres"],
+  quali: ["overview", "laps", "pace", "sectors", "telemetry", "energy", "tyres"],
+  race: ["overview", "race", "laps", "strategy", "pace", "sectors", "telemetry", "energy"],
 };
 
 /* The energy model transcribes ONE rule set. A 2025 car has a different power
@@ -52,6 +60,7 @@ const ENERGY_FIRST_YEAR = 2026;
 
 export const SECTION_LABELS = {
   overview: "Resumen",
+  laps: "Vueltas",
   pace: "Ritmo",
   sectors: "Sectores y velocidad",
   telemetry: "Telemetría",
@@ -118,7 +127,20 @@ export function readUrl() {
     session: params.get("s") || null,
     section: params.get("v") || null,
     telemetryComparison: deserializeTelemetryComparison(params.get("tc")),
+    energyLapRef: deserializeLapRef(params.get("el")),
+    telemetryTab: params.get("tt") || null,
   };
+}
+
+/** One exact LapRef in the address bar, so "open in" survives a refresh. */
+export function serializeLapRef(lapRef) {
+  if (!lapRef) return "";
+  try { return JSON.stringify(canonicalLapRef(lapRef)); } catch { return ""; }
+}
+
+export function deserializeLapRef(value) {
+  if (!value) return null;
+  try { return canonicalLapRef(JSON.parse(value)); } catch { return null; }
 }
 
 export function writeUrl() {
@@ -134,6 +156,9 @@ export function writeUrl() {
   if (state.section) params.set("v", state.section);
   const telemetryState = serializeTelemetryComparison(state.telemetryComparison);
   if (telemetryState) params.set("tc", telemetryState);
+  const energyLap = serializeLapRef(state.energyLapRef);
+  if (energyLap) params.set("el", energyLap);
+  if (state.telemetryTab) params.set("tt", state.telemetryTab);
   const next = `#${params.toString()}`;
   if (location.hash !== next) history.replaceState(null, "", next);
 }

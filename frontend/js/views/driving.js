@@ -24,15 +24,17 @@ import { stackedSpec, DRIVING_SEGMENTS, SEGMENT_COLOR, SEGMENT_LABEL } from "../
 import { rankingSpec } from "../charts/ranking.js";
 import { trackMapSpec, NEUTRAL } from "../charts/trackmap.js";
 import { tipHtml } from "./pace.js";
+import { availabilityFor } from "../analysisModel.js";
 import { DASH, num, pct, isNum, lapTime, readable } from "../format.js";
 
 const NO_THROTTLE = "Sin dato de acelerador";
 
 /**
  * The whole Conducción & energía tab.
- * @param {() => string} specOf  the current telemetry selection, "ANT:31,NOR:27"
+ * @param {object} analysis  the normalized analysis model: one entry per
+ *                            selected series, historical ones included
  */
-export function drivingBlock({ trackChart, specOf, compare }) {
+export function drivingBlock({ trackChart, compare, analysis }) {
   const root = el("div");
   const stateSlot = el("div");
   const rankSlot = el("div");
@@ -40,7 +42,9 @@ export function drivingBlock({ trackChart, specOf, compare }) {
   root.append(stateSlot, rankSlot, lcSlot);
 
   loadDrivingState(stateSlot, rankSlot, trackChart);
-  loadLiftCoast(lcSlot, specOf, trackChart, compare);
+  // Lift & coast arrives already resolved for every selected series, historical
+  // ones included. Nothing here picks a lap or issues a request.
+  renderLiftCoast(lcSlot, analysis, trackChart, compare);
   return root;
 }
 
@@ -318,19 +322,26 @@ async function loadDrivingState(stateSlot, rankSlot, trackChart) {
 /* ========================================================================== */
 /* Lift & coast — inferred, and labelled as such                               */
 /* ========================================================================== */
-async function loadLiftCoast(slot, specOf, trackChart, compare) {
-  mount(slot, loadingCard("Lift & coast estimado"));
-  let data;
-  try {
-    data = await api.liftCoast(state.base, specOf());
-  } catch (error) {
-    mount(slot, el("section.card",
-      el("header.card-head", el("div.head-text", el("h3", {}, "Lift & coast estimado"))),
-      el("div.card-body", emptyState("No disponible", error.message))));
-    return;
-  }
-
-  const drivers = (data.drivers || []).filter((d) => d.liftCoast);
+function renderLiftCoast(slot, analysis, trackChart, compare) {
+  const { available, unavailable } = availabilityFor(analysis, "liftCoast");
+  const data = {
+    methodology: analysis?.methodology || null,
+    thresholds: analysis?.thresholds || null,
+  };
+  // Keyed by STABLE SERIES ID and labelled with the lap, so three Alonso laps
+  // stay three rows instead of collapsing onto one "ALO".
+  const drivers = available.map((series) => ({
+    id: series.id,
+    driver: series.fullLabel || series.label || series.driver,
+    abbr: series.driver,
+    team: series.team,
+    color: series.color,
+    styleIndex: series.styleIndex,
+    dashIndex: series.dashIndex,
+    lap: series.lap,
+    lapTime: series.lapTime,
+    liftCoast: series.liftCoast,
+  }));
   const head = el("div.section-head",
     el("div",
       el("h2", {}, ["Lift & coast estimado ", el("span.badge-derived", {}, "Derivado")]),
@@ -340,7 +351,8 @@ async function loadLiftCoast(slot, specOf, trackChart, compare) {
   if (!drivers.length) {
     mount(slot, head, el("section.card", el("div.card-body",
       emptyState("Sin telemetría utilizable",
-        "Ninguna de las vueltas seleccionadas tiene los canales necesarios (acelerador, freno, velocidad y distancia)."))));
+        unavailable.map((item) => `${item.label}: ${item.reason}`).join(" · ")
+          || "Ninguna de las vueltas seleccionadas tiene los canales necesarios (acelerador, freno, velocidad y distancia)."))));
     return;
   }
 

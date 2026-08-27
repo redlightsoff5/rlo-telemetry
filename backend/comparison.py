@@ -317,6 +317,19 @@ class EventResolver:
 
 
 @dataclass
+class LoadedSeries:
+    """Resolved laps plus the sessions they came from, loaded once each."""
+    resolved_laps: list
+    resolution_sources: list
+    unique_session_refs: object
+    sessions: dict
+    load_info: dict
+    session_meta: dict
+    session_corners: dict
+    session_colors: dict
+
+
+@dataclass
 class ComparisonResult:
     payload: dict
     sessions: list[object]
@@ -706,12 +719,19 @@ class ComparisonService:
         self.telemetry_loader = telemetry_loader or _default_telemetry_loader
         self.corners_loader = corners_loader or _corners
 
-    def compare(self, request_doc: dict | ComparisonRequest) -> ComparisonResult:
-        started = time.perf_counter()
-        schedule_cache_hits_before = self.event_resolver.cache_hits
-        request_model = request_doc if isinstance(request_doc, ComparisonRequest) \
-            else ComparisonRequest.from_payload(request_doc)
+    def resolve_and_load(self, request_model: ComparisonRequest):
+        """Resolve every LapRef and load each unique session exactly once.
 
+        This is the half of a comparison that has nothing to do with telemetry
+        channels: rounds are resolved from event keys, sessions are loaded and
+        deduplicated, colours and corner geometry are read once per session.
+        Any analysis over the same laps needs exactly this and should not solve
+        it again — which is why it is a method rather than the first half of
+        ``compare``.
+
+        Returns a ``LoadedSeries`` holding the resolved laps and everything
+        keyed by ``SessionRef.load_key``.
+        """
         resolved_laps = []
         resolution_sources = []
         for lap_ref in request_model.laps:
@@ -762,6 +782,29 @@ class ComparisonService:
             }
             session_corners[key] = self.corners_loader(session)
             session_colors[key] = driver_colors(sorted(requested_drivers[key]), session)
+
+        return LoadedSeries(
+            resolved_laps=resolved_laps, resolution_sources=resolution_sources,
+            unique_session_refs=unique_session_refs, sessions=sessions,
+            load_info=load_info, session_meta=session_meta,
+            session_corners=session_corners, session_colors=session_colors,
+        )
+
+    def compare(self, request_doc: dict | ComparisonRequest) -> ComparisonResult:
+        started = time.perf_counter()
+        schedule_cache_hits_before = self.event_resolver.cache_hits
+        request_model = request_doc if isinstance(request_doc, ComparisonRequest) \
+            else ComparisonRequest.from_payload(request_doc)
+
+        loaded = self.resolve_and_load(request_model)
+        resolved_laps = loaded.resolved_laps
+        resolution_sources = loaded.resolution_sources
+        unique_session_refs = loaded.unique_session_refs
+        sessions = loaded.sessions
+        load_info = loaded.load_info
+        session_meta = loaded.session_meta
+        session_corners = loaded.session_corners
+        session_colors = loaded.session_colors
 
         entries = []
         excluded = []

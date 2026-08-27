@@ -33,6 +33,7 @@ const nodes = {
 /* Lazily-loaded view modules. */
 const VIEWS = {
   overview: () => import("./views/overview.js").then((m) => m.renderOverview),
+  laps: () => import("./views/laps.js").then((m) => m.renderLaps),
   pace: () => import("./views/pace.js").then((m) => m.renderPace),
   sectors: () => import("./views/sectors.js").then((m) => m.renderSectors),
   telemetry: () => import("./views/telemetry.js").then((m) => m.renderTelemetry),
@@ -73,6 +74,8 @@ async function init() {
   wireControls();
   const url = readUrl();
   state.telemetryComparison = url.telemetryComparison;
+  state.energyLapRef = url.energyLapRef;
+  state.telemetryTab = url.telemetryTab;
 
   try {
     setStatus("Conectando con el servidor…");

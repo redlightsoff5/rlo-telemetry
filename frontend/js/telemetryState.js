@@ -64,7 +64,11 @@ export function canonicalLapRef(value) {
 export function canonicalTelemetryComparison(value) {
   if (!value || typeof value !== "object") return null;
   const comparisons = Array.isArray(value.comparisons) ? value.comparisons.map(canonicalLapRef) : [];
-  if (!value.reference || !comparisons.length) return null;
+  // A single selected lap is a complete analysis, so a comparison with no
+  // comparisons is valid state. Requiring a second lap here was a leftover from
+  // before single-lap telemetry existed, and it silently stopped one-lap
+  // selections from ever reaching the URL.
+  if (!value.reference) return null;
   if (1 + comparisons.length > MAX_TELEMETRY_SERIES) {
     throw new TypeError(`A comparison supports at most ${MAX_TELEMETRY_SERIES} series`);
   }

@@ -1,0 +1,157 @@
+/* One normalized view model for the analytical tabs.
+ *
+ * The driving and dynamics tabs used to derive their own series list from
+ * `currentSpec()` — an "ABBR:LAP" string filtered to the current session, which
+ * silently dropped every historical lap the user had selected. That string is
+ * no longer the source of truth. The canonical selection is a list of LapRefs,
+ * and both request paths (the cross-session POST and the legacy same-session
+ * GETs) normalize into the shape below before anything renders.
+ *
+ * Rendering code therefore never asks "is this historical?".
+ */
+
+import { canonicalLapRef } from "./telemetryState.js";
+import { sessionKey, formatSeriesLabel, seasonDashIndex } from "./telemetryModel.js";
+
+/** Does this selection reach outside the session on screen? */
+export function selectionIsCrossSession(lapRefs, currentSession) {
+  const current = sessionKey(currentSession);
+  return (lapRefs || []).some((ref) => sessionKey(
+    (ref && ref.sessionRef) ? ref.sessionRef : ref) !== current);
+}
+
+/** The canonical request body, identical in shape to the telemetry one. */
+export function analysisRequest(reference, comparisons) {
+  return {
+    reference: canonicalLapRef(reference),
+    comparisons: (comparisons || []).map(canonicalLapRef),
+  };
+}
+
+function styled(series, currentYear, years, currentSession) {
+  const label = formatSeriesLabel(series, { currentYear, currentSession });
+  return {
+    ...series,
+    label,
+    // The lap is part of the identity once seasons are mixed, so the long form
+    // carries it and the analytical cards use that.
+    fullLabel: formatSeriesLabel(series, { currentYear, currentSession, includeLap: true }),
+    dashIndex: years.length > 1
+      ? seasonDashIndex(series.year, currentYear, years)
+      : (series.styleIndex || 0),
+  };
+}
+
+/**
+ * Normalize the cross-session analysis payload.
+ * Series keep their stable IDs; nothing is keyed by driver.
+ */
+export function adaptLapAnalysis(payload, { currentYear, currentSession } = {}) {
+  const raw = payload?.series || [];
+  const years = raw.map((item) => item.year);
+  const series = raw.map((item) => styled(item, currentYear, years, currentSession));
+  return {
+    source: "lapanalysis",
+    series,
+    referenceSeriesId: payload?.referenceSeriesId || series[0]?.id || null,
+    corners: payload?.corners || [],
+    cornerGeometrySource: payload?.cornerGeometrySource || null,
+    compatibility: payload?.compatibility || { status: "compatible", warnings: [] },
+    comparative: payload?.comparative || { available: series.length > 1, seriesCount: series.length },
+    channelAvailability: payload?.channelAvailability || {},
+    thresholds: payload?.thresholds || null,
+    excluded: payload?.excluded || [],
+    methodology: payload?.methodology || null,
+    performance: payload?.performance || null,
+  };
+}
+
+/**
+ * Normalize the legacy same-session responses into the SAME shape.
+ *
+ * `braking` and `liftcoast` are keyed by driver abbreviation on the wire, which
+ * is safe only because a single session cannot contain the same driver twice.
+ * They are re-keyed onto the selection's stable series IDs here, so that
+ * assumption stops at this boundary instead of reaching the renderers.
+ */
+export function adaptSameSessionAnalysis({ braking, liftCoast, selections }, {
+  currentYear, currentSession,
+} = {}) {
+  const byDriver = (payload) => new Map(
+    (payload?.drivers || []).map((item) => [item.driver, item]));
+  const brakingByDriver = byDriver(braking);
+  const liftByDriver = byDriver(liftCoast);
+
+  const raw = (selections || []).map((selection) => {
+    const ref = selection.lapRef;
+    const lap = selection.lap?.lap ?? ref?.lapNumber ?? null;
+    const brakingEntry = brakingByDriver.get(ref.driver);
+    const liftEntry = liftByDriver.get(ref.driver);
+    return {
+      id: selection.seriesId,
+      driver: ref.driver,
+      team: selection.driver?.team || liftEntry?.team || null,
+      color: selection.driver?.color || brakingEntry?.color || liftEntry?.color || null,
+      styleIndex: liftEntry?.styleIndex ?? 0,
+      year: ref.sessionRef.year,
+      eventKey: ref.sessionRef.eventKey,
+      round: ref.sessionRef.round,
+      session: ref.sessionRef.session,
+      lap,
+      selectionRule: ref.selectionRule,
+      lapTime: liftEntry?.lapTime || brakingEntry?.lapTime || null,
+      lapContext: liftEntry?.lapContext || null,
+      drivingState: liftEntry?.state || null,
+      liftCoast: liftEntry?.liftCoast || null,
+      braking: brakingEntry
+        ? { available: true, reason: null, corners: brakingEntry.corners || [] }
+        : { available: false, corners: [], reason: "Sin análisis de frenada para esta vuelta" },
+      // The legacy endpoints do not report per-channel availability, so it is
+      // left absent rather than asserted.
+      availability: null,
+    };
+  });
+
+  const years = raw.map((item) => item.year);
+  const series = raw.map((item) => styled(item, currentYear, years, currentSession));
+  return {
+    source: "same-session",
+    series,
+    referenceSeriesId: series[0]?.id || null,
+    corners: (braking?.corners || []).map((label, index) => ({ label, number: index + 1 })),
+    cornerGeometrySource: series[0]?.id || null,
+    compatibility: { status: "compatible", warnings: [] },
+    comparative: { available: series.length > 1, seriesCount: series.length },
+    channelAvailability: {},
+    thresholds: liftCoast?.thresholds || null,
+    excluded: [],
+    methodology: liftCoast?.methodology || null,
+    performance: null,
+  };
+}
+
+/** Series that can answer a given metric, with the rest explained. */
+export function availabilityFor(model, metric) {
+  const series = model?.series || [];
+  const has = (item) => {
+    if (metric === "braking") return item.braking?.available === true;
+    if (metric === "liftCoast") return !!item.liftCoast;
+    return true;
+  };
+  const available = series.filter(has);
+  return {
+    available,
+    unavailable: series.filter((item) => !has(item)).map((item) => ({
+      id: item.id,
+      label: item.fullLabel || item.label || item.driver,
+      reason: metric === "braking"
+        ? (item.braking?.reason || "No disponible")
+        : "Esta vuelta no admite la estimación de lift & coast",
+    })),
+    availableCount: available.length,
+    totalCount: series.length,
+    // "2/3 series" rather than a silent omission.
+    summary: available.length === series.length
+      ? null : `${available.length}/${series.length} series`,
+  };
+}

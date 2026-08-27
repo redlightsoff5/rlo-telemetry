@@ -23,7 +23,7 @@
 
 import { el, mount } from "../dom.js";
 import { api } from "../api.js";
-import { state, exportContext } from "../state.js";
+import { state, exportContext, writeUrl } from "../state.js";
 import { emptyState } from "../ui/states.js";
 import { chartCard, openPanel } from "../ui/card.js";
 import { dataTable } from "../ui/table.js";
@@ -81,19 +81,63 @@ export async function renderEnergy(root, { trackChart }) {
   try {
     roster = await api.energyRoster(state.base);
   } catch { /* the detail view degrades to its own defaults */ }
-  if (roster && !energySel.picks.length) {
+  // A lap handed over by lap discovery or the ideal-lap table wins over any
+  // default: "Abrir en Energía" has to mean THIS lap, not this driver's best.
+  const handover = state.energyLapRef;
+  if (handover) {
+    energySel.picks = [handover.driver];
+    energySel.rule = "manual";
+    energySel.manual.set(handover.driver, handover.lapNumber);
+    // Consumed once. Leaving it set would pin Energy to this lap for the rest
+    // of the session, which is not what "open this lap" asked for.
+    state.energyLapRef = null;
+    writeUrl();
+  } else if (roster && !energySel.picks.length) {
     energySel.picks = roster.drivers.filter((d) => d.available)
       .slice(0, 2).map((d) => d.driver);
   }
 
-  const work = [
-    loadDetail(detailSlot, regSlot, trackChart, roster),
-    loadRanking(rankSlot, trackChart),
-  ];
+  // The selected lap comes FIRST and alone. The ranking solves the whole grid,
+  // and on a one-core host those solves compete with this one for the CPU: the
+  // page used to take 60-90 s to show an analysis the model had produced in 9.
+  // So the primary analysis is awaited by itself, and the ranking is offered
+  // afterwards as an explicit action rather than run on arrival.
+  await loadDetail(detailSlot, regSlot, trackChart, roster);
+  mountRankingLauncher(rankSlot, trackChart);
+
   // A stint only exists in a race or a sprint. Offering the evolution view for
   // a qualifying session would be offering a chart of one point.
-  if (state.kind === "race") work.push(loadRaceEvolution(raceSlot, trackChart));
-  await Promise.all(work);
+  if (state.kind === "race") await loadRaceEvolution(raceSlot, trackChart);
+}
+
+/* The ranking is secondary work, so it announces its cost and waits to be
+   asked. Its failure is contained here and cannot touch the analysis above. */
+function mountRankingLauncher(slot, trackChart) {
+  const token = ++rankingToken;
+  const host = el("div");
+  const button = el("button.btn.btn-primary", { type: "button" }, "Calcular ranking");
+  const status = el("span.micro", {}, "Resuelve el modelo para toda la parrilla; tarda bastante más que una vuelta.");
+  const card = plainCard("Ranking energético", el("div.ranking-launch", button, status));
+  mount(host, card);
+  mount(slot, host);
+
+  button.addEventListener("click", async () => {
+    button.disabled = true;
+    mount(status.parentElement, el("span.spinner", { "aria-hidden": "true" }),
+      el("span.micro", { role: "status" }, "Calculando el ranking de la parrilla…"));
+    try {
+      await loadRanking(host, trackChart);
+    } catch (error) {
+      // Contained on purpose: a failed ranking must leave the selected-lap
+      // analysis exactly as it was.
+      mount(host, plainCard("Ranking energético",
+        emptyState("No disponible", error.message)));
+      return;
+    }
+    // A ranking that resolves after the session changed is stale and is dropped
+    // rather than painted over whatever is on screen now.
+    if (token !== rankingToken) mount(host, el("div"));
+  });
 }
 
 /* ========================================================================== */
@@ -136,6 +180,10 @@ function regulationCard(card) {
    the picks say who and which lap actually is. Both are exact identities: a lap
    named here is the lap the model runs on, or the request fails. */
 const energySel = { picks: [], rule: "fastest", manual: new Map() };
+
+/* Bumped whenever an Energy page is built, so a slow ranking cannot land on a
+   later session's page. */
+let rankingToken = 0;
 
 async function loadDetail(slot, regSlot, trackChart, roster) {
   mount(slot, loadingCard("Gestión energética"));

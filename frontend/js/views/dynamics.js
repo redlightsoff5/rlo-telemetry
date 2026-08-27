@@ -14,7 +14,6 @@
    ========================================================================== */
 
 import { el, mount } from "../dom.js";
-import { api } from "../api.js";
 import { state, exportContext } from "../state.js";
 import { emptyState } from "../ui/states.js";
 import { chartCard } from "../ui/card.js";
@@ -25,6 +24,7 @@ import { cornerCompareSpec } from "../charts/cornerCompare.js";
 import { ggSpec } from "../charts/gg.js";
 import { tipHtml } from "./pace.js";
 import { loadingCard } from "./driving.js";
+import { availabilityFor } from "../analysisModel.js";
 import { DASH, num, isNum, readable } from "../format.js";
 
 const DERIVED_NOTE = "Estimación derivada de la telemetría pública de velocidad y trayectoria. "
@@ -34,15 +34,18 @@ const DERIVED_NOTE = "Estimación derivada de la telemetría pública de velocid
  * @param {object} o
  *   compare  the lapcompare payload already loaded by the workspace — the G
  *            channels are in it, so nothing here loads telemetry again
- *   specOf   () => "ANT:31,NOR:27"
+ *   analysis the normalized analysis model: braking already resolved for every
+ *            selected series, historical ones included
  */
-export function dynamicsBlock({ trackChart, compare, specOf }) {
+export function dynamicsBlock({ trackChart, compare, analysis }) {
   const root = el("div");
   const brakingSlot = el("div");
   const ggSlot = el("div");
   root.append(brakingSlot, ggSlot);
 
-  loadBraking(brakingSlot, specOf, trackChart);
+  // Braking arrives already resolved, for every selected series including
+  // historical ones. No request is made here and no lap is chosen here.
+  renderBraking(brakingSlot, analysis, trackChart);
   mount(ggSlot, ggBlock(compare, trackChart));
   return root;
 }
@@ -50,20 +53,36 @@ export function dynamicsBlock({ trackChart, compare, specOf }) {
 /* ========================================================================== */
 /* Braking overview — three readings of the same corners                       */
 /* ========================================================================== */
-async function loadBraking(slot, specOf, trackChart) {
-  mount(slot, loadingCard("Braking overview"));
-  const abbrs = specOf().split(",").map((s) => s.split(":")[0]).filter(Boolean).join(",");
-  let data;
-  try {
-    data = await api.braking(state.base, abbrs);
-  } catch (error) {
+function renderBraking(slot, analysis, trackChart) {
+  const { available, unavailable, summary } = availabilityFor(analysis, "braking");
+  if (!available.length) {
     mount(slot, el("section.card",
       el("header.card-head", el("div.head-text", el("h3", {}, "Braking overview"))),
-      el("div.card-body", emptyState("No disponible", error.message))));
+      el("div.card-body", emptyState("No disponible",
+        unavailable.map((item) => `${item.label}: ${item.reason}`).join(" · ")
+          || "Sin datos de frenada para las vueltas seleccionadas."))));
     return;
   }
 
-  const ui = { metric: "brakePoint", drivers: data.drivers.map((d) => d.driver).slice(0, 3) };
+  // Shaped as the renderer below already expects, but keyed by STABLE SERIES
+  // ID and carrying the lap, so three Alonso laps cannot collapse into one.
+  const data = {
+    corners: (analysis.corners || []).map((corner, index) => corner.label ?? String(index + 1)),
+    drivers: available.map((series) => ({
+      id: series.id,
+      driver: series.fullLabel || series.label || series.driver,
+      abbr: series.driver,
+      color: series.color,
+      dashIndex: series.dashIndex,
+      lap: series.lap,
+      lapTime: series.lapTime,
+      corners: series.braking.corners || [],
+    })),
+  };
+  const partial = summary;
+  const missing = unavailable;
+
+  const ui = { metric: "brakePoint", drivers: data.drivers.map((d) => d.id).slice(0, 3) };
 
   const METRICS = {
     brakePoint: {
@@ -148,12 +167,12 @@ async function loadBraking(slot, specOf, trackChart) {
     segmented({
       label: "Pilotos",
       options: [
-        ...data.drivers.slice(0, 3).map((d) => ({ value: d.driver, label: d.driver })),
-        { value: "__all", label: "Comparar" },
+        ...data.drivers.slice(0, 3).map((d) => ({ value: d.id, label: d.driver })),
+        ...(data.drivers.length > 1 ? [{ value: "__all", label: "Comparar" }] : []),
       ],
       value: ui.drivers.length > 1 ? "__all" : ui.drivers[0],
       onChange: (v) => {
-        ui.drivers = v === "__all" ? data.drivers.map((d) => d.driver).slice(0, 3) : [v];
+        ui.drivers = v === "__all" ? data.drivers.map((d) => d.id).slice(0, 3) : [v];
         chart.update(spec());
       },
     }),
@@ -167,7 +186,9 @@ async function loadBraking(slot, specOf, trackChart) {
     card.node);
 
   function shown() {
-    return data.drivers.filter((d) => ui.drivers.includes(d.driver));
+    // Selection is by stable series ID: the visible name is a label, and three
+    // Alonso laps share a driver but never an id.
+    return data.drivers.filter((d) => ui.drivers.includes(d.id));
   }
 
   function spec() {
@@ -180,7 +201,7 @@ async function loadBraking(slot, specOf, trackChart) {
     const corners = [];
     data.corners.forEach((corner, i) => {
       const entries = list.map((d) => ({
-        id: `${corner}-${d.driver}`,
+        id: `${corner}-${d.id}`,
         driver: d.driver,
         color: d.color,
         value: isNum(d.corners[i]?.[ui.metric]) ? d.corners[i][ui.metric] : null,

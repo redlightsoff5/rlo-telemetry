@@ -14,6 +14,9 @@ import { chartCard } from "./ui/card.js";
 import { searchableMulti, groupByTeam } from "./ui/controls.js";
 import { emptyState } from "./ui/states.js";
 import { driverCardImage, MAX_DRIVER_CARDS } from "./export/driverCards.js";
+import {
+  adaptLapAnalysis, adaptSameSessionAnalysis, analysisRequest, selectionIsCrossSession,
+} from "./analysisModel.js";
 import { drivingBlock } from "./views/driving.js";
 import { dynamicsBlock } from "./views/dynamics.js";
 import { telemetryWorkspace } from "./telemetryWorkspace.js";
@@ -116,7 +119,12 @@ export async function buildTelemetryController({
   const explorerSlot = el("div");
   const tabPane = el("div");
   const comparePane = el("div", requestStatus, workspaceSlot, explorerSlot);
-  let activeTab = "compare";
+  // A tab requested by "Abrir en Frenada/Curvas/Dinámica". Consumed once, so
+  // the choice does not stick to the workspace for the rest of the session.
+  const requestedTab = state.telemetryTab;
+  state.telemetryTab = null;
+  let activeTab = ["compare", "driving", "dynamics"].includes(requestedTab)
+    ? requestedTab : "compare";
   const tabs = [
     { id: "compare", label: "Comparación" },
     { id: "driving", label: "Conducción & energía" },
@@ -266,22 +274,63 @@ export async function buildTelemetryController({
     renderTab();
   }
 
-  function renderTab() {
+  /* The analytical tabs are fed from the SAME canonical selection as the
+     workspace. currentSpec() is no longer the source of truth — it survives
+     only as a compatibility encoding for the legacy same-session endpoints,
+     and it no longer decides which series exist. */
+  const analysisGate = createRequestGate();
+
+  async function renderTab() {
     if (activeTab === "compare") { clear(tabPane); return; }
     if (!lastCompare) {
       mount(tabPane, el("section.card", el("div.card-body", el("div.skeleton", { style: { height: "280px" } }))));
       return;
     }
-    const cross = selectionUsesComparisonService(resolvedSelections().map((item) => item.lapRef), currentRef);
-    const currentSpec = () => resolvedSelections()
-      .filter((item) => sessionKey(item.source.sessionRef) === currentSessionKey)
-      .map((item) => `${item.source.driver}:${item.lap?.lap || ""}`).join(",");
-    const note = cross ? el("div.compatibility-note.info",
-      "Los análisis de frenada y lift & coast de esta pestaña permanecen ligados a la sesión actual; los canales sincronizados sí incluyen todas las temporadas.") : null;
+    const selection = resolvedSelections().filter((item) => item.lapRef && item.lap);
+    if (!selection.length) { clear(tabPane); return; }
+
+    const refs = selection.map((item) => item.lapRef);
+    const cross = selectionIsCrossSession(refs, currentRef);
+    const token = analysisGate.begin();
+    mount(tabPane, el("section.card", el("div.card-body",
+      el("div.skeleton", { style: { height: "280px" } }))));
+
+    let model;
+    try {
+      if (cross) {
+        const payload = await api.lapAnalysis(analysisRequest(refs[0], refs.slice(1)));
+        if (!analysisGate.isCurrent(token)) return;
+        model = adaptLapAnalysis(payload, { currentYear: state.year, currentSession: state.session });
+      } else {
+        // Same-session laps keep the existing fast path, then normalise into
+        // the identical view model so nothing downstream branches on it.
+        const spec = selection.map((item) => `${item.source.driver}:${item.lap.lap}`).join(",");
+        const [braking, liftCoast] = await Promise.all([
+          api.braking(state.base, spec).catch(() => null),
+          api.liftCoast(state.base, spec).catch(() => null),
+        ]);
+        if (!analysisGate.isCurrent(token)) return;
+        model = adaptSameSessionAnalysis({ braking, liftCoast, selections: selection },
+          { currentYear: state.year, currentSession: state.session });
+      }
+    } catch (error) {
+      if (!analysisGate.isCurrent(token)) return;
+      mount(tabPane, el("section.card", el("div.card-body",
+        emptyState("Análisis no disponible", error.message))));
+      return;
+    }
+    if (!analysisGate.isCurrent(token)) return;
+
+    const warning = cross && model.compatibility?.status === "warning"
+      ? el("div.compatibility-note.caution",
+        el("strong", {}, "Comparación normalizada"),
+        el("span", {}, "El trazado presenta diferencias entre temporadas; la geometría mostrada "
+          + "es la de la serie de referencia."))
+      : null;
     if (activeTab === "driving") {
-      mount(tabPane, note, drivingBlock({ trackChart, specOf: currentSpec, compare: lastCompare }));
+      mount(tabPane, warning, drivingBlock({ trackChart, compare: lastCompare, analysis: model }));
     } else {
-      mount(tabPane, note, dynamicsBlock({ trackChart, compare: lastCompare, specOf: currentSpec }));
+      mount(tabPane, warning, dynamicsBlock({ trackChart, compare: lastCompare, analysis: model }));
     }
   }
 

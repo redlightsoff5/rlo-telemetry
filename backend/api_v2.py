@@ -18,6 +18,7 @@ import pandas as pd
 from flask import Blueprint, jsonify, request
 
 import fastf1.exceptions
+from lap_analysis import LapAnalysisService
 from comparison import (
     ComparisonRequest,
     ComparisonService,
@@ -1793,6 +1794,7 @@ def degradation_v2():
 # Canonical telemetry comparison across sessions and seasons
 # --------------------------------------------------------------------------- #
 _COMPARISON_SERVICE = ComparisonService()
+_LAP_ANALYSIS_SERVICE = LapAnalysisService()
 
 
 @bp.route("/telemetry/compare", methods=["POST"])
@@ -1825,6 +1827,42 @@ def telemetry_compare():
     if not result.provisional:
         payload_cache_put(cache_key, result.payload)
     return jsonify(result.payload)
+
+@bp.route("/lapanalysis/compare", methods=["POST"])
+def lap_analysis_compare():
+    """Driving, braking and corner metrics for an explicit set of LapRefs.
+
+    One endpoint rather than one per analysis: the tabs that consume this all
+    need the same laps resolved and the same sessions loaded, and doing that
+    once is both faster and the only way to guarantee every metric is looking
+    at the same lap.
+    """
+    try:
+        request_model = ComparisonRequest.from_payload(request.get_json(silent=True))
+        cache_key = f"lapanalysis:{comparison_cache_key(request_model)}"
+    except ComparisonValidationError as exc:
+        return jsonify(exc.payload()), exc.status
+
+    cached = payload_cache_get(cache_key)
+    if cached is not None:
+        payload = deepcopy(cached)
+        performance = payload.setdefault("performance", {})
+        performance["cachedProcessingMs"] = performance.get("processingMs")
+        performance["processingMs"] = 0.0
+        performance["resultCacheHit"] = True
+        performance["sessionLoadCalls"] = 0
+        performance["sessionCacheHits"] = 0
+        return jsonify(payload)
+
+    try:
+        result = _LAP_ANALYSIS_SERVICE.analyse(request_model)
+    except ComparisonValidationError as exc:
+        return jsonify(exc.payload()), exc.status
+
+    if not result.provisional:
+        payload_cache_put(cache_key, result.payload)
+    return jsonify(result.payload)
+
 
 # --------------------------------------------------------------------------- #
 # 9. Lap compare — distance-synchronised telemetry traces

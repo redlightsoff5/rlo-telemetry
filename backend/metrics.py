@@ -1001,6 +1001,62 @@ def race_context(lap_row, session_code: str) -> dict | None:
     return context
 
 
+
+def corner_braking(ch: dict, corners: list) -> list:
+    """Braking behaviour at each corner, from one lap's full-resolution channels.
+
+    Lifted unchanged out of the ``/api/braking`` route so the cross-session
+    analysis service and the legacy same-session route compute the SAME thing.
+    Every threshold here — the 200 m/40 m search window, the 25 m throttle gap,
+    the 80 % throttle break, the 0.5 g floor, the 97th-percentile lateral G — is
+    the one that was already validated; this move changes none of them.
+
+    Returns one entry per corner, ``None`` where no braking event is detectable
+    rather than a row of zeros.
+    """
+    dist, spd, brk, thr = ch["dist"], ch["speed"], ch["brake"], ch["throttle"]
+    alat = ch["aLat"]
+    # Peak braking lives in the first half-second of the zone — use the raw
+    # speed gradient (clean channel) so smoothing doesn't clip the peak.
+    along = np.clip(np.gradient(spd / 3.6, ch["t"], edge_order=1) / 9.81, -6, 6)
+    rows = []
+    for c in corners:
+        cd = c["distance"]
+        win = (dist >= cd - 200) & (dist <= cd + 40)
+        if not win.any():
+            rows.append(None)
+            continue
+        idx = np.where(win)[0]
+        apex_i = idx[int(np.argmin(spd[idx]))]
+        latg = round(float(np.percentile(np.abs(alat[idx]), 97)), 2)
+        # Walk back from the apex through the braking run feeding it; stop at
+        # a real throttle gap (>25 m without braking) so an adjacent corner's
+        # braking can't be mistaken for this one's.
+        brake_start = last_brake = None
+        i = apex_i
+        while i >= idx[0]:
+            if brk[i] > 0.5:
+                brake_start = last_brake = i
+            elif last_brake is not None and ((dist[last_brake] - dist[i]) > 25 or thr[i] >= 80):
+                break  # throttle burst / real gap => start of the previous corner
+            i -= 1
+        bp = entry = decel = None
+        if brake_start is not None and brake_start < apex_i:
+            bp = round(float(cd - dist[brake_start]), 0)
+            entry = round(float(spd[brake_start]), 1)
+            # The deepest deceleration HELD through the braking run, not
+            # the single deepest sample: at ~8 Hz one sample is an artefact
+            # away from being several g out.
+            sustained = peak_sustained_deceleration(
+                along[brake_start:apex_i + 1], ch["t"][brake_start:apex_i + 1])
+            dv = -sustained if sustained is not None else None
+            decel = round(dv, 2) if dv is not None and dv >= 0.5 else None
+        rows.append({
+            "brakePoint": bp, "entry": entry, "peakDecel": decel,
+            "apex": round(float(spd[apex_i]), 1), "latG": latg,
+        })
+    return rows
+
 def estimate_lift_and_coast(tel: pd.DataFrame, corners: list | None = None,
                             context: dict | None = None) -> dict | None:
     """Coasting that looks like an energy-management lift, per braking zone.
@@ -1181,6 +1237,7 @@ __all__ = [
     "smooth", "derived_accelerations", "peak_sustained_deceleration",
     "SUSTAINED_WINDOW_S",
     "DRIVING_STATE", "LIFT_AND_COAST", "race_context", "TRACK_STATUS_CODES",
+    "corner_braking",
     "driving_state", "telemetry_quality", "estimate_lift_and_coast",
     "lap_context", "LIFT_COAST_EXCLUSIONS",
     "team_aggregate", "order_by_results", "format_gap",

@@ -37,7 +37,7 @@ from flask import Flask, jsonify, request, send_from_directory
 from flask_cors import CORS
 
 from api_v2 import bp as api_v2_bp
-from metrics import peak_sustained_deceleration
+from metrics import corner_braking, peak_sustained_deceleration
 from core import (
     CACHE_DIR,
     COMPOUND_COLORS,
@@ -1469,8 +1469,13 @@ def championship():
 # --------------------------------------------------------------------------- #
 @app.route("/api/braking")
 def braking():
-    """Per corner, per driver (fastest lap): braking point in metres before the
-    corner, entry speed, peak deceleration, apex speed and max lateral G.
+    """Per corner, per driver, for the EXACT lap requested: braking point in
+    metres before the corner, entry speed, peak deceleration, apex speed and max
+    lateral G.
+
+    ``drivers`` takes ``ABBR`` or ``ABBR:LAP``. With a lap number that lap is
+    analysed and a missing one is an error; without a lap number the driver's
+    fastest lap is used, which is the answer to "no lap was specified".
 
     Deceleration/lateral G are derived from speed and trajectory (see
     _fastest_lap_channels) — estimates, but consistent across drivers.
@@ -1500,70 +1505,59 @@ def braking():
     if not corners:
         return _api_error("Sin información de curvas para este circuito", 404)
 
-    driver_list = [d.strip().upper() for d in wanted.split(",") if d.strip()][:6]
-    if not driver_list:
+    # "ABBR" or "ABBR:LAP". A lap number that is present is the lap analysed.
+    # This used to call pick_fastest() unconditionally, so selecting lap 4
+    # produced lap 8's braking points under lap 4's label.
+    picks = []
+    for item in [d.strip().upper() for d in wanted.split(",") if d.strip()][:6]:
+        abbr, _, lap_txt = item.partition(":")
+        abbr, lap_txt = abbr.strip(), lap_txt.strip()
+        if not lap_txt:
+            picks.append((abbr, None))
+            continue
+        try:
+            lap_no = int(lap_txt)
+        except ValueError:
+            lap_no = 0
+        if lap_no <= 0:
+            return _api_error(f"Número de vuelta no válido para {abbr}: {lap_txt!r}", 400)
+        picks.append((abbr, lap_no))
+    if not picks:
         fastest = laps_df.dropna(subset=["LapTime"]).sort_values("LapTime").drop_duplicates("Driver")
-        driver_list = list(fastest["Driver"].head(3))
+        picks = [(d, None) for d in fastest["Driver"].head(3)]
 
     out = []
-    for abbr in driver_list:
+    for abbr, lap_no in picks:
         d_laps = laps_df.pick_drivers(abbr)
         if d_laps is None or d_laps.empty:
             continue
         try:
-            lap = d_laps.pick_fastest()
+            if lap_no is not None:
+                match = d_laps[d_laps["LapNumber"] == lap_no]
+                if match.empty:
+                    # Refused, never substituted.
+                    return _api_error(
+                        f"La vuelta {lap_no} de {abbr} no existe en esta sesión.", 422)
+                lap = match.iloc[0]
+            else:
+                lap = d_laps.pick_fastest()
             ch = _fastest_lap_channels(lap)
         except Exception:  # noqa: BLE001
             continue
         if ch is None or len(ch["dist"]) < 10:
             continue
-        dist, spd, brk, thr = ch["dist"], ch["speed"], ch["brake"], ch["throttle"]
-        alat = ch["aLat"]
-        # Peak braking lives in the first half-second of the zone — use the raw
-        # speed gradient (clean channel) so smoothing doesn't clip the peak.
-        along = np.clip(np.gradient(spd / 3.6, ch["t"], edge_order=1) / 9.81, -6, 6)
-        rows = []
-        for c in corners:
-            cd = c["distance"]
-            win = (dist >= cd - 200) & (dist <= cd + 40)
-            if not win.any():
-                rows.append(None)
-                continue
-            idx = np.where(win)[0]
-            apex_i = idx[int(np.argmin(spd[idx]))]
-            latg = round(float(np.percentile(np.abs(alat[idx]), 97)), 2)
-            # Walk back from the apex through the braking run feeding it; stop at
-            # a real throttle gap (>25 m without braking) so an adjacent corner's
-            # braking can't be mistaken for this one's.
-            brake_start = last_brake = None
-            i = apex_i
-            while i >= idx[0]:
-                if brk[i] > 0.5:
-                    brake_start = last_brake = i
-                elif last_brake is not None and ((dist[last_brake] - dist[i]) > 25 or thr[i] >= 80):
-                    break  # throttle burst / real gap => start of the previous corner
-                i -= 1
-            bp = entry = decel = None
-            if brake_start is not None and brake_start < apex_i:
-                bp = round(float(cd - dist[brake_start]), 0)
-                entry = round(float(spd[brake_start]), 1)
-                # The deepest deceleration HELD through the braking run, not
-                # the single deepest sample: at ~8 Hz one sample is an artefact
-                # away from being several g out.
-                sustained = peak_sustained_deceleration(
-                    along[brake_start:apex_i + 1], ch["t"][brake_start:apex_i + 1])
-                dv = -sustained if sustained is not None else None
-                decel = round(dv, 2) if dv is not None and dv >= 0.5 else None
-            rows.append({
-                "brakePoint": bp, "entry": entry, "peakDecel": decel,
-                "apex": round(float(spd[apex_i]), 1), "latG": latg,
-            })
+        rows = corner_braking(ch, corners)
         color = None
         try:
             color = fastf1.plotting.get_driver_color(abbr, session=session)
         except Exception:  # noqa: BLE001
             pass
-        out.append({"driver": abbr, "color": color, "lapTime": _td_to_str(lap.get("LapTime")), "corners": rows})
+        # The lap actually analysed travels with the result, so a caller can
+        # never display one lap's number above another lap's braking points.
+        out.append({"driver": abbr, "color": color,
+                    "lap": _clean(lap.get("LapNumber")),
+                    "selectionRule": "manual" if lap_no is not None else "fastest",
+                    "lapTime": _td_to_str(lap.get("LapTime")), "corners": rows})
 
     if not out:
         return _api_error("No se pudo generar el análisis de frenadas", 404)
