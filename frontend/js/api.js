@@ -6,8 +6,54 @@
  *     forth is instant and a filter change never hits the network.
  */
 
+/* Bounded LRU. Session payloads are large — a telemetry comparison is 600
+   points per channel per series — so an unbounded map is a slow memory leak
+   over a long browsing session. The cap holds roughly four sessions' worth of
+   endpoints plus the comparisons made against them; anything evicted is still
+   held by the backend's own payload cache, so a miss here is a fast round trip
+   rather than a re-analysis. */
+const CACHE_MAX = 60;
 const cache = new Map();
 const inflight = new Map();
+
+function cacheGet(key) {
+  if (!cache.has(key)) return undefined;
+  const value = cache.get(key);
+  // Re-insert so the most recently used entry is the last to be evicted.
+  cache.delete(key);
+  cache.set(key, value);
+  return value;
+}
+
+function cacheSet(key, value) {
+  cache.delete(key);
+  cache.set(key, value);
+  while (cache.size > CACHE_MAX) cache.delete(cache.keys().next().value);
+}
+
+/* "This session has no long runs" is an answer, and re-asking for it on every
+   visit to Ritmo is a round trip that cannot tell you anything new. Only
+   client-side refusals are remembered — a 5xx or a dropped connection is a
+   failure to answer, and retrying that is the right thing to do.
+   The TTL exists because a session that is still running can legitimately turn
+   a 404 into data once F1 publishes more of it. */
+const NEGATIVE_TTL_MS = 60_000;
+const NEGATIVE_STATUS = new Set([404, 422]);
+const negative = new Map();
+
+function negativeGet(key) {
+  const hit = negative.get(key);
+  if (!hit) return null;
+  if (Date.now() - hit.at > NEGATIVE_TTL_MS) { negative.delete(key); return null; }
+  return hit.error;
+}
+
+function negativeSet(key, error) {
+  if (!NEGATIVE_STATUS.has(error?.status)) return;
+  negative.delete(key);
+  negative.set(key, { at: Date.now(), error });
+  while (negative.size > CACHE_MAX) negative.delete(negative.keys().next().value);
+}
 
 export class ApiError extends Error {
   constructor(message, status) {
@@ -33,16 +79,21 @@ async function request(path, options = {}) {
 
 /** GET with de-duplication and memoisation. */
 export function get(path, { fresh = false } = {}) {
-  if (!fresh && cache.has(path)) return Promise.resolve(cache.get(path));
+  if (!fresh && cache.has(path)) return Promise.resolve(cacheGet(path));
+  if (!fresh) {
+    const refused = negativeGet(path);
+    if (refused) return Promise.reject(refused);
+  }
   if (inflight.has(path)) return inflight.get(path);
   const promise = request(path)
     .then((data) => {
-      cache.set(path, data);
+      cacheSet(path, data);
       inflight.delete(path);
       return data;
     })
     .catch((error) => {
       inflight.delete(path);
+      negativeSet(path, error);
       throw error;
     });
   inflight.set(path, promise);
@@ -52,7 +103,7 @@ export function get(path, { fresh = false } = {}) {
 export function post(path, body, { fresh = false } = {}) {
   const encoded = JSON.stringify(body);
   const key = `POST ${path}\n${encoded}`;
-  if (!fresh && cache.has(key)) return Promise.resolve(cache.get(key));
+  if (!fresh && cache.has(key)) return Promise.resolve(cacheGet(key));
   if (inflight.has(key)) return inflight.get(key);
   const promise = request(path, {
     method: "POST",
@@ -60,7 +111,7 @@ export function post(path, body, { fresh = false } = {}) {
     body: encoded,
   })
     .then((data) => {
-      cache.set(key, data);
+      cacheSet(key, data);
       inflight.delete(key);
       return data;
     })
@@ -93,6 +144,9 @@ export async function getWithWake(path, { tries = 6, waitMs = 5000, onWait } = {
 export function invalidate(prefix) {
   for (const key of [...cache.keys()]) {
     if (!prefix || key.startsWith(prefix)) cache.delete(key);
+  }
+  for (const key of [...negative.keys()]) {
+    if (!prefix || key.startsWith(prefix)) negative.delete(key);
   }
 }
 

@@ -22,9 +22,9 @@ import { dynamicsBlock } from "./views/dynamics.js";
 import { telemetryWorkspace } from "./telemetryWorkspace.js";
 import {
   adaptCrossSessionPayload, adaptSameSessionDominance, adaptSameSessionLift,
-  adaptSameSessionPayload, comparisonRequest, createRequestGate, formatSeriesLabel,
-  lapForRule, lapRefFor, resolvedSeriesId, selectionUsesComparisonService,
-  sessionKey, sourceKey,
+  adaptSameSessionPayload, analysisSubject, comparisonRequest, createRequestGate,
+  formatSeriesLabel, lapForRule, lapRefFor, resolvedSeriesId,
+  selectionUsesComparisonService, sessionKey, sourceKey,
 } from "./telemetryModel.js";
 import {
   canonicalEventKey, canonicalSessionCode, MAX_TELEMETRY_SERIES,
@@ -119,12 +119,14 @@ export async function buildTelemetryController({
   const explorerSlot = el("div");
   const tabPane = el("div");
   const comparePane = el("div", requestStatus, workspaceSlot, explorerSlot);
-  // A tab requested by "Abrir en Frenada/Curvas/Dinámica". Consumed once, so
-  // the choice does not stick to the workspace for the rest of the session.
+  /* Which analytical tab is open. It survives leaving the section and coming
+     back, and it survives a reload, because it is part of where the user is —
+     the same reason the selected laps are. It is also what "Abrir en
+     Frenada/Curvas/Dinámica" sets before navigating here. */
   const requestedTab = state.telemetryTab;
-  state.telemetryTab = null;
   let activeTab = ["compare", "driving", "dynamics"].includes(requestedTab)
     ? requestedTab : "compare";
+  state.telemetryTab = activeTab;
   const tabs = [
     { id: "compare", label: "Comparación" },
     { id: "driving", label: "Conducción & energía" },
@@ -135,11 +137,31 @@ export async function buildTelemetryController({
     "aria-selected": String(tab.id === activeTab),
     onclick: () => selectTab(tab.id),
   }, tab.label)));
+  /* What is being analysed, in one line. Derived from the canonical selection
+     and the lap each LapRef resolved to — never a control, so it adds no way
+     to change anything and no second place to look for the current subject. */
+  const subjectLine = el("div.analysis-subject", { role: "status", "aria-live": "polite" });
+  function updateSubject() {
+    const text = analysisSubject(
+      resolvedSelections().map((item) => ({ lapRef: item.lapRef, lap: item.lap?.lap })),
+      // The circuit, not the Grand Prix: "Silverstone" is what the corner
+      // numbers and the distance axis are about, and it is shorter.
+      { event: state.meta?.location || state.event?.location || state.meta?.event || "" });
+    subjectLine.textContent = text || "";
+    subjectLine.classList.toggle("hidden", !text);
+  }
+  /* The pane the restored tab implies, applied before the first paint. Only
+     selectTab used to set this, so arriving straight on an analytical tab —
+     from "Abrir en Frenada", or from a reload — showed the comparison workspace
+     underneath it as well. */
+  comparePane.classList.toggle("hidden", activeTab !== "compare");
   root.append(
     el("div.telemetry-head",
-      el("h2", {
-        title: "Un workspace sincronizado: vueltas, canales y circuito comparten el mismo punto de la vuelta.",
-      }, "Telemetría"),
+      el("div.telemetry-title",
+        el("h2", {
+          title: "Un workspace sincronizado: vueltas, canales y circuito comparten el mismo punto de la vuelta.",
+        }, "Telemetría"),
+        subjectLine),
       tabsNav),
     selectorSlot, comparePane, tabPane);
 
@@ -168,6 +190,7 @@ export async function buildTelemetryController({
   function rebuild({ immediate = false } = {}) {
     pruneVisibility();
     persistState();
+    updateSubject();
     selector.render();
     explorer.refreshSelection();
     clearTimeout(debounce);
@@ -227,6 +250,8 @@ export async function buildTelemetryController({
       }
       if (!gate.isCurrent(token)) return;
       recordResolvedLaps(next.data);
+      // A "fastest" rule only has a lap number once the server has resolved it.
+      updateSubject();
       selector.setExcluded(next.data.excluded || []);
       lastCompare = next.data;
       clearRequestStatus();
@@ -267,6 +292,10 @@ export async function buildTelemetryController({
 
   function selectTab(id) {
     activeTab = id;
+    // Refines where the user is rather than moving them, so it replaces the
+    // history entry instead of adding one.
+    state.telemetryTab = id;
+    writeUrl();
     for (const button of tabsNav.children) {
       button.setAttribute("aria-selected", String(button.dataset.tab === id));
     }

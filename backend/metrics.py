@@ -913,6 +913,24 @@ def driving_state(tel: pd.DataFrame, basis: str = "time") -> dict | None:
     }
 
 
+def driving_state_bases(tel: pd.DataFrame) -> dict | None:
+    """The same lap weighted both ways, from one telemetry frame.
+
+    The share of a lap spent braking is a genuinely different number weighted by
+    elapsed time than by distance covered — a braking zone is a large slice of
+    the seconds and a small slice of the metres — and both readings are worth
+    having. Computing them together here is what lets a caller offer the choice
+    without resolving the lap a second time to ask the other question.
+
+    Returns ``{"time": {...}, "distance": {...}}``, or None when the lap cannot
+    be classified at all.
+    """
+    by_time = driving_state(tel, basis="time")
+    if by_time is None:
+        return None
+    return {"time": by_time, "distance": driving_state(tel, basis="distance")}
+
+
 # A lap in any of these states cannot be read as an energy-management decision:
 # the driver is lifting because the pit lane, the flag or the stewards told him
 # to. Excluding the lap rather than the event is deliberate — the public feed

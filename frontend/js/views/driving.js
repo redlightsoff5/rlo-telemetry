@@ -13,8 +13,7 @@
    ========================================================================== */
 
 import { el, mount } from "../dom.js";
-import { api } from "../api.js";
-import { state, exportContext } from "../state.js";
+import { exportContext } from "../state.js";
 import { withState, emptyState } from "../ui/states.js";
 import { chartCard } from "../ui/card.js";
 import { tableCard, driverCell, textCell } from "../ui/table.js";
@@ -24,7 +23,7 @@ import { stackedSpec, DRIVING_SEGMENTS, SEGMENT_COLOR, SEGMENT_LABEL } from "../
 import { rankingSpec } from "../charts/ranking.js";
 import { trackMapSpec, NEUTRAL } from "../charts/trackmap.js";
 import { tipHtml } from "./pace.js";
-import { availabilityFor } from "../analysisModel.js";
+import { availabilityFor, drivingShares } from "../analysisModel.js";
 import { DASH, num, pct, isNum, lapTime, readable } from "../format.js";
 
 const NO_THROTTLE = "Sin dato de acelerador";
@@ -41,34 +40,26 @@ export function drivingBlock({ trackChart, compare, analysis }) {
   const lcSlot = el("div");
   root.append(stateSlot, rankSlot, lcSlot);
 
-  loadDrivingState(stateSlot, rankSlot, trackChart);
-  // Lift & coast arrives already resolved for every selected series, historical
-  // ones included. Nothing here picks a lap or issues a request.
+  /* Both halves of this tab now read the same resolved series. Driving state
+     used to fetch the whole session's field from /throttle and pick its own
+     laps, so the top of the tab answered about drivers nobody had selected
+     while the bottom answered about the laps that were. */
+  renderDrivingState(stateSlot, rankSlot, trackChart, analysis);
   renderLiftCoast(lcSlot, analysis, trackChart, compare);
   return root;
 }
 
 /* ========================================================================== */
-/* Driving state — one bar per driver, four parts, 100 %                       */
+/* Driving state — one bar per SELECTED SERIES, four parts, 100 %              */
 /* ========================================================================== */
-async function loadDrivingState(stateSlot, rankSlot, trackChart) {
-  const ui = { mode: "fastest", basis: "time", view: "drivers" };
-  let data = null;
-
-  mount(stateSlot, loadingCard("Estado de conducción"));
-
-  async function fetchData() {
-    data = await api.throttle(state.base, ui.mode, ui.basis);
-  }
-
-  try {
-    await fetchData();
-  } catch (error) {
-    mount(stateSlot, el("section.card",
-      el("header.card-head", el("div.head-text", el("h3", {}, "Estado de conducción"))),
-      el("div.card-body", emptyState("No disponible", error.message))));
-    return;
-  }
+function renderDrivingState(stateSlot, rankSlot, trackChart, analysis) {
+  /* One control. Which lap each series is was decided by its LapRef long
+     before this card existed, so the "vuelta rápida / representativa" toggle
+     that used to live here is gone: it asked the session a second question and
+     answered it for laps nobody had selected. The basis is a genuine choice
+     about how to read the same lap, and both weightings already travelled with
+     the series, so switching is a redraw and not a request. */
+  const ui = { basis: "time" };
 
   const stateCard = buildStateCard();
   const ranksCard = buildRankCard();
@@ -81,18 +72,27 @@ async function loadDrivingState(stateSlot, rankSlot, trackChart) {
     stateCard.node);
   mount(rankSlot, ranksCard.node);
 
+  /** The series that can be classified, and the reason for each that cannot. */
+  function verdict() {
+    return availabilityFor(analysis, "drivingState");
+  }
+
   /* ---------------- the stacked bar ---------------- */
   function buildStateCard() {
     const card = chartCard({
       id: "driving-state",
       title: "Estado de conducción",
       filename: "estado-conduccion",
-      methodology: data.methodology,
+      methodology: analysis?.methodology || null,
       context: () => exportContext(),
-      csv: () => visibleRows().map((r) => ({
-        piloto: r.label,
+      csv: () => rows().map((r) => ({
+        serie_id: r.id,
+        piloto: r.abbr,
+        temporada: r.year ?? "",
+        sesion: r.session || "",
         equipo: r.team || "",
         vuelta_usada: r.lap ?? "",
+        regla_de_vuelta: r.selectionRule || "",
         base: ui.basis === "distance" ? "distancia" : "tiempo",
         a_fondo_pct: r.available ? r.shares.full : "",
         gas_parcial_pct: r.available ? r.shares.partial : "",
@@ -108,63 +108,34 @@ async function loadDrivingState(stateSlot, rankSlot, trackChart) {
 
     card.setControls([
       segmented({
-        label: "Vuelta",
-        options: [
-          { value: "fastest", label: "Vuelta rápida", title: "La vuelta limpia más rápida de cada piloto" },
-          { value: "median", label: "Mejor representativa", title: "La vuelta limpia más cercana a su mediana" },
-        ],
-        value: ui.mode,
-        onChange: async (v) => { ui.mode = v; await refresh(); },
-      }),
-      segmented({
         label: "Base",
         options: [
           { value: "time", label: "Por tiempo", title: "Ponderado por el tiempo real entre muestras" },
           { value: "distance", label: "Por distancia", title: "Ponderado por la distancia recorrida" },
         ],
         value: ui.basis,
-        onChange: async (v) => { ui.basis = v; await refresh(); },
-      }),
-      segmented({
-        label: "Vista",
-        options: [{ value: "drivers", label: "Pilotos" }, { value: "teams", label: "Equipos" }],
-        value: ui.view,
-        onChange: (v) => { ui.view = v; redraw(); },
+        onChange: (v) => { ui.basis = v; redraw(); ranksCard.redraw(); },
       }),
     ]);
 
-    async function refresh() {
-      card.setMeta(["actualizando…"]);
-      try {
-        await fetchData();
-        redraw();
-        ranksCard.redraw();
-      } catch (error) {
-        card.setBody(emptyState("No disponible", error.message));
-      }
-    }
-
-    function redraw() {
-      chart.update(spec());
-    }
-
+    function redraw() { chart.update(spec()); }
     card.redraw = redraw;
     return card;
 
     function spec() {
-      const rows = visibleRows();
-      const missing = rows.filter((r) => !r.available).length;
+      const list = rows();
+      const missing = list.filter((r) => !r.available);
       card.setMeta([
-        ui.mode === "fastest" ? "vuelta rápida limpia" : "vuelta representativa",
+        `${list.length - missing.length} ${list.length - missing.length === 1 ? "vuelta" : "vueltas"}`,
         ui.basis === "distance" ? "% de distancia" : "% de tiempo",
-        `${rows.length - missing} pilotos con dato`,
-      ]);
-      card.setNote(missing
-        ? `${missing} ${missing === 1 ? "piloto queda" : "pilotos quedan"} sin clasificar: su canal de acelerador viene plano en esta sesión, y eso es un dato que falta, no un 0 %.`
+        seasonsLabel(list),
+      ].filter(Boolean));
+      card.setNote(missing.length
+        ? `${missing.map((r) => `${r.label}: ${r.reason}`).join(" · ")}. Eso es un dato que falta, no un 0 %.`
         : "Los cuatro estados son excluyentes y suman exactamente el 100 % de la vuelta.");
 
       return stackedSpec({
-        rows,
+        rows: list,
         segments: DRIVING_SEGMENTS,
         valueLabel: ui.basis === "distance" ? "% de la distancia de vuelta" : "% del tiempo de vuelta",
         format: (v) => `${v.toFixed(1)}`,
@@ -175,8 +146,7 @@ async function loadDrivingState(stateSlot, rankSlot, trackChart) {
 
   function stateTooltip(row, key) {
     if (!row.available) {
-      return tipHtml(row.label, row.color, [["Acelerador", NO_THROTTLE]],
-        "El canal viene plano: no se puede clasificar la vuelta.");
+      return tipHtml(row.label, row.color, [["Acelerador", NO_THROTTLE]], row.reason);
     }
     const unit = ui.basis === "distance" ? "% de distancia" : "% de tiempo";
     return tipHtml(row.label, row.color,
@@ -187,49 +157,44 @@ async function loadDrivingState(stateSlot, rankSlot, trackChart) {
       `${unit} · ${row.lap != null ? `V${row.lap}` : ""} ${row.lapTime || ""}`.trim());
   }
 
-  function visibleRows() {
-    if (ui.view === "teams") return teamRows();
-    return (data.rows || []).map((r) => ({
-      id: r.driver,
-      label: r.driver,
-      sublabel: r.lap != null ? `V${r.lap} · ${r.lapTime}` : null,
-      color: r.color,
-      team: r.team,
-      lap: r.lap,
-      lapTime: r.lapTime,
-      available: !!r.available,
-      missingLabel: NO_THROTTLE,
-      parts: r.available
-        ? { full: r.full, partial: r.partial, coast: r.coast, brake: r.brake }
-        : null,
-    })).map(withParts);
-  }
-
-  /** Team view averages the two cars' shares — both are single-lap samples of
-   *  the same car, so a mean is the honest aggregate here. */
-  function teamRows() {
-    const byTeam = new Map();
-    for (const r of data.rows || []) {
-      if (!r.team) continue;
-      const bucket = byTeam.get(r.team) || { team: r.team, color: r.color, drivers: [], rows: [] };
-      bucket.drivers.push(r.driver);
-      if (r.available) bucket.rows.push(r);
-      byTeam.set(r.team, bucket);
-    }
-    return [...byTeam.values()].map((b) => {
-      const n = b.rows.length;
-      const mean = (key) => (n ? b.rows.reduce((a, r) => a + r[key], 0) / n : null);
+  /**
+   * One row per selected series, keyed by its stable series ID.
+   *
+   * Never by driver: three Alonso laps from three seasons are three rows that
+   * share an abbreviation and nothing else, and keying by "ALO" collapsed them
+   * into one. The visible name is a label; the identity is the ID.
+   */
+  function rows() {
+    const { unavailable } = verdict();
+    const reasons = new Map(unavailable.map((item) => [item.id, item.reason]));
+    return (analysis?.series || []).map((series) => {
+      const shares = drivingShares(series, ui.basis);
       return withParts({
-        id: b.team,
-        label: b.team,
-        sublabel: `${b.drivers.join(" / ")}${n < b.drivers.length ? " · dato parcial" : ""}`,
-        color: b.color,
-        team: b.team,
-        available: n > 0,
+        id: series.id,
+        label: series.fullLabel || series.label || series.driver,
+        abbr: series.driver,
+        sublabel: series.lap != null ? `V${series.lap} · ${series.lapTime || DASH}` : null,
+        color: series.color,
+        team: series.team,
+        year: series.year,
+        session: series.session,
+        lap: series.lap,
+        lapTime: series.lapTime,
+        selectionRule: series.selectionRule,
+        available: !!shares,
+        reason: reasons.get(series.id) || NO_THROTTLE,
         missingLabel: NO_THROTTLE,
-        parts: n ? { full: mean("full"), partial: mean("partial"), coast: mean("coast"), brake: mean("brake") } : null,
+        parts: shares
+          ? { full: shares.full, partial: shares.partial, coast: shares.coast, brake: shares.brake }
+          : null,
       });
     });
+  }
+
+  /** "3 temporadas" only when the selection actually spans more than one. */
+  function seasonsLabel(list) {
+    const years = new Set(list.map((r) => r.year).filter((y) => y != null));
+    return years.size > 1 ? `${years.size} temporadas` : null;
   }
 
   /** The chart wants an ordered list of segments; the tooltip wants a lookup
@@ -250,15 +215,17 @@ async function loadDrivingState(stateSlot, rankSlot, trackChart) {
       id: "driving-rankings",
       title: "Reparto de la vuelta, estado por estado",
       filename: "ranking-conduccion",
-      methodology: data.methodology,
+      methodology: analysis?.methodology || null,
       context: () => exportContext(),
       csv: () => rankRows().map((r) => ({
-        piloto: r.label,
+        serie_id: r.id,
+        piloto: r.payload.abbr,
+        temporada: r.payload.year ?? "",
         equipo: r.team || "",
         estado: SEGMENT_LABEL[tab],
         base: ui.basis === "distance" ? "distancia" : "tiempo",
         porcentaje: isNum(r.value) ? r.value : "",
-        vuelta: r.payload?.lap ?? "",
+        vuelta: r.payload.lap ?? "",
       })),
     });
 
@@ -278,35 +245,35 @@ async function loadDrivingState(stateSlot, rankSlot, trackChart) {
     return card;
 
     function rankRows() {
-      return (data.rows || [])
+      return rows()
         .map((r) => ({
-          id: r.driver, label: r.driver, team: r.team, color: r.color, styleIndex: r.styleIndex,
-          value: r.available ? r[tab] : null,
+          id: r.id, label: r.label, team: r.team, color: r.color,
+          value: r.available ? r.shares[tab] : null,
           payload: r,
         }))
         .sort((a, b) => (a.value == null) - (b.value == null) || (b.value ?? 0) - (a.value ?? 0));
     }
 
     function spec() {
-      const rows = rankRows();
+      const list = rankRows();
       card.setMeta([
         SEGMENT_LABEL[tab],
         ui.basis === "distance" ? "% de distancia" : "% de tiempo",
-        ui.mode === "fastest" ? "vuelta rápida limpia" : "vuelta representativa",
+        `${list.length} ${list.length === 1 ? "vuelta" : "vueltas"}`,
       ]);
       card.setNote(tab === "coast"
         ? "Coast es un estado observado del pedal: acelerador al 5 % o menos, sin freno. No implica gestión de energía — eso se estima aparte, más abajo."
         : null);
       return rankingSpec({
-        rows: rows.map((r) => ({ ...r, emptyLabel: NO_THROTTLE })),
+        rows: list.map((r) => ({ ...r, emptyLabel: NO_THROTTLE })),
         zeroBased: true,
         axisLabel: `${SEGMENT_LABEL[tab]} — % de la vuelta`,
         format: (v) => `${v.toFixed(1)} %`,
         tooltip: (row) => {
           const r = row.payload;
-          if (!r.available) return tipHtml(r.driver, r.color, [["Acelerador", NO_THROTTLE]]);
-          return tipHtml(r.driver, r.color,
-            DRIVING_SEGMENTS.map((seg) => [seg.label, pct(r[seg.key])]),
+          if (!r.available) return tipHtml(r.label, r.color, [["Acelerador", NO_THROTTLE]], r.reason);
+          return tipHtml(r.label, r.color,
+            DRIVING_SEGMENTS.map((seg) => [seg.label, pct(r.shares[seg.key])]),
             `${r.lap != null ? `V${r.lap}` : ""} ${r.lapTime || ""}`.trim());
         },
       });

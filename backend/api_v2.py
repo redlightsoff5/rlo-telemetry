@@ -56,6 +56,7 @@ from metrics import (
     fuel_coefficient,
     fuel_correct_stint,
     driving_state,
+    driving_state_bases,
     estimate_lift_and_coast,
     lap_context,
     race_context,
@@ -1333,7 +1334,11 @@ def liftcoast():
                 dropped.append(abbr)
                 continue
             quality = telemetry_quality(tel)
-            state = driving_state(tel, basis=basis)
+            # Both weightings from the one frame. `state` keeps meaning exactly
+            # what ?basis asked for; `stateBases` carries both so a caller can
+            # offer the choice without a second request for the same lap.
+            bases = driving_state_bases(tel)
+            state = bases[basis] if bases else None
             # The lap's own flags decide whether a lift on it can mean anything.
             ctx_flags = lap_context(lap)
             lc = estimate_lift_and_coast(tel, corners, context=ctx_flags)
@@ -1349,6 +1354,7 @@ def liftcoast():
                 "quality": quality,
                 "lapContext": ctx_flags,
                 "state": state,
+                "stateBases": bases,
                 "liftCoast": lc,
             })
         if not out:

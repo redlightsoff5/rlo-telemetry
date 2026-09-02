@@ -178,3 +178,50 @@ de par ni potencia publicada, la vía practicable es un modelo de eficiencia
 dependiente del régimen ajustado sobre varios circuitos a la vez, con el
 requisito de que la misma curva sirva para Spa y para Hungría. **No intentado en
 esta iteración**: es una línea de investigación, no un ajuste.
+
+---
+
+## TD-06 · Tres lenguajes de selector para el mismo tipo de decisión
+
+**Observado.** La aplicación resuelve "elige una de estas opciones" de tres
+maneras distintas, y la que aparece no depende de la decisión sino de qué vista
+se escribió antes:
+
+* **`<select>` nativo** — 15 usos. Temporada / GP / sesión en el picker, regla
+  de vuelta y vuelta manual en cada `lap-pick`, los cinco campos del formulario
+  histórico, el sujeto del mapa, el piloto en Energía, el compuesto en
+  Estrategia.
+* **`segmented()`** — 44 usos repartidos por casi todas las vistas. Métrica,
+  base, vista, estado, modo… siempre entre 2 y 4 opciones.
+* **`searchableMulti()`** — 2 usos, ambos para "añadir pilotos de la sesión
+  actual" en el workspace de telemetría.
+
+**El problema.** En una misma tarjeta conviven los tres. En *Vueltas
+comparadas* hay un `<select>` de referencia, un `<select>` de regla por serie,
+un `<select>` de vuelta manual, un `searchableMulti` para añadir pilotos y un
+formulario histórico entero de `<select>`s — cinco controles con tres estéticas
+y tres comportamientos de teclado para decisiones que el usuario percibe como la
+misma familia. El coste no es estético: el usuario no puede predecir dónde
+buscar ni cómo se va a comportar lo que encuentre.
+
+**Medido el 2026-08-27** contando usos en `frontend/js`. Ninguno de los tres
+controles está mal implementado por separado; lo que falta es una regla que diga
+cuál toca.
+
+**Regla de consolidación propuesta** (para una iteración futura, no para ésta):
+
+1. **2–4 opciones mutuamente excluyentes, todas nombrables en una palabra** →
+   `segmented()`. Es el caso de "métrica", "base", "vista", "estado".
+2. **5 o más opciones, o una lista que crece con los datos** → `<select>`
+   nativo, con `aria-label`. Es el caso de temporada, GP, sesión, vuelta manual,
+   piloto.
+3. **Selección múltiple sobre un catálogo** → `searchableMulti()`. Es el caso de
+   "añadir pilotos" y de cualquier futura selección de varios elementos.
+4. La **referencia** de una comparación es un caso de (2), no de (1), aunque a
+   veces haya sólo dos series: la lista crece con la selección.
+
+**Para cerrarla.** Aplicar la regla vista por vista y unificar el aspecto de
+`<select>` con el de `segmented()` en `components.css`. Se dejó sin hacer a
+propósito en la iteración del 2026-08-27: el encargo era cerrar la orientación y
+tres defectos de identidad de series, y un refactor transversal de selectores
+habría tocado casi todas las vistas sin ninguna prueba que lo respaldara.

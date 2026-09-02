@@ -178,6 +178,16 @@ img { max-width: 100%; display: block; }
 .section-nav::-webkit-scrollbar { display: none; }
 .section-nav.with-context { top: calc(var(--topbar-h) + 62px); }
 
+/* On a phone the topbar, the context header and the section nav were all
+   sticky at once: 206 px of permanent chrome on a 812 px screen, a quarter of
+   the display spent saying where you are instead of showing it. The context
+   header scrolls away with the content and the nav — the control you actually
+   keep reaching for — takes its place at the top. */
+@media (max-width: 640px) {
+  .context-header { position: static; }
+  .section-nav.with-context { top: var(--topbar-h); }
+}
+
 .section-nav button {
   flex: 0 0 auto; border: 0; background: transparent;
   color: var(--text-2); font-size: var(--fs-sm); font-weight: 600;
@@ -189,6 +199,22 @@ img { max-width: 100%; display: block; }
 .section-nav button[aria-selected="true"]::after {
   content: ""; position: absolute; left: var(--s-3); right: var(--s-3); bottom: -9px;
   height: 2px; background: var(--rlo-red); border-radius: 2px;
+}
+
+/* A section render in flight. The previous view stays readable underneath, so
+   this line along the nav is what says the click was heard. It is deliberately
+   indeterminate: the app does not know how long a session takes to build, and a
+   percentage it cannot measure would be a lie. */
+.section-nav.is-busy {
+  border-bottom-color: var(--rlo-red);
+  animation: nav-busy 1.1s ease-in-out infinite;
+}
+@keyframes nav-busy {
+  0%, 100% { border-bottom-color: var(--border); }
+  50%      { border-bottom-color: var(--rlo-red); }
+}
+@media (prefers-reduced-motion: reduce) {
+  .section-nav.is-busy { animation: none; }
 }
 
 /* ==========================================================================

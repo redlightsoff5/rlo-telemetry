@@ -102,6 +102,7 @@ export function adaptSameSessionAnalysis({ braking, liftCoast, selections }, {
       lapTime: liftEntry?.lapTime || brakingEntry?.lapTime || null,
       lapContext: liftEntry?.lapContext || null,
       drivingState: liftEntry?.state || null,
+      drivingStateBases: liftEntry?.stateBases || null,
       liftCoast: liftEntry?.liftCoast || null,
       braking: brakingEntry
         ? { available: true, reason: null, corners: brakingEntry.corners || [] }
@@ -130,12 +131,39 @@ export function adaptSameSessionAnalysis({ braking, liftCoast, selections }, {
   };
 }
 
+/**
+ * The four driving-state shares for one series on the requested weighting.
+ *
+ * Both weightings travel with the series, so switching between them is a
+ * redraw. When only one arrived, the series answers for the basis it has and
+ * for nothing else — reporting time numbers under a distance label would be a
+ * quieter kind of wrong than reporting nothing.
+ */
+export function drivingShares(series, basis = "time") {
+  const bases = series?.drivingStateBases;
+  if (bases && bases[basis]) return bases[basis];
+  const state = series?.drivingState;
+  if (state && (state.basis || "time") === basis) return state;
+  return null;
+}
+
+function reasonFor(metric, item) {
+  if (metric === "braking") return item.braking?.reason || "No disponible";
+  if (metric === "drivingState") return NO_THROTTLE_REASON;
+  return "Esta vuelta no admite la estimación de lift & coast";
+}
+
+/* The one thing that stops a lap being classified: without a usable throttle
+   channel there is no way to tell full throttle from a coast. */
+const NO_THROTTLE_REASON = "El canal de acelerador no es utilizable en esta vuelta";
+
 /** Series that can answer a given metric, with the rest explained. */
 export function availabilityFor(model, metric) {
   const series = model?.series || [];
   const has = (item) => {
     if (metric === "braking") return item.braking?.available === true;
     if (metric === "liftCoast") return !!item.liftCoast;
+    if (metric === "drivingState") return !!drivingShares(item, "time");
     return true;
   };
   const available = series.filter(has);
@@ -144,9 +172,7 @@ export function availabilityFor(model, metric) {
     unavailable: series.filter((item) => !has(item)).map((item) => ({
       id: item.id,
       label: item.fullLabel || item.label || item.driver,
-      reason: metric === "braking"
-        ? (item.braking?.reason || "No disponible")
-        : "Esta vuelta no admite la estimación de lift & coast",
+      reason: reasonFor(metric, item),
     })),
     availableCount: available.length,
     totalCount: series.length,

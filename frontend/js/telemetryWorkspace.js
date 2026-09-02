@@ -14,6 +14,7 @@ import { tracesSpec } from "./charts/traces.js";
 import { trackMapSpec, speedRamp, deltaRamp, NEUTRAL } from "./charts/trackmap.js";
 import { tipHtml } from "./views/pace.js";
 import { mapCsv, raceContextBadges, telemetryCsv } from "./telemetryModel.js";
+import { rememberRange, recallRange } from "./sessionMemory.js";
 import {
   MIN_VISIBLE_M, ZOOM_STEP, clampIndexToRange, cornersInRange, fullRange,
   indexBoundsForRange, isFullRange, normalizeRange, panRangeByFraction,
@@ -94,8 +95,25 @@ export function telemetryWorkspace(data, dominance, lift, sel, trackChart, { syn
      zoom state: they all read this on every draw. */
   const lapDistance = Number(data.lapDistance)
     || (data.distance?.length ? data.distance[data.distance.length - 1] : 0);
-  sync.range = rangeForNewDomain(sync.range, sync.rangeDomain, lapDistance);
+  /* Which circuit this window is a window ONTO. Lap distance alone was not
+     enough: two different tracks within 2 % of each other's length would have
+     inherited one another's range, and "2.4-3.1 km" would have pointed at a
+     corner that only exists on the other one. */
+  const circuitKey = data.compatibility?.eventKey
+    || (data.drivers || [])[0]?.eventKey
+    || (data.series || [])[0]?.eventKey
+    || null;
+  sync.range = sync.range === undefined && circuitKey
+    // First workspace of this page: pick up where this circuit was left.
+    ? recallRange(circuitKey, lapDistance) ?? fullRange(lapDistance)
+    : rangeForNewDomain(sync.range, sync.rangeDomain, lapDistance);
+  if (circuitKey !== sync.rangeCircuit && sync.rangeCircuit != null) {
+    // A different circuit entirely: its own remembered window, or all of it.
+    sync.range = recallRange(circuitKey, lapDistance) ?? fullRange(lapDistance);
+  }
   sync.rangeDomain = lapDistance;
+  sync.rangeCircuit = circuitKey;
+  if (circuitKey) rememberRange(circuitKey, sync.range, lapDistance);
   const currentRange = () => normalizeRange(sync.range, lapDistance);
   const atFullRange = () => isFullRange(sync.range, lapDistance);
   const rangeIndices = () => indexBoundsForRange(data.distance || [], currentRange(), lapDistance);
@@ -111,6 +129,9 @@ export function telemetryWorkspace(data, dominance, lift, sel, trackChart, { syn
     if (Math.abs(normalized[0] - d0) < 0.01 && Math.abs(normalized[1] - d1) < 0.01) return;
     applyingRange = true;
     sync.range = normalized;
+    // Parked as it changes, so the window survives a reload as well as a
+    // re-render. Nothing is fetched to restore it.
+    if (circuitKey) rememberRange(circuitKey, normalized, lapDistance);
     // Changing what you are looking at while the lap plays is ambiguous, so
     // playback pauses and the cursor is brought into the new window.
     if (!fromPlayback && playback.playing) stop();

@@ -213,7 +213,24 @@ assert.match(workspaceSource, /rlo\.telemetry\.mapMode/);
 // Map subject must never be written from the reference recalculation path.
 assert.doesNotMatch(workspaceSource, /ui\.mapSubject\s*=\s*data\.reference/);
 const mainSource = await readFile(new URL("../js/main.js", import.meta.url), "utf8");
-assert.match(mainSource, /active\.scrollIntoView/);
+/* The section you are in has to stay visible in the nav, which is a scrolling
+   strip on a phone. What that costs is easy to get wrong, so the guarantee is
+   pinned by its three failure modes rather than by the name of one call:
+     - measuring before layout, which reads 0 and silently gives up;
+     - scrollIntoView, which satisfies a horizontal request by scrolling every
+       scrollable ancestor including the page;
+     - requestAnimationFrame, which never runs in a tab that is not
+       compositing, leaving the nav wrong when that tab is brought forward. */
+const navKeeper = mainSource.split("function ")
+  .find((chunk) => chunk.startsWith("keepActiveNavVisible"));
+// Prose naming the rejected approach is not a use of it, so comments come out
+// first — the same rule the braking regression test applies to pick_fastest.
+const navBody = navKeeper.replace(/\/\*[\s\S]*?\*\//g, " ").replace(/\/\/.*/g, " ");
+assert.match(navBody, /nodes\.nav\.scrollLeft\s*=/, "the strip's own scroll is what moves");
+assert.doesNotMatch(navBody, /scrollIntoView/, "scrolling the page is not part of the request");
+assert.doesNotMatch(navBody, /requestAnimationFrame/, "a hidden tab still has to come back correct");
+assert.match(navBody, /setTimeout\(/, "measured after layout, not during the mount");
+assert.match(navBody, /scrollWidth <= nodes\.nav\.clientWidth/, "a strip that fits is left alone");
 
 const css = await readFile(new URL("../css/telemetry.css", import.meta.url), "utf8");
 assert.match(css, /--trace-pct:\s*65/);

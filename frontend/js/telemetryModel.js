@@ -71,6 +71,42 @@ export function formatSeriesLabel(series, { currentYear, currentSession, include
   return parts.join(" · ");
 }
 
+/**
+ * One line saying what is being analysed, built from the canonical selection.
+ *
+ * Orientation, not a control: it names the laps the workspace is answering
+ * about so that knowing the subject never requires reading three selectors.
+ * It is derived from LapRefs plus the lap each one RESOLVED to — a "fastest"
+ * rule has no lap number until the server answers, and printing the rule
+ * instead of the lap would say less than nothing.
+ *
+ * One lap reads "ALO · Silverstone · Q · V4". More than one drops the circuit,
+ * because a workspace only ever holds one, and leads with what differs:
+ * "ALO V4 · 2026 vs ALO V8 · 2025".
+ *
+ * @param {Array<{lapRef: object, lap: number|null}>} entries
+ */
+export function analysisSubject(entries, { event = "", max = 3 } = {}) {
+  const parts = (entries || []).filter((entry) => entry && entry.lapRef);
+  if (!parts.length) return null;
+  const lapLabel = (entry) => {
+    const lap = Number(entry.lap);
+    return Number.isInteger(lap) && lap > 0 ? `V${lap}` : null;
+  };
+  if (parts.length === 1) {
+    const ref = canonicalLapRef(parts[0].lapRef);
+    return [ref.driver, event || null, ref.sessionRef.session, lapLabel(parts[0])]
+      .filter(Boolean).join(" · ");
+  }
+  const shown = parts.slice(0, max).map((entry) => {
+    const ref = canonicalLapRef(entry.lapRef);
+    const lap = lapLabel(entry);
+    return `${ref.driver}${lap ? ` ${lap}` : ""} · ${ref.sessionRef.year}`;
+  });
+  const hidden = parts.length - shown.length;
+  return shown.join(" vs ") + (hidden > 0 ? ` +${hidden}` : "");
+}
+
 export function seasonDashIndex(year, currentYear, allYears = []) {
   const years = [...new Set(allYears.map(Number).filter(Number.isFinite))].sort((a, b) => b - a);
   const anchor = Number(currentYear);

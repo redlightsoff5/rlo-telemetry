@@ -10,6 +10,7 @@
 import { $, el, mount, clear, fillSelect, debounce } from "./dom.js";
 import { api, getWithWake } from "./api.js";
 import { state, SESSION_LABELS, SESSION_ES, SESSION_SHORT, currentSections, labelFor, sessionKind, readUrl, writeUrl } from "./state.js";
+import { rememberComparison, recallComparison } from "./sessionMemory.js";
 import { comparisonAnchoredToSession } from "./telemetryState.js";
 import { errorState, emptyState, loadingState } from "./ui/states.js";
 import { openPanel } from "./ui/card.js";
@@ -51,6 +52,11 @@ const VIEWS = {
 };
 
 let activeCharts = [];
+/* Only the newest section render may mount. Section renders are async — a
+   dynamic import plus the view's own fetches — so without this a slow view
+   that was already on its way could paint itself over the view the user chose
+   afterwards, leaving the nav and the address bar describing something else. */
+let renderToken = 0;
 
 /** Views register their charts so a context switch can dispose of them. */
 export function trackChart(chart) {
@@ -61,6 +67,12 @@ export function trackChart(chart) {
 function disposeCharts() {
   activeCharts.forEach((chart) => { try { chart.destroy(); } catch { /* already gone */ } });
   activeCharts = [];
+}
+
+/* A section render in flight. The outgoing view stays on screen while it runs,
+   so this thin bar is the only thing that says the click was heard. */
+function setViewBusy(busy) {
+  nodes.nav.classList.toggle("is-busy", !!busy);
 }
 
 /* ---------------- Status line ---------------- */
@@ -135,7 +147,17 @@ function wireControls() {
     nodes.loadBtn.disabled = false;
   });
 
+  /* Choosing a session IS the request to open it. The button stays for the
+     keyboard path and for re-opening the same session after a failure. */
+  nodes.sessionSel.addEventListener("change", () => {
+    if (nodes.sessionSel.value) loadSession();
+  });
   nodes.loadBtn.addEventListener("click", () => loadSession());
+
+  /* Back and Forward move between places in the app rather than leaving it.
+     Nothing is re-fetched that the caches already hold, so a Back into a
+     session that is still loaded is a re-render, not a reload. */
+  window.addEventListener("popstate", () => { restoreFromUrl(); });
 
   nodes.switch.addEventListener("click", (event) => {
     const button = event.target.closest("button[data-context]");
@@ -144,7 +166,65 @@ function wireControls() {
 
   nodes.help.addEventListener("click", openHelp);
 
-  window.addEventListener("resize", debounce(() => resetTheme(), 300));
+  window.addEventListener("resize", debounce(() => {
+    resetTheme();
+    // The nav is a scrolling strip on narrow screens, so a rotation or a resize
+    // can leave the section you are in off the edge of it.
+    keepActiveNavVisible();
+  }, 300));
+}
+
+/**
+ * Put the app where the address bar says it is, after Back or Forward.
+ *
+ * Deliberately incremental: only the part that actually differs is rebuilt, so
+ * stepping back from Telemetría to Vueltas inside one session never reloads the
+ * session, and stepping back to a different session reuses everything both
+ * caches already hold.
+ */
+async function restoreFromUrl() {
+  const url = readUrl();
+  state.telemetryComparison = url.telemetryComparison;
+  state.energyLapRef = url.energyLapRef;
+  state.telemetryTab = url.telemetryTab;
+
+  if (url.context === "season") {
+    if (url.year && url.year !== state.year) {
+      nodes.seasonSel.value = url.year;
+      state.year = url.year;
+      await loadSchedule(url.year, url);
+    }
+    if (state.context !== "season" || url.section !== state.section) {
+      setContext("season", url.section, { push: false });
+    }
+    return;
+  }
+  if (!url.round || !url.session) return;
+  /* Coming back from the season context: the chips have to follow, or the app
+     is in the session context while the toggle still says Temporada. */
+  if (state.context !== "session") {
+    state.context = "session";
+    markContext();
+    nodes.nav.classList.add("with-context");
+    // The season context hid the header and re-opened the picker; put the
+    // session chrome back rather than leaving half of each on screen.
+    if (state.loaded) { renderContextHeader(); buildNav(); }
+  }
+  const sameSession = state.loaded && state.context === "session"
+    && state.year === url.year && state.round === url.round && state.session === url.session;
+  if (sameSession) {
+    if (url.section && url.section !== state.section) await navigate(url.section, { push: false });
+    return;
+  }
+  if (url.year && url.year !== Number(nodes.seasonSel.value)) {
+    nodes.seasonSel.value = url.year;
+    state.year = url.year;
+    await loadSchedule(url.year, url);
+  }
+  nodes.eventSel.value = String(url.round);
+  nodes.eventSel.dispatchEvent(new Event("change"));
+  nodes.sessionSel.value = url.session;
+  await loadSession(url.section, { push: false });
 }
 
 async function loadSchedule(year, url) {
@@ -176,13 +256,41 @@ async function loadSchedule(year, url) {
 }
 
 /* ---------------- Session loading ---------------- */
-async function loadSession(preferredSection) {
-  const year = Number(nodes.seasonSel.value);
-  const round = Number(nodes.eventSel.value);
-  const code = nodes.sessionSel.value;
+/** The session the picker is currently pointing at. */
+function pickedSession() {
+  return {
+    year: Number(nodes.seasonSel.value),
+    round: Number(nodes.eventSel.value),
+    code: nodes.sessionSel.value,
+  };
+}
+
+/** Which section to land on: the one asked for, else the one already open. */
+function sectionToOpen(preferredSection) {
+  const sections = currentSections();
+  return [preferredSection, state.section].find((item) => sections.includes(item)) || sections[0];
+}
+
+async function loadSession(preferredSection, { push = true } = {}) {
+  const { year, round, code } = pickedSession();
   if (!round || !code) return;
+
+  /* Re-selecting the session already on screen is not a load. Tearing the page
+     down to rebuild the identical thing is the single most expensive way to do
+     nothing, and it is what "Cargar" used to do every time. */
+  if (state.loaded && state.context === "session"
+      && state.year === year && state.round === round && state.session === code) {
+    nodes.picker.classList.add("hidden");
+    const target = sectionToOpen(preferredSection);
+    if (target !== state.section) await navigate(target, { push });
+    return;
+  }
+
+  /* Leaving a session parks its lap selection instead of destroying it, so
+     Q -> R -> Q comes back to the laps that were being compared. */
+  rememberComparison(state, state.telemetryComparison);
   if (!comparisonAnchoredToSession(state.telemetryComparison, { year, round, session: code })) {
-    state.telemetryComparison = null;
+    state.telemetryComparison = recallComparison(year, round, code);
   }
 
   state.year = year;
@@ -199,29 +307,24 @@ async function loadSession(preferredSection) {
   setStatus(null);
   renderContextHeader({ loading: true });
 
+  /* Two steps, both true. The old third step advanced on a 2.6 s timer whether
+     or not anything had happened, which is a progress bar that does not measure
+     progress. */
   const steps = loadingState([
-    "Descargando el timing de la sesión",
-    "Procesando vueltas y sectores",
+    "Cargando la sesión desde los servidores de F1",
     "Construyendo el análisis",
   ]);
   mount(nodes.view, steps);
-  const advance = setInterval(() => {
-    const next = (steps._i = (steps._i ?? 0) + 1);
-    steps.setStep(Math.min(next, 2));
-  }, 2600);
 
   try {
     const overview = await api.overview(state.base);
     state.meta = overview;
     state.loaded = true;
-    clearInterval(advance);
+    steps.setStep(1);
     renderContextHeader();
     buildNav();
-    const sections = currentSections();
-    const section = sections.includes(preferredSection) ? preferredSection : sections[0];
-    await navigate(section);
+    await navigate(sectionToOpen(preferredSection), { push });
   } catch (error) {
-    clearInterval(advance);
     state.loaded = false;
     nodes.nav.classList.add("hidden");
     renderContextHeader();
@@ -281,12 +384,23 @@ function buildNav() {
 }
 
 function keepActiveNavVisible() {
-  const active = nodes.nav.querySelector('[aria-selected="true"]');
-  if (!active || nodes.nav.scrollWidth <= nodes.nav.clientWidth) return;
-  requestAnimationFrame(() => active.scrollIntoView({
-    block: "nearest",
-    inline: "center",
-  }));
+  /* Deferred, then measured — buildNav calls this immediately after mounting the
+     buttons, when the strip has not been laid out and both widths still read 0,
+     so the old version's guard fired before there was anything to measure and
+     the section you were in stayed off the edge of the scroller.
+
+     A timeout rather than requestAnimationFrame: a tab that is not compositing
+     never runs animation frames, and the nav still has to be pointing at the
+     right section when that tab is brought back to the front. */
+  setTimeout(() => {
+    const active = nodes.nav.querySelector('[aria-selected="true"]');
+    if (!active || nodes.nav.scrollWidth <= nodes.nav.clientWidth) return;
+    /* Set the strip's own scroll rather than calling scrollIntoView, which also
+       scrolls every scrollable ancestor — including the page — to satisfy one
+       horizontal request. */
+    const centred = active.offsetLeft - (nodes.nav.clientWidth - active.offsetWidth) / 2;
+    nodes.nav.scrollLeft = Math.max(0, Math.round(centred));
+  }, 0);
 }
 
 function markNav() {
@@ -296,36 +410,66 @@ function markNav() {
   keepActiveNavVisible();
 }
 
-export async function navigate(section) {
+/**
+ * Open a section.
+ * @param {string} section
+ * @param {object} options
+ *   push  "auto" (default) adds a history entry only when the section really
+ *         changes; true always adds one — a session load is a new place even
+ *         when it keeps the section open; false never does, which is what a
+ *         Back/Forward restore needs so it does not re-push what it just left.
+ */
+export async function navigate(section, { push = "auto" } = {}) {
+  const changed = state.section !== section;
   state.section = section;
   markNav();
-  writeUrl();
+  writeUrl({ push: push === "auto" ? changed : push });
   await renderSection();
   window.scrollTo({ top: 0, behavior: "instant" in window ? "instant" : "auto" });
+  // Again once the view is really on screen: the strip is laid out for certain
+  // by now, which it is not at the moment the nav is first marked.
+  keepActiveNavVisible();
 }
 
 async function renderSection() {
-  disposeCharts();
+  const token = ++renderToken;
   const section = state.section;
   const loader = VIEWS[section];
   if (!loader) {
+    disposeCharts();
     mount(nodes.view, emptyState("Sección no disponible", "Elige otra sección en la navegación."));
     return;
   }
-  mount(nodes.view, el("div"));
+  setViewBusy(true);
   try {
+    // The module is fetched BEFORE anything is torn down, so a section the
+    // browser has already downloaded swaps in one frame instead of flashing an
+    // empty page first. Each view then shows its own "cargando…" step.
     const render = await loader();
-    await render(nodes.view, { navigate, trackChart });
+    if (token !== renderToken) return;
+    disposeCharts();
+    const host = el("div");
+    mount(nodes.view, host);
+    await render(host, { navigate, trackChart });
   } catch (error) {
+    if (token !== renderToken) return;
+    disposeCharts();
     mount(nodes.view, errorState(error.message, () => renderSection()));
+  } finally {
+    if (token === renderToken) setViewBusy(false);
   }
 }
 
-function setContext(context, preferredSection) {
-  state.context = context;
+/** Keep the Sesión / Temporada chips agreeing with where the app actually is. */
+function markContext() {
   for (const button of nodes.switch.children) {
-    button.setAttribute("aria-selected", String(button.dataset.context === context));
+    button.setAttribute("aria-selected", String(button.dataset.context === state.context));
   }
+}
+
+function setContext(context, preferredSection, { push = true } = {}) {
+  state.context = context;
+  markContext();
   disposeCharts();
   if (context === "season") {
     nodes.contextHeader.classList.add("hidden");
@@ -348,7 +492,7 @@ function setContext(context, preferredSection) {
       showWelcome();
     }
   }
-  writeUrl();
+  writeUrl({ push });
 }
 
 /* ---------------- Welcome ---------------- */

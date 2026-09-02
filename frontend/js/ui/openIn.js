@@ -13,14 +13,19 @@
 
 import { el, mount } from "../dom.js";
 import { state, writeUrl } from "../state.js";
-import { canonicalLapRef, canonicalTelemetryComparison } from "../telemetryState.js";
+import {
+  canonicalEventKey, canonicalLapRef, canonicalTelemetryComparison,
+} from "../telemetryState.js";
 import { sessionKey } from "../telemetryModel.js";
 
 /* The energy model transcribes one rule set. Offering the tool for another
    season would promise an analysis the backend correctly refuses to give. */
 const ENERGY_FIRST_YEAR = 2026;
 
-const HISTORICAL_PENDING = "Disponible al ampliar el análisis histórico";
+/* Car telemetry exists in the F1 feed from 2018. Braking, corner and dynamics
+   figures are all derived from it, so before that season there is nothing to
+   derive them from — an empty analysis, not a slow one. */
+const TELEMETRY_FIRST_YEAR = 2018;
 
 /**
  * Which tools can analyse this exact lap.
@@ -53,17 +58,54 @@ export function destinationsFor(lapRef, { currentSession, energyAvailable } = {}
       enabled: energy === null,
       reason: energy,
     },
-    // Braking, corner and dynamics analysis still read the session on screen
-    // rather than a LapRef. They honour a lap from THIS session; a historical
-    // one would silently become a current-session lap, so it is refused.
-    ...["driving", "corners", "dynamics"].map((id) => ({
-      id,
-      label: { driving: "Frenada", corners: "Curvas", dynamics: "Dinámica" }[id],
-      tab: TELEMETRY_TABS[id],
-      enabled: isCurrentSession,
-      reason: isCurrentSession ? null : HISTORICAL_PENDING,
-    })),
+    /* Braking, corner and dynamics analysis are tabs of the telemetry
+       workspace, and that workspace now feeds them from LapAnalysisService,
+       which resolves a LapRef from any season and analyses that exact lap.
+       Being from another season is therefore no longer a reason to refuse.
+       What remains is stated below, and what is NOT cheaply knowable here —
+       whether this particular lap has a usable brake channel, whether the
+       circuit published corner geometry that season — is deliberately left to
+       the tab, which reports it per series with the real reason. Guessing at it
+       from a LapRef would only produce a less precise refusal. */
+    ...["driving", "corners", "dynamics"].map((id) => {
+      const reason = analysisReason(ref, isCurrentSession ? null : currentSession);
+      return {
+        id,
+        label: { driving: "Frenada", corners: "Curvas", dynamics: "Dinámica" }[id],
+        tab: TELEMETRY_TABS[id],
+        enabled: reason === null,
+        reason,
+      };
+    }),
   ];
+}
+
+/**
+ * Why the analytical tabs could not honour this lap, or null.
+ *
+ * `currentSession` is passed only for a lap from somewhere else — a lap from
+ * the session on screen has nothing left to check.
+ */
+function analysisReason(ref, currentSession) {
+  const year = Number(ref.sessionRef.year);
+  if (year < TELEMETRY_FIRST_YEAR) {
+    return `No disponible · ${year} no publicó telemetría de coche`;
+  }
+  if (!currentSession) return null;
+  let anchor;
+  try {
+    anchor = canonicalEventKey(currentSession.eventKey);
+  } catch {
+    // No usable anchor means no evidence of a conflict, so nothing is refused.
+    return null;
+  }
+  /* One workspace, one circuit. Corner numbers mean the reference series'
+     geometry and the historical picker pins the event for that reason, so a lap
+     from a different circuit would be analysed against a track it never ran. */
+  if (ref.sessionRef.eventKey !== anchor) {
+    return `No disponible · el workspace está fijado a ${anchor}, no a ${ref.sessionRef.eventKey}`;
+  }
+  return null;
 }
 
 function energyReason(ref, energyAvailable) {

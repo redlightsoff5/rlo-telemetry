@@ -299,7 +299,11 @@ function ggBlock(compare, trackChart) {
         "Las vueltas seleccionadas no traen trayectoria utilizable, así que no se puede derivar la aceleración lateral."))));
   }
 
-  const ui = { drivers: withG.slice(0, 3).map((d) => d.driver) };
+  /* Selection is by STABLE SERIES ID. Keying it by driver abbreviation made
+     three Alonso laps from three seasons one entry: they filtered as a set,
+     drew under one name, and the chart could not be asked for just one of
+     them. The abbreviation is a label, not an identity. */
+  const ui = { series: withG.slice(0, 3).map((d) => d.id) };
 
   const card = chartCard({
     id: "gg-diagram",
@@ -314,7 +318,10 @@ function ggBlock(compare, trackChart) {
     },
     context: () => exportContext(),
     csv: () => shown().flatMap((d) => compare.distance.map((dist, i) => ({
+      serie_id: d.id,
       piloto: d.driver,
+      temporada: d.year ?? "",
+      vuelta: d.lap ?? "",
       distancia_m: dist,
       g_longitudinal: d.aLong[i],
       g_lateral: d.aLat[i],
@@ -329,14 +336,14 @@ function ggBlock(compare, trackChart) {
   if (withG.length > 1) {
     card.setControls([
       segmented({
-        label: "Pilotos",
+        label: "Vueltas",
         options: [
-          { value: "3", label: "Hasta 3" },
-          { value: "all", label: `Todos (${withG.length})` },
+          ...withG.slice(0, 3).map((d) => ({ value: d.id, label: seriesLabel(d), title: seriesLabel(d) })),
+          { value: "__all", label: `Todas (${withG.length})` },
         ],
-        value: "3",
+        value: "__all",
         onChange: (v) => {
-          ui.drivers = (v === "all" ? withG : withG.slice(0, 3)).map((d) => d.driver);
+          ui.series = v === "__all" ? withG.slice(0, 3).map((d) => d.id) : [v];
           chart.update(spec());
         },
       }),
@@ -344,7 +351,13 @@ function ggBlock(compare, trackChart) {
   }
 
   function shown() {
-    return withG.filter((d) => ui.drivers.includes(d.driver));
+    return withG.filter((d) => ui.series.includes(d.id));
+  }
+
+  /* Human-readable, and distinct once seasons are mixed: "ALO · 2025 · V8"
+     rather than three rows all called ALO. */
+  function seriesLabel(series) {
+    return series.fullLabel || series.label || series.driver;
   }
 
   function spec() {
@@ -357,7 +370,7 @@ function ggBlock(compare, trackChart) {
     card.setNote("Cada punto es un instante de la vuelta. La nube dibuja el sobre de lo que el coche llegó a hacer.");
     return ggSpec({
       series: list.map((d) => ({
-        id: d.driver, label: d.driver, color: d.color,
+        id: d.id, label: seriesLabel(d), color: d.color,
         x: d.aLat, y: d.aLong, speed: d.speed, distance: compare.distance,
       })),
       tooltip: ({ series: s, index }) => tipHtml(s.label, s.color, [

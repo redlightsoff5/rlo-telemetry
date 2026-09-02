@@ -38,7 +38,7 @@ from metrics import (
     LIFT_AND_COAST,
     corner_braking,
     derived_accelerations,
-    driving_state,
+    driving_state_bases,
     estimate_lift_and_coast,
     lap_context,
     telemetry_quality,
@@ -121,7 +121,11 @@ class LapAnalysisService(ComparisonService):
                 continue
 
             entry["availability"] = _availability(telemetry)
-            entry["drivingState"] = _driving_state_for(telemetry)
+            bases = _driving_state_for(telemetry)
+            # Time stays the top-level reading, which is what every existing
+            # consumer means by "drivingState"; distance travels beside it.
+            entry["drivingState"] = bases["time"] if bases else None
+            entry["drivingStateBases"] = bases
             entry["liftCoast"] = _lift_coast_for(telemetry, reference_corners, entry["lapContext"])
             entry["braking"] = _braking_for(telemetry, reference_corners)
             distance = pd.to_numeric(telemetry["Distance"], errors="coerce").to_numpy(dtype=float)
@@ -189,8 +193,9 @@ class LapAnalysisService(ComparisonService):
 
 
 def _driving_state_for(telemetry):
+    """Both weightings, so the tab can offer the choice without another lap."""
     try:
-        return driving_state(telemetry, basis="time")
+        return driving_state_bases(telemetry)
     except Exception:  # noqa: BLE001
         return None
 

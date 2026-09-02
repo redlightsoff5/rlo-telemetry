@@ -206,9 +206,18 @@
   margin: var(--s-2) 0 var(--s-3);
   border-bottom: 1px solid var(--border);
 }
+.telemetry-view .telemetry-head .telemetry-title {
+  flex: 0 1 auto; min-width: 0; padding-bottom: var(--s-2);
+}
 .telemetry-view .telemetry-head h2 {
-  font-size: var(--fs-md); font-weight: 680; flex: 0 0 auto;
-  padding-bottom: var(--s-2); cursor: help;
+  font-size: var(--fs-md); font-weight: 680; cursor: help;
+}
+/* What is being analysed. One line, secondary weight: it orients, and it is
+   never mistaken for something you can click. */
+.telemetry-view .analysis-subject {
+  font-family: var(--font-mono); font-size: var(--fs-xs); color: var(--text-2);
+  letter-spacing: 0.01em; white-space: nowrap;
+  overflow: hidden; text-overflow: ellipsis; max-width: 100%;
 }
 .telemetry-view .telemetry-head .subtabs { margin: 0 0 -1px; flex: 1 1 auto; }
 
@@ -236,7 +245,10 @@
 /* Narrow screens scroll anyway, so let the header wrap rather than squeeze. */
 @media (max-width: 760px) {
   .telemetry-view .telemetry-head { flex-wrap: wrap; gap: var(--s-2); }
+  .telemetry-view .telemetry-head .telemetry-title { padding-bottom: 0; }
   .telemetry-view .telemetry-head h2 { padding-bottom: 0; }
+  /* On a phone the subject is worth more than one line of nowrap ellipsis. */
+  .telemetry-view .analysis-subject { white-space: normal; }
   .telemetry-view .telemetry-head .subtabs { flex-basis: 100%; }
 }
 

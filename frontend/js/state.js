@@ -143,7 +143,17 @@ export function deserializeLapRef(value) {
   try { return canonicalLapRef(JSON.parse(value)); } catch { return null; }
 }
 
-export function writeUrl() {
+/**
+ * Describe what is on screen in the address bar.
+ *
+ * @param {object} options
+ *   push  true writes a new history entry, so Back returns to the previous
+ *         place. Reserved for the things that ARE places — a section, a
+ *         session, a context. Everything else (a lap picked, a tab, a range)
+ *         refines the current place and replaces, or Back would walk through
+ *         every control the user touched instead of where they have been.
+ */
+export function writeUrl({ push = false } = {}) {
   const params = new URLSearchParams();
   params.set("c", state.context);
   if (state.context === "session") {
@@ -160,5 +170,7 @@ export function writeUrl() {
   if (energyLap) params.set("el", energyLap);
   if (state.telemetryTab) params.set("tt", state.telemetryTab);
   const next = `#${params.toString()}`;
-  if (location.hash !== next) history.replaceState(null, "", next);
+  if (location.hash === next) return;
+  if (push) history.pushState(null, "", next);
+  else history.replaceState(null, "", next);
 }

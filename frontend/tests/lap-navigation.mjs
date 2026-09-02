@@ -130,17 +130,68 @@ for (const id of ["telemetry", "energy", "driving", "corners", "dynamics"]) {
   assert.equal(current[id].reason, null);
 }
 
-// A historical lap: telemetry takes it, the session-bound tools say why not.
+/* A historical lap at the SAME circuit. The analytical tabs are fed by
+   LapAnalysisService, which resolves any season's LapRef, so being historical
+   is no longer a reason to refuse — and the old "disponible al ampliar el
+   análisis histórico" text must not come back. */
 const HIST = { year: 2024, eventKey: "silverstone", round: 12, session: "Q" };
 const historical = byId(openIn.destinationsFor(lapRef("ALO", 18, HIST), { currentSession: SESSION }));
 assert.equal(historical.telemetry.enabled, true, "telemetry is cross-season");
 for (const id of ["driving", "corners", "dynamics"]) {
-  assert.equal(historical[id].enabled, false, `${id} cannot honour a historical lap yet`);
-  assert.match(historical[id].reason, /histórico/);
+  assert.equal(historical[id].enabled, true, `${id} honours a historical lap at this circuit`);
+  assert.equal(historical[id].reason, null);
 }
+assert.doesNotMatch(await read("../js/ui/openIn.js"), /Disponible al ampliar/,
+  "the stale historical gate is gone, not merely bypassed");
 // Energy refuses a season its model does not transcribe, and says which.
 assert.equal(historical.energy.enabled, false);
 assert.match(historical.energy.reason, /2024/);
+
+/* The gate that DOES survive is the circuit. One workspace analyses one track,
+   so a lap from somewhere else is refused with the anchor named — never
+   silently re-pointed at the circuit on screen. */
+const ELSEWHERE = { year: 2025, eventKey: "monza", round: 16, session: "Q" };
+const foreign = byId(openIn.destinationsFor(lapRef("ALO", 12, ELSEWHERE), { currentSession: SESSION }));
+for (const id of ["driving", "corners", "dynamics"]) {
+  assert.equal(foreign[id].enabled, false, `${id} cannot analyse a lap from another circuit`);
+  assert.match(foreign[id].reason, /silverstone/);
+  assert.match(foreign[id].reason, /monza/);
+}
+
+// And the season before car telemetry existed, which no analysis can derive.
+const PRE_TELEMETRY = { year: 2017, eventKey: "silverstone", round: 10, session: "Q" };
+const ancient = byId(openIn.destinationsFor(lapRef("ALO", 20, PRE_TELEMETRY), { currentSession: SESSION }));
+for (const id of ["driving", "corners", "dynamics"]) {
+  assert.equal(ancient[id].enabled, false, `${id} has no telemetry to read in 2017`);
+  assert.match(ancient[id].reason, /2017/);
+}
+
+/* Every enabled analytical destination lands on a telemetry tab that exists.
+   Naming a tab the workspace does not have would open the workspace on its
+   default tab and look like the lap had been ignored. */
+const WORKSPACE_TABS = new Set(["compare", "driving", "dynamics"]);
+for (const id of ["driving", "corners", "dynamics"]) {
+  assert.ok(WORKSPACE_TABS.has(historical[id].tab), `${id} names a real workspace tab`);
+  assert.ok(WORKSPACE_TABS.has(current[id].tab));
+}
+
+/* Opening a historical lap in an analytical tab must carry THAT lap. This is
+   the direct historical Open-in workflow: no comparison is built first. */
+for (const [id, expectedTab] of [["driving", "dynamics"], ["corners", "dynamics"], ["dynamics", "dynamics"]]) {
+  stubState.state.telemetryComparison = null;
+  stubState.state.telemetryTab = null;
+  navigated.length = 0;
+  openIn.openInAnalysisTab(id, lapRef("ALO", 18, HIST), navigate);
+  assert.deepEqual(navigated, ["telemetry"], `${id} navigates to the telemetry workspace`);
+  assert.equal(stubState.state.telemetryTab, expectedTab, `${id} asks for the ${expectedTab} tab`);
+  const opened = stubState.state.telemetryComparison;
+  assert.equal(opened.reference.sessionRef.year, 2024, `${id} keeps the historical season`);
+  assert.equal(opened.reference.sessionRef.eventKey, "silverstone");
+  assert.equal(opened.reference.driver, "ALO");
+  assert.equal(opened.reference.lapNumber, 18, `${id} keeps the exact lap`);
+  assert.equal(opened.reference.selectionRule, "manual", `${id} does not relax the rule to fastest`);
+  assert.equal(opened.comparisons.length, 0, `${id} builds no comparison of its own`);
+}
 
 // A driver the cheap roster marked unusable is offered as unavailable, not hidden.
 const roster = (driver) => (driver === "HAM"
