@@ -153,16 +153,30 @@ assert.equal(sameSession.channelAvailability.speed.availableCount, 2);
    would advertise a lap the analysis never used. */
 for (const adaptedPayload of [adapted.data, sameSession]) {
   for (const series of adaptedPayload.drivers) {
-    const key = model.sourceKey({ sessionRef: series.source.sessionRef, driver: series.driver });
-    assert.equal(`${key}:${series.lap}`, series.id);
+    const prefix = model.seriesPrefix({ sessionRef: series.source.sessionRef, driver: series.driver });
+    assert.equal(`${prefix}:${series.lap}`, series.id);
   }
 }
 // And a resolved lap that differs from the catalogue prediction still keys home.
 const drifted = { ...sameSession.drivers[0], lap: 5, id: "2026:silverstone:r9:Q:ALO:5" };
 assert.equal(
-  `${model.sourceKey({ sessionRef: drifted.source.sessionRef, driver: drifted.driver })}:${drifted.lap}`,
+  `${model.seriesPrefix({ sessionRef: drifted.source.sessionRef, driver: drifted.driver })}:${drifted.lap}`,
   drifted.id,
 );
+/* The SELECTION key is a different thing and deliberately carries more: two
+   laps of one driver are two selections, and keying them both on "ALO" is what
+   used to make the second silently replace the first. */
+const slot = (rule, lapNumber) => model.sourceKey({
+  sessionRef: drifted.source.sessionRef, driver: "ALO", selectionRule: rule, lapNumber,
+});
+assert.notEqual(slot("manual", 5), slot("manual", 8));
+assert.equal(slot("manual", 5), "2026:silverstone:r9:Q:ALO:manual:5");
+assert.equal(slot("fastest"), "2026:silverstone:r9:Q:ALO:fastest");
+// The stable series ID it resolves to is unchanged in shape, which is what the
+// backend, focus/hide, the corner table and the G-G chart all key on.
+assert.equal(model.resolvedSeriesId({
+  sessionRef: drifted.source.sessionRef, driver: "ALO", selectionRule: "manual", lapNumber: 8,
+}, 8), "2026:silverstone:r9:Q:ALO:8");
 
 /* ---- export contract: full identity, and absent channels stay absent ---- */
 const csv = model.telemetryCsv(adapted.data);

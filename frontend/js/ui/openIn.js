@@ -16,7 +16,7 @@ import { state, writeUrl } from "../state.js";
 import {
   canonicalEventKey, canonicalLapRef, canonicalTelemetryComparison,
 } from "../telemetryState.js";
-import { sessionKey } from "../telemetryModel.js";
+import { sessionKey, sourceKey } from "../telemetryModel.js";
 
 /* The energy model transcribes one rule set. Offering the tool for another
    season would promise an analysis the backend correctly refuses to give. */
@@ -143,9 +143,12 @@ export function addToComparison(lapRef, navigate) {
   const current = state.telemetryComparison;
   if (!current) return openInTelemetry(ref, navigate);
 
-  const identity = (item) => `${sessionKey(item.sessionRef)}:${item.driver}`;
+  /* Two selections are the same selection only when they are the same LAP.
+     Keying this on session + driver refused ALO's lap 8 because ALO's lap 5 was
+     already there, which is precisely the comparison a qualifying session is
+     for. Only a true duplicate is refused. */
   const existing = [current.reference, ...(current.comparisons || [])];
-  if (existing.some((item) => identity(item) === identity(ref))) return false;
+  if (existing.some((item) => sourceKey(item) === sourceKey(ref))) return false;
 
   state.telemetryComparison = canonicalTelemetryComparison({
     // The reference is deliberately untouched: adding a second lap must not
@@ -183,9 +186,8 @@ export function openInAnalysisTab(id, lapRef, navigate) {
   // Keep an existing comparison if this lap is already part of it; otherwise
   // the tab would open against a selection the user did not choose.
   const current = state.telemetryComparison;
-  const identity = (item) => `${sessionKey(item.sessionRef)}:${item.driver}`;
   const alreadySelected = current
-    && [current.reference, ...(current.comparisons || [])].some((i) => identity(i) === identity(ref));
+    && [current.reference, ...(current.comparisons || [])].some((i) => sourceKey(i) === sourceKey(ref));
   if (!alreadySelected) {
     state.telemetryComparison = canonicalTelemetryComparison({ reference: ref, comparisons: [] });
   }

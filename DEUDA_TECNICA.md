@@ -228,7 +228,7 @@ habría tocado casi todas las vistas sin ninguna prueba que lo respaldara.
 
 ---
 
-## TD-07 · Dos vueltas del mismo piloto en la misma sesión colisionan
+## TD-07 · Dos vueltas del mismo piloto en la misma sesión colisionan — CERRADA
 
 **Observado.** Seleccionar `ALO · Q · V8` y `ALO · Q · V5` en el workspace de
 telemetría produce **una sola serie**, no dos. La segunda sustituye a la
@@ -266,3 +266,31 @@ Traza de Carrera habría mezclado dos cosas que fallan de maneras distintas.
 
 **No tocado a propósito** en la iteración del 2026-09-02: el encargo era la
 Traza de Carrera, y esto es un defecto del modelo de selección de telemetría.
+
+**CERRADA el 2026-09-02.** La causa era exactamente la descrita: `sourceKey` era
+`sesión + piloto`. Se separó en dos identidades que antes eran una sola:
+
+* `seriesPrefix` — `año:evento:rN:sesión:piloto`, la mitad de la identidad de
+  SERIE que ya está decidida antes de saber la vuelta. `resolvedSeriesId` se
+  sigue componiendo de esto más la vuelta, así que el ID estable que usan el
+  backend, foco/ocultar, la tabla de curvas, el G-G y el sujeto del mapa **no
+  cambió ni un byte**.
+* `sourceKey` — la identidad de la SELECCIÓN, que ahora incluye la regla y, si
+  es manual, el número de vuelta. `ALO:manual:5` y `ALO:manual:8` son dos
+  selecciones; `ALO:fastest` es una, resuelva donde resuelva.
+
+Cambiar de vuelta deja de ser una edición de una serie y pasa a ser otra serie:
+`rekeySource` mueve todo lo que colgaba de la clave vieja y rechaza el cambio si
+chocaría con una selección ya en pantalla. La parrilla de vueltas AÑADE en vez
+de sobrescribir el único hueco del piloto, y `addToComparison` deduplica por
+vuelta exacta en lugar de por piloto.
+
+Los adaptadores de la ruta rápida de misma sesión (`lapcompare`, `dominance`,
+`liftcoast`) devuelven arrays indexados por abreviatura, que deja de ser única
+con dos vueltas de un piloto; se emparejan ahora por piloto Y vuelta, cayendo a
+sólo piloto únicamente cuando ese piloto aportó una sola selección. La ruta
+rápida se conservó: los endpoints ya devolvían las dos entradas, el colapso
+estaba sólo en el cliente.
+
+Dos vueltas de un piloto siguen costando **una sola carga de sesión**, igual que
+dos pilotos distintos.

@@ -19,16 +19,64 @@ export function sessionKey(value) {
   return `${ref.year}:${ref.eventKey}:r${ref.round ?? "?"}:${ref.session}`;
 }
 
-export function sourceKey(value) {
+/**
+ * Who, in which session — the part of a series identity that is settled before
+ * a lap is resolved. The backend builds its stable series IDs from exactly this
+ * plus the lap, so this is the half that has to stay byte-identical.
+ */
+export function seriesPrefix(value) {
   const ref = canonicalLapRef(value);
   return `${sessionKey(ref.sessionRef)}:${ref.driver}`;
+}
+
+/**
+ * The identity of a SELECTION, which is not the same thing as the identity of a
+ * driver.
+ *
+ * This used to be session + driver, on the reasoning that one driver cannot
+ * appear twice in one session. True of drivers; false of laps. Asking for
+ * ALO's lap 5 and ALO's lap 8 is two questions, and keying both on "ALO" made
+ * the second silently replace the first — no error, no warning, and the subject
+ * of the analysis quietly became whichever was chosen last.
+ *
+ * So the key is the LapRef: who, where, and WHICH lap of theirs. A rule that
+ * has not resolved yet is identified by the rule, because "ALO's fastest" is
+ * one question however it turns out.
+ */
+export function sourceKey(value) {
+  const ref = canonicalLapRef(value);
+  return ref.selectionRule === "manual"
+    ? `${seriesPrefix(ref)}:manual:${ref.lapNumber}`
+    : `${seriesPrefix(ref)}:${ref.selectionRule}`;
 }
 
 export function resolvedSeriesId(value, lapNumber) {
   const lapRef = canonicalLapRef(value);
   const lap = Number(lapNumber);
   if (!Number.isInteger(lap) || lap <= 0) throw new TypeError("resolved lapNumber must be a positive integer");
-  return `${sourceKey(lapRef)}:${lap}`;
+  return `${seriesPrefix(lapRef)}:${lap}`;
+}
+
+/**
+ * Pair a payload entry back to the selection that asked for it.
+ *
+ * The legacy same-session endpoints key their arrays by driver abbreviation,
+ * which stops being unique the moment one driver contributes two laps. Driver
+ * AND lap is unique inside a session, so that is tried first; the driver alone
+ * is only trusted when that driver contributed exactly one selection, and an
+ * ambiguous match returns nothing rather than the wrong one.
+ */
+export function selectionMatcher(selections) {
+  const exact = new Map();
+  const byDriver = new Map();
+  for (const selection of selections || []) {
+    const driver = selection?.lapRef?.driver;
+    if (!driver) continue;
+    const lap = Number(selection.lap?.lap ?? selection.lapRef?.lapNumber);
+    if (Number.isInteger(lap)) exact.set(`${driver}:${lap}`, selection);
+    byDriver.set(driver, byDriver.has(driver) ? null : selection);
+  }
+  return (driver, lap) => exact.get(`${driver}:${Number(lap)}`) || byDriver.get(driver) || null;
 }
 
 export function lapForRule(driver, selectionRule = "fastest", manualLap = null) {
@@ -207,10 +255,10 @@ function styleSeries(series, currentYear, allYears, currentSession) {
 export function adaptSameSessionPayload(payload, {
   sessionRef, event, selections, currentYear = sessionRef.year,
 }) {
-  const selectedByDriver = new Map(selections.map((selection) => [selection.lapRef.driver, selection]));
+  const matchSelection = selectionMatcher(selections);
   const years = [sessionRef.year];
   const series = (payload.drivers || []).map((driver) => {
-    const selection = selectedByDriver.get(driver.driver);
+    const selection = matchSelection(driver.driver, driver.lap);
     const lapRef = selection?.lapRef || lapRefFor({ sessionRef, driver: driver.driver }, "manual", driver.lap);
     const source = {
       sessionRef: { ...sessionRef, event },
@@ -248,7 +296,9 @@ export function adaptSameSessionPayload(payload, {
     schemaVersion: "2.0-workspace",
     reference: reference?.id || null,
     referenceSeriesId: reference?.id || null,
-    referenceLabel: reference?.label || null,
+    // The long form, with the lap: "menos ALO · 2026" names both series when
+    // the comparison is two laps of one driver.
+    referenceLabel: reference?.fullLabel || reference?.label || null,
     drivers: series,
     series,
     compatibility: { status: "normal", compatible: true, eventKey: sessionRef.eventKey, warnings: [] },
@@ -257,13 +307,25 @@ export function adaptSameSessionPayload(payload, {
   };
 }
 
+/** Driver AND lap, because one driver can contribute two of both of these. */
+function seriesMatcher(data) {
+  const exact = new Map();
+  const byDriver = new Map();
+  for (const series of data.drivers || []) {
+    const lap = Number(series.lap);
+    if (Number.isInteger(lap)) exact.set(`${series.driver}:${lap}`, series);
+    byDriver.set(series.driver, byDriver.has(series.driver) ? null : series);
+  }
+  return (driver, lap) => exact.get(`${driver}:${Number(lap)}`) || byDriver.get(driver) || null;
+}
+
 export function adaptSameSessionDominance(payload, data) {
   if (!payload) return null;
-  const byDriver = new Map(data.drivers.map((series) => [series.driver, series]));
+  const match = seriesMatcher(data);
   return {
     ...payload,
     drivers: (payload.drivers || []).map((driver) => {
-      const series = byDriver.get(driver.driver);
+      const series = match(driver.driver, driver.lap);
       return series ? { ...driver, ...series } : driver;
     }),
   };
@@ -271,11 +333,11 @@ export function adaptSameSessionDominance(payload, data) {
 
 export function adaptSameSessionLift(payload, data) {
   if (!payload) return null;
-  const byDriver = new Map(data.drivers.map((series) => [series.driver, series]));
+  const match = seriesMatcher(data);
   return {
     ...payload,
     drivers: (payload.drivers || []).map((driver) => {
-      const series = byDriver.get(driver.driver);
+      const series = match(driver.driver, driver.lap);
       return series ? { ...driver, id: series.id, label: series.label } : driver;
     }),
   };
@@ -287,7 +349,10 @@ export function adaptCrossSessionPayload(payload, { currentYear, currentSession 
   const data = {
     ...payload,
     reference: payload.referenceSeriesId,
-    referenceLabel: series.find((item) => item.id === payload.referenceSeriesId)?.label || payload.referenceSeriesId,
+    referenceLabel: (() => {
+      const found = series.find((item) => item.id === payload.referenceSeriesId);
+      return found?.fullLabel || found?.label || payload.referenceSeriesId;
+    })(),
     drivers: series,
     series,
     comparative: payload.comparative || { available: series.length > 1, seriesCount: series.length },

@@ -166,13 +166,27 @@ export async function buildTelemetryController({
     selectorSlot, comparePane, tabPane);
 
   const explorer = lapExplorerCard(catalogue, {
-    isSelected: (abbr) => activeKeys().includes(currentKeys.get(abbr)),
+    // A driver can now hold several laps at once, so "is this driver on
+    // screen?" is a question about any of their series, not about one slot.
+    isSelected: (abbr) => keysForDriver(abbr).some((key) => activeKeys().includes(key)),
     referenceOf: () => sources.get(sel.referenceKey)?.driver,
-    lapOf: (abbr) => selectedLap(currentKeys.get(abbr))?.lap,
+    lapOf: (abbr) => {
+      const active = keysForDriver(abbr).filter((key) => activeKeys().includes(key));
+      return selectedLap(active[0] || currentKeys.get(abbr))?.lap;
+    },
     assign: (abbr, lapNumber, { asReference = false } = {}) => {
-      const key = currentKeys.get(abbr);
-      sel.lapMode.set(key, "manual");
-      sel.manualLap.set(key, lapNumber);
+      /* Picking a lap out of the grid ADDS that lap. It used to overwrite the
+         driver's single slot, which is what made choosing ALO's lap 5 and then
+         ALO's lap 8 leave one series instead of two. */
+      const source = sources.get(currentKeys.get(abbr));
+      if (!source) return;
+      const lapRef = lapRefFor(source, "manual", lapNumber);
+      const key = sourceKey(lapRef);
+      if (!sources.has(key)) {
+        sources.set(key, { ...source, key, origin: source.origin });
+        sel.lapMode.set(key, "manual");
+        sel.manualLap.set(key, lapNumber);
+      }
       addKey(key, { asReference });
     },
   });
@@ -361,6 +375,13 @@ export async function buildTelemetryController({
     }
   }
 
+  /** Every source currently standing for this driver, in selection order. */
+  function keysForDriver(abbr) {
+    return [...sources.entries()]
+      .filter(([, source]) => source.driver === abbr && source.origin === "current")
+      .map(([key]) => key);
+  }
+
   function activeKeys() {
     return [sel.referenceKey, ...sel.compareKeys.filter((key) => key !== sel.referenceKey)]
       .filter((key, index, list) => sources.has(key) && list.indexOf(key) === index)
@@ -384,9 +405,15 @@ export async function buildTelemetryController({
   function recordResolvedLaps(data) {
     for (const series of data.drivers || []) {
       const ref = series.source?.sessionRef;
-      if (!ref || !Number.isInteger(Number(series.lap))) continue;
+      const rule = series.selectionRule || "fastest";
+      // A manual lap is already the lap that was asked for; only a rule the
+      // server resolves can come back as a different lap than the client
+      // predicted. (session, driver, rule) is unique for those.
+      if (!ref || rule === "manual" || !Number.isInteger(Number(series.lap))) continue;
       try {
-        resolvedLaps.set(sourceKey({ sessionRef: ref, driver: series.driver }), Number(series.lap));
+        resolvedLaps.set(
+          sourceKey({ sessionRef: ref, driver: series.driver, selectionRule: rule }),
+          Number(series.lap));
       } catch { /* a series we cannot key is simply not corrected */ }
     }
   }
@@ -406,6 +433,50 @@ export async function buildTelemetryController({
     });
   }
 
+  /**
+   * Move a source to a new LapRef.
+   *
+   * The source key IS the LapRef, so choosing a different lap is not an edit to
+   * a source — it is a different source. Everything held against the old key
+   * moves with it, and the selection keeps its place in the order so the
+   * reference does not jump when a lap is changed.
+   *
+   * Returns false when the destination already exists: two selections of the
+   * exact same lap are one selection, and silently merging them would drop a
+   * row the user is looking at.
+   */
+  function rekeySource(oldKey, nextRef) {
+    const nextKey = sourceKey(nextRef);
+    if (nextKey === oldKey) return true;
+    if (sources.has(nextKey) && activeKeys().includes(nextKey)) return false;
+    const source = sources.get(oldKey);
+    if (!source) return false;
+    sources.set(nextKey, { ...source, key: nextKey });
+    sel.lapMode.set(nextKey, nextRef.selectionRule);
+    if (nextRef.selectionRule === "manual") sel.manualLap.set(nextKey, nextRef.lapNumber);
+    else sel.manualLap.delete(nextKey);
+    if (sel.referenceKey === oldKey) sel.referenceKey = nextKey;
+    sel.compareKeys = sel.compareKeys.map((key) => (key === oldKey ? nextKey : key));
+    // The driver's default slot keeps pointing at whatever is selected for it,
+    // so the lap explorer and the driver picker stay in step.
+    for (const [abbr, key] of currentKeys) if (key === oldKey) currentKeys.set(abbr, nextKey);
+    if (oldKey !== nextKey) {
+      sources.delete(oldKey);
+      sel.lapMode.delete(oldKey);
+      sel.manualLap.delete(oldKey);
+      resolvedLaps.delete(oldKey);
+    }
+    return true;
+  }
+
+  /** The LapRef a source currently stands for. */
+  function refOf(key) {
+    const source = sources.get(key);
+    if (!source) return null;
+    const rule = sel.lapMode.get(key) || "fastest";
+    return lapRefFor(source, rule, rule === "manual" ? sel.manualLap.get(key) : null);
+  }
+
   function addKey(key, { asReference = false } = {}) {
     if (!sources.has(key)) return;
     if (asReference) setReference(key);
@@ -420,7 +491,15 @@ export async function buildTelemetryController({
     if (key === sel.referenceKey) return;
     sel.compareKeys = sel.compareKeys.filter((item) => item !== key);
     const source = sources.get(key);
-    if (source?.origin === "historical") sources.delete(key);
+    // The driver's own slot in the picker survives; an extra lap of theirs, or
+    // a historical one, was created by being selected and goes with it.
+    const isDefaultSlot = source && currentKeys.get(source.driver) === key;
+    if (source && !isDefaultSlot) {
+      sources.delete(key);
+      sel.lapMode.delete(key);
+      sel.manualLap.delete(key);
+      resolvedLaps.delete(key);
+    }
     rebuild();
   }
 
@@ -481,6 +560,8 @@ export async function buildTelemetryController({
     const historyHost = el("div.historical-host");
     let excluded = [];
     let busy = false;
+    // A one-shot line for a refusal the user just caused, cleared once shown.
+    let notice = null;
 
     const groups = groupByTeam(catalogue.drivers).map((group) => ({
       ...group,
@@ -549,9 +630,10 @@ export async function buildTelemetryController({
       referenceSelect.value = sel.referenceKey;
       comparePicker.setSelected(sel.compareKeys.filter((key) => sources.get(key)?.origin === "current"));
       card.setMeta([`${selections.length} de ${MAX_TELEMETRY_SERIES} vueltas`, `${new Set(selections.map((item) => item.source.sessionRef.year)).size} temporadas`]);
-      card.setNote(excluded.length
+      card.setNote(notice || (excluded.length
         ? `${excluded.length} vuelta(s) sin telemetría utilizable. La referencia conserva el cero del delta.`
-        : null);
+        : null));
+      notice = null;
       mount(picks, selections.map((item, index) => lapPick(item, index === 0)));
       historyButton.disabled = busy || selections.length >= MAX_TELEMETRY_SERIES;
     }
@@ -563,23 +645,40 @@ export async function buildTelemetryController({
         "aria-label": `Regla de vuelta de ${labelForSource(source)}`,
         onchange: (event) => {
           const next = event.target.value;
-          sel.lapMode.set(item.key, next);
-          resolvedLaps.delete(item.key);
-          if (next === "manual" && !sel.manualLap.has(item.key)) {
-            sel.manualLap.set(item.key, lapForRule(source.driverData, "fastest")?.lap);
+          const lap = next === "manual"
+            ? (sel.manualLap.get(item.key) ?? lapForRule(source.driverData, "fastest")?.lap)
+            : null;
+          let nextRef = null;
+          try { nextRef = lapRefFor(source, next, lap); } catch { nextRef = null; }
+          if (!nextRef || !rekeySource(item.key, nextRef)) {
+            event.target.value = item.rule;
+            selector.setNote("Esa vuelta exacta ya está en la comparación.");
+            return;
           }
           rebuild();
         },
       }, LAP_MODES.map((rule) => el("option", { value: rule.value, selected: rule.value === mode }, rule.label)));
       const manual = mode === "manual" ? el("select", {
         "aria-label": `Vuelta manual de ${labelForSource(source)}`,
-        onchange: (event) => { sel.manualLap.set(item.key, Number(event.target.value)); rebuild(); },
+        onchange: (event) => {
+          const lap = Number(event.target.value);
+          let nextRef = null;
+          try { nextRef = lapRefFor(source, "manual", lap); } catch { nextRef = null; }
+          if (!nextRef || !rekeySource(item.key, nextRef)) {
+            event.target.value = item.lap?.lap ?? "";
+            selector.setNote("Esa vuelta exacta ya está en la comparación.");
+            return;
+          }
+          rebuild();
+        },
       }, source.driverData.laps.filter((lap) => isNum(lap.seconds)).map((lap) => el("option", {
         value: lap.lap, selected: lap.lap === item.lap?.lap,
       }, `V${lap.lap} · ${lapTime(lap.seconds)}${lap.compound ? ` · ${compoundShort(lap.compound)}` : ""}${lap.clean ? "" : " · excluida"}`))) : null;
       return el("div.lap-pick.series-pick", { class: isReference ? "is-reference" : "", dataset: { series: item.seriesId || item.key } },
         el("span.bar", { style: { background: readable(source.driverData.color) } }),
-        el("span.who", {}, labelForSource(source)),
+        // With two laps of one driver on screen, "ALO · 2026" names both. The
+        // lap is part of the identity here, so it is part of the label.
+        el("span.who", {}, labelForSource(source, item.lap)),
         isReference ? el("span.ref-tag", {}, "REF") : el("button.tool-btn.make-ref", {
           type: "button", onclick: () => setReference(item.key), title: "Usar como referencia",
         }, "Hacer ref"),
@@ -611,6 +710,7 @@ export async function buildTelemetryController({
       render,
       setExcluded(value) { excluded = value || []; render(); },
       setBusy(value) { busy = value; render(); },
+      setNote(value) { notice = value; render(); },
     };
   }
 

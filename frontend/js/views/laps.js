@@ -295,13 +295,18 @@ function idealLapCard(ideal, navigate, energyAvailable, select, drivers) {
           });
           return el("td", {}, el("button.sector-source", {
             type: "button",
-            title: `${row.driver} · V${sector.lap} — abrir la vuelta de la que salió este ${sector.sector}`,
-            "aria-label": `Abrir ${lapLabel(lapRef)} en Telemetría`,
+            title: `${row.driver} · V${sector.lap} — la vuelta de la que salió este ${sector.sector}. `
+              + "Se añade a la comparación, así que se puede poner al lado de su mejor vuelta.",
+            "aria-label": `Añadir ${lapLabel(lapRef)} a la comparación`,
             onclick: () => {
               // Selecting first keeps the page coherent if the user stays.
               const lap = driver && (driver.laps || []).find((l) => l.lap === sector.lap);
               if (driver && lap) select(driver, lap);
-              openInTelemetry(lapRef, navigate);
+              /* ADDS rather than replaces. The question the ideal lap raises is
+                 "where did this sector come from, and how does that lap differ
+                 from his best one" — which needs both laps on screen, and used
+                 to be impossible because they were the same driver. */
+              addToComparison(lapRef, navigate);
             },
           }, `V${sector.lap}`));
         };

@@ -106,10 +106,24 @@ assert.deepEqual(
   stubState.state.telemetryComparison.comparisons.map((c) => `${c.driver}:${c.lapNumber}`),
   ["NOR:2", "VER:15"]);
 
-// The same driver from the same session is not added twice.
-const before = stubState.state.telemetryComparison.comparisons.length;
-assert.equal(openIn.addToComparison(lapRef("NOR", 7), navigate), false);
-assert.equal(stubState.state.telemetryComparison.comparisons.length, before);
+/* A second lap of a driver already present is a second SELECTION, not a
+   duplicate. Refusing it — which is what keying identity on session + driver
+   did — blocked the comparison a qualifying session exists for. */
+const beforeSecondLap = stubState.state.telemetryComparison.comparisons.length;
+assert.notEqual(openIn.addToComparison(lapRef("NOR", 7), navigate), false,
+  "NOR's lap 7 is not NOR's lap 2");
+assert.equal(stubState.state.telemetryComparison.comparisons.length, beforeSecondLap + 1);
+assert.deepEqual(
+  stubState.state.telemetryComparison.comparisons.map((c) => `${c.driver}:${c.lapNumber}`),
+  ["NOR:2", "VER:15", "NOR:7"], "both NOR laps stand");
+
+// The exact same lap twice IS one selection, and the second is refused.
+const beforeDuplicate = stubState.state.telemetryComparison.comparisons.length;
+assert.equal(openIn.addToComparison(lapRef("NOR", 7), navigate), false,
+  "the same exact lap is not added twice");
+assert.equal(stubState.state.telemetryComparison.comparisons.length, beforeDuplicate);
+// The reference is a selection too: re-adding it is also a duplicate.
+assert.equal(openIn.addToComparison(lapRef("ALO", 8), navigate), false);
 
 /* ---- opening an exact lap in Energy ---- */
 navigated.length = 0;

@@ -276,7 +276,9 @@ export function telemetryWorkspace(data, dominance, lift, sel, trackChart, { syn
     `${data.drivers.length} vueltas`,
     "sincronizadas por distancia",
   ]);
-  tracesCard.setNote(`El delta es tiempo transcurrido de cada serie menos ${reference()?.label || "la referencia"}; la referencia termina exactamente en 0.000 s.`);
+  // The long form: with two laps of one driver on screen, the short label
+  // names both of them.
+  tracesCard.setNote(`El delta es tiempo transcurrido de cada serie menos ${reference()?.fullLabel || reference()?.label || "la referencia"}; la referencia termina exactamente en 0.000 s.`);
   renderFocusBar();
 
   const liftZones = (lift?.drivers || []).flatMap((driver) => {
