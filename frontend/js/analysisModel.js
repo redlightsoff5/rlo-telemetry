@@ -56,6 +56,13 @@ export function adaptLapAnalysis(payload, { currentYear, currentSession } = {}) 
     referenceSeriesId: payload?.referenceSeriesId || series[0]?.id || null,
     corners: payload?.corners || [],
     cornerGeometrySource: payload?.cornerGeometrySource || null,
+    /* The non-overlapping analysis windows, the gap-free partition they belong
+       to, and where the lap was actually won. Present only on the canonical
+       path; the legacy same-session endpoints do not compute them. */
+    cornerWindows: payload?.cornerWindows || [],
+    segments: payload?.segments || [],
+    timeGain: payload?.timeGain || [],
+    summary: payload?.summary || null,
     compatibility: payload?.compatibility || { status: "compatible", warnings: [] },
     comparative: payload?.comparative || { available: series.length > 1, seriesCount: series.length },
     channelAvailability: payload?.channelAvailability || {},
@@ -121,6 +128,12 @@ export function adaptSameSessionAnalysis({ braking, liftCoast, selections }, {
     referenceSeriesId: series[0]?.id || null,
     corners: (braking?.corners || []).map((label, index) => ({ label, number: index + 1 })),
     cornerGeometrySource: series[0]?.id || null,
+    // Same-session laps come back from the legacy endpoints, which carry no
+    // corner windows. Absent, rather than an empty table that looks computed.
+    cornerWindows: [],
+    segments: [],
+    timeGain: [],
+    summary: null,
     compatibility: { status: "compatible", warnings: [] },
     comparative: { available: series.length > 1, seriesCount: series.length },
     channelAvailability: {},
@@ -150,8 +163,13 @@ export function drivingShares(series, basis = "time") {
 function reasonFor(metric, item) {
   if (metric === "braking") return item.braking?.reason || "No disponible";
   if (metric === "drivingState") return NO_THROTTLE_REASON;
+  if (metric === "cornerTable") return NO_CORNER_WINDOWS;
   return "Esta vuelta no admite la estimación de lift & coast";
 }
+
+/* Either the circuit published no corner geometry, or this lap's trace does not
+   cover the windows it defines. */
+const NO_CORNER_WINDOWS = "No hay ventanas de curva medibles en esta vuelta";
 
 /* The one thing that stops a lap being classified: without a usable throttle
    channel there is no way to tell full throttle from a coast. */
@@ -164,6 +182,7 @@ export function availabilityFor(model, metric) {
     if (metric === "braking") return item.braking?.available === true;
     if (metric === "liftCoast") return !!item.liftCoast;
     if (metric === "drivingState") return !!drivingShares(item, "time");
+    if (metric === "cornerTable") return (item.corners || []).some(Boolean);
     return true;
   };
   const available = series.filter(has);

@@ -15,7 +15,7 @@ import { searchableMulti, groupByTeam } from "./ui/controls.js";
 import { emptyState } from "./ui/states.js";
 import { driverCardImage, MAX_DRIVER_CARDS } from "./export/driverCards.js";
 import {
-  adaptLapAnalysis, adaptSameSessionAnalysis, analysisRequest, selectionIsCrossSession,
+  adaptLapAnalysis, analysisRequest, selectionIsCrossSession,
 } from "./analysisModel.js";
 import { drivingBlock } from "./views/driving.js";
 import { dynamicsBlock } from "./views/dynamics.js";
@@ -304,9 +304,15 @@ export async function buildTelemetryController({
   }
 
   /* The analytical tabs are fed from the SAME canonical selection as the
-     workspace. currentSpec() is no longer the source of truth — it survives
-     only as a compatibility encoding for the legacy same-session endpoints,
-     and it no longer decides which series exist. */
+     workspace, and now from the same SERVICE whatever season the laps are from.
+
+     They used to branch: a cross-season selection went to LapAnalysisService,
+     a same-session one to /braking plus /liftcoast. That branch cost two
+     requests instead of one and, more to the point, it could only ever offer
+     what those two legacy endpoints happened to return — so the corner windows
+     existed for three Alonso seasons and not for one lap of the session on
+     screen. The compare pane below keeps its own same-session fast path
+     untouched; this is the analytical half only. */
   const analysisGate = createRequestGate();
 
   async function renderTab() {
@@ -326,22 +332,9 @@ export async function buildTelemetryController({
 
     let model;
     try {
-      if (cross) {
-        const payload = await api.lapAnalysis(analysisRequest(refs[0], refs.slice(1)));
-        if (!analysisGate.isCurrent(token)) return;
-        model = adaptLapAnalysis(payload, { currentYear: state.year, currentSession: state.session });
-      } else {
-        // Same-session laps keep the existing fast path, then normalise into
-        // the identical view model so nothing downstream branches on it.
-        const spec = selection.map((item) => `${item.source.driver}:${item.lap.lap}`).join(",");
-        const [braking, liftCoast] = await Promise.all([
-          api.braking(state.base, spec).catch(() => null),
-          api.liftCoast(state.base, spec).catch(() => null),
-        ]);
-        if (!analysisGate.isCurrent(token)) return;
-        model = adaptSameSessionAnalysis({ braking, liftCoast, selections: selection },
-          { currentYear: state.year, currentSession: state.session });
-      }
+      const payload = await api.lapAnalysis(analysisRequest(refs[0], refs.slice(1)));
+      if (!analysisGate.isCurrent(token)) return;
+      model = adaptLapAnalysis(payload, { currentYear: state.year, currentSession: state.session });
     } catch (error) {
       if (!analysisGate.isCurrent(token)) return;
       mount(tabPane, el("section.card", el("div.card-body",
@@ -359,7 +352,12 @@ export async function buildTelemetryController({
     if (activeTab === "driving") {
       mount(tabPane, warning, drivingBlock({ trackChart, compare: lastCompare, analysis: model }));
     } else {
-      mount(tabPane, warning, dynamicsBlock({ trackChart, compare: lastCompare, analysis: model }));
+      mount(tabPane, warning, dynamicsBlock({
+        trackChart, compare: lastCompare, analysis: model, sync,
+        // Picking a corner points the shared telemetry range at it; this is how
+        // the user gets to see that, without the table doing the navigating.
+        onShowTelemetry: () => selectTab("compare"),
+      }));
     }
   }
 

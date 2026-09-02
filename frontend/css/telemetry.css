@@ -328,3 +328,53 @@
   .telemetry-view .range-readout { white-space: normal; }
   .telemetry-view .range-control { width: 100%; }
 }
+
+/* ==========================================================================
+   Corner table + "where the time is won"
+   ========================================================================== */
+
+/* The corner cell is the control: pressing it points the shared telemetry
+   range at that corner. It has to read as pressable without becoming a button
+   in a column of numbers. */
+.corner-cell .corner-pick {
+  border: 0; background: transparent; color: var(--text);
+  font-family: var(--font-mono); font-weight: 700; font-size: var(--fs-sm);
+  padding: 2px var(--s-2); border-radius: var(--r-sm); cursor: pointer;
+  display: inline-flex; align-items: center; gap: 4px;
+}
+.corner-cell .corner-pick:hover { background: var(--surface-2); }
+.corner-cell.is-selected .corner-pick { background: var(--rlo-red-soft); color: #ff6b63; }
+/* A dot marks a window whose slowest point sits on its edge — there is no apex
+   inside it, so the measurements defined after the apex are absent by rule. */
+.corner-cell .corner-pick .micro { opacity: .5; }
+
+.delta-cell.gain { color: #4ade80; }
+.delta-cell.loss { color: #ff8a80; }
+
+.time-gain { list-style: none; margin: 0; padding: 0; display: grid; gap: var(--s-2); }
+.time-gain-row {
+  display: flex; align-items: center; gap: var(--s-3); flex-wrap: wrap;
+  padding: var(--s-2) 0; border-bottom: 1px solid var(--border);
+}
+.time-gain-row:last-child { border-bottom: 0; }
+.time-gain-row .bar { width: 3px; align-self: stretch; border-radius: 2px; flex: 0 0 auto; }
+.time-gain-row .region { font-family: var(--font-mono); font-size: var(--fs-md); min-width: 5.5em; }
+.time-gain-row .who { color: var(--text-2); font-size: var(--fs-sm); }
+.time-gain-row .gain { margin-left: auto; font-weight: 700; }
+/* .micro upper-cases, which turns the metre symbol into "M". A unit is not a
+   label. */
+.time-gain-row .where {
+  color: var(--text-2); flex: 0 0 auto;
+  text-transform: none; font-family: var(--font-mono);
+}
+
+.gain-facts { margin-top: var(--s-3); display: grid; gap: var(--s-1); }
+.gain-fact {
+  font-size: var(--fs-xs); color: var(--text-2);
+  font-family: var(--font-mono); letter-spacing: .01em;
+}
+
+@media (max-width: 640px) {
+  .time-gain-row .gain { margin-left: 0; }
+  .time-gain-row .where { width: 100%; }
+}

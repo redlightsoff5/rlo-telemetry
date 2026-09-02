@@ -34,9 +34,15 @@ from comparison import (
 )
 from core import num, secs_to_str, td_to_seconds
 from metrics import (
+    CORNER_TABLE,
     DRIVING_STATE,
     LIFT_AND_COAST,
     corner_braking,
+    corner_window_metrics,
+    corner_windows,
+    lap_segments,
+    segment_transit_times,
+    time_gain_regions,
     derived_accelerations,
     driving_state_bases,
     estimate_lift_and_coast,
@@ -58,6 +64,7 @@ class LapAnalysisService(ComparisonService):
         reference_corners = None
         series = []
         excluded = []
+        channels = {}
 
         for position, requested_ref in enumerate(loaded.resolved_laps):
             key = requested_ref.session_ref.load_key
@@ -130,12 +137,54 @@ class LapAnalysisService(ComparisonService):
             entry["braking"] = _braking_for(telemetry, reference_corners)
             distance = pd.to_numeric(telemetry["Distance"], errors="coerce").to_numpy(dtype=float)
             entry["lapDistance"] = num(float(distance[-1]), 1)
+            # One channel bundle per series, reused by the corner table and the
+            # segment times below. Built here because the telemetry frame is in
+            # hand exactly once, and re-deriving it later would be a second
+            # chance to derive it differently.
+            try:
+                channels[entry["id"]] = _braking_channels(telemetry)
+            except Exception:  # noqa: BLE001
+                channels[entry["id"]] = None
             series.append(entry)
 
         if not series:
             raise ComparisonValidationError(
                 "Ninguna de las vueltas pedidas tiene telemetría utilizable.",
                 code="insufficient_telemetry", status=422, details={"excluded": excluded})
+
+        # The corner table and "where the lap was won" share one geometry.
+        # Windows come from the REFERENCE series' corner list and its measured
+        # lap distance, so every series is read over the same metres — which is
+        # what makes the per-corner deltas subtractable at all.
+        reference_distance = float(series[0]["lapDistance"] or 0.0)
+        windows = corner_windows(reference_corners or [], reference_distance)
+        segments = lap_segments(windows, reference_distance)
+        transit_by_series = []
+        for item in series:
+            bundle = channels.get(item["id"])
+            if bundle is None:
+                item["corners"] = None
+                transit_by_series.append([None] * len(segments))
+                continue
+            item["corners"] = corner_window_metrics(bundle, windows)
+            transit_by_series.append(segment_transit_times(bundle, segments))
+
+        # Delta is measured against the reference series' own window time, and
+        # only where BOTH series covered the window. A missing window is left
+        # missing rather than counted as no difference.
+        reference_rows = series[0].get("corners") or []
+        for item in series:
+            rows = item.get("corners") or []
+            for index, row in enumerate(rows):
+                if row is None:
+                    continue
+                reference_row = reference_rows[index] if index < len(reference_rows) else None
+                mine = row.get("windowSeconds")
+                theirs = reference_row.get("windowSeconds") if reference_row else None
+                row["deltaSeconds"] = (num(float(mine) - float(theirs), 3)
+                                       if mine is not None and theirs is not None else None)
+        gains = time_gain_regions(segments, transit_by_series,
+                                  [item["id"] for item in series])
 
         compatibility = _layout_compatibility(
             [{"id": item["id"], "eventKey": item["eventKey"], "lapDistance": item["lapDistance"],
@@ -157,6 +206,13 @@ class LapAnalysisService(ComparisonService):
             # Stated, because a corner number means the reference session's
             # corner and nothing else once seasons are mixed.
             "cornerGeometrySource": series[0]["id"],
+            # The non-overlapping windows every corner row is measured over, and
+            # the gap-free partition the time-gain regions add up. Published so
+            # a reader can check which metres a number came from.
+            "cornerWindows": windows,
+            "segments": segments,
+            "timeGain": gains,
+            "summary": _technical_summary(series, reference_corners),
             "compatibility": compatibility,
             "comparative": {
                 "available": len(series) > 1,
@@ -168,7 +224,8 @@ class LapAnalysisService(ComparisonService):
                 [{"id": item["id"], "channelAvailability": item["availability"]}
                  for item in series]),
             "thresholds": {"drivingState": dict(DRIVING_STATE),
-                           "liftAndCoast": dict(LIFT_AND_COAST)},
+                           "liftAndCoast": dict(LIFT_AND_COAST),
+                           "cornerTable": dict(CORNER_TABLE)},
             "performance": {
                 "lapReferencesRequested": len(loaded.resolved_laps),
                 "sessionsRequested": len(loaded.unique_session_refs),
@@ -180,6 +237,22 @@ class LapAnalysisService(ComparisonService):
             },
             "methodology": {
                 "source": "Telemetría FastF1 de cada vuelta exactamente identificada.",
+                "cornerTable": (
+                    "Cada curva se mide sobre una ventana que no se solapa con la de "
+                    "ninguna otra: centrada en la referencia de curva publicada, cortada "
+                    "en el punto medio hasta la curva vecina y limitada a 200 m por lado. "
+                    "Velocidad de entrada y de salida son la velocidad en el primer y el "
+                    "último metro de esa ventana; la mínima es la más baja dentro de ella. "
+                    "El inicio de frenada usa la misma detección validada que el análisis "
+                    "de frenada. La recuperación de gas es el primer cruce del 20 % que se "
+                    "mantiene 15 m; el gas a fondo, el del 99 %. El delta es el tiempo de "
+                    "ventana menos el de la misma ventana en la serie de referencia."),
+                "timeGain": (
+                    "La vuelta se parte en curvas y enlaces que cubren todos los metros "
+                    "sin solaparse. En cada tramo gana la serie con menos tiempo, y el "
+                    "margen es la diferencia con la segunda. Los tramos consecutivos con "
+                    "el mismo ganador se agrupan en una región y sus márgenes se suman, "
+                    "para no contar dos veces una misma ganancia."),
                 "filtering": ("La vuelta la fija el LapRef: rápida, representativa canónica o "
                               "manual exacta. Ninguna métrica vuelve a elegir vuelta."),
                 "calculation": ("Frenada, lift & coast y estados de conducción con los mismos "
@@ -190,6 +263,62 @@ class LapAnalysisService(ComparisonService):
             },
         }
         return ComparisonResult(payload=payload, sessions=list(loaded.sessions.values()))
+
+
+def _technical_summary(series: list, corners: list) -> dict | None:
+    """Three measured comparisons against the reference, or None with one lap.
+
+    Deliberately descriptive. "Frena más tarde en 6 de 10 zonas" is a count of
+    measured brake-start positions; it is not a claim that braking later is why
+    anybody was quicker, and nothing here is phrased as a cause.
+    """
+    if len(series) < 2:
+        return None
+    reference = series[0]
+    reference_rows = reference.get("corners") or []
+
+    def top_speed(item):
+        bundle = item.get("corners")
+        speeds = [row.get("entrySpeed") for row in (bundle or []) if row]
+        speeds += [row.get("exitSpeed") for row in (bundle or []) if row]
+        clean = [float(v) for v in speeds if v is not None]
+        return max(clean) if clean else None
+
+    def mean_min_speed(item):
+        clean = [float(row["minSpeed"]) for row in (item.get("corners") or [])
+                 if row and row.get("minSpeed") is not None]
+        return sum(clean) / len(clean) if clean else None
+
+    entries = []
+    reference_top = top_speed(reference)
+    reference_min = mean_min_speed(reference)
+    for item in series[1:]:
+        rows = item.get("corners") or []
+        # Only zones where BOTH laps have a detected braking event can be
+        # compared at all; the denominator says how many those were.
+        comparable = later = 0
+        for index, row in enumerate(rows):
+            mine = row.get("brakeStart") if row else None
+            theirs = (reference_rows[index].get("brakeStart")
+                      if index < len(reference_rows) and reference_rows[index] else None)
+            if mine is None or theirs is None:
+                continue
+            comparable += 1
+            # brakeStart is metres BEFORE the corner, so smaller is later.
+            if float(mine) < float(theirs):
+                later += 1
+        mine_top, mine_min = top_speed(item), mean_min_speed(item)
+        entries.append({
+            "seriesId": item["id"],
+            "topSpeedDelta": (num(mine_top - reference_top, 1)
+                              if mine_top is not None and reference_top is not None else None),
+            "meanMinSpeedDelta": (num(mine_min - reference_min, 1)
+                                  if mine_min is not None and reference_min is not None else None),
+            "brakesLaterIn": later,
+            "brakingZonesComparable": comparable,
+        })
+    return {"referenceSeriesId": reference["id"], "series": entries,
+            "cornerCount": len(corners or [])}
 
 
 def _driving_state_for(telemetry):

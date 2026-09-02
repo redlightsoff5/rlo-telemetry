@@ -37,15 +37,19 @@ const DERIVED_NOTE = "Estimación derivada de la telemetría pública de velocid
  *   analysis the normalized analysis model: braking already resolved for every
  *            selected series, historical ones included
  */
-export function dynamicsBlock({ trackChart, compare, analysis }) {
+export function dynamicsBlock({ trackChart, compare, analysis, sync, onShowTelemetry }) {
   const root = el("div");
   const brakingSlot = el("div");
+  const cornerSlot = el("div");
+  const gainSlot = el("div");
   const ggSlot = el("div");
-  root.append(brakingSlot, ggSlot);
+  root.append(brakingSlot, cornerSlot, gainSlot, ggSlot);
 
   // Braking arrives already resolved, for every selected series including
   // historical ones. No request is made here and no lap is chosen here.
   renderBraking(brakingSlot, analysis, trackChart);
+  renderCornerTable(cornerSlot, analysis, { sync, onShowTelemetry });
+  renderTimeGain(gainSlot, analysis);
   mount(ggSlot, ggBlock(compare, trackChart));
   return root;
 }
@@ -280,6 +284,326 @@ function brakingTable(data) {
     }),
   ]);
   return dataTable({ head, rows });
+}
+
+/* ========================================================================== */
+/* Corner table — every corner, over windows that do not overlap               */
+/* ========================================================================== */
+
+/* Padding either side of a corner window when the telemetry is pointed at it.
+   Enough that the approach and the exit are both on screen; normalizeRange
+   still enforces the workspace's own minimum visible range underneath. */
+const CORNER_ZOOM_PAD_M = 60;
+
+const CORNER_COLUMNS = [
+  { key: "entrySpeed", label: "Entrada", unit: "km/h", digits: 0,
+    title: "Velocidad en el primer metro de la ventana de curva" },
+  { key: "minSpeed", label: "Mínima", unit: "km/h", digits: 0,
+    title: "Velocidad más baja dentro de la ventana" },
+  { key: "exitSpeed", label: "Salida", unit: "km/h", digits: 0,
+    title: "Velocidad en el último metro de la ventana" },
+  { key: "brakeStart", label: "Frenada", unit: "m", digits: 0,
+    title: "Metros ANTES de la referencia de curva en los que empieza la frenada que alimenta la mínima" },
+  { key: "brakeSeconds", label: "Dur. freno", unit: "s", digits: 2,
+    title: "Tiempo con el pedal de freno pisado en esa frenada" },
+  { key: "throttleAt", label: "Gas", unit: "m", digits: 0,
+    title: "Metros respecto a la referencia de curva donde el acelerador cruza el 20 % y lo mantiene 15 m" },
+  { key: "fullThrottleAt", label: "Gas 100 %", unit: "m", digits: 0,
+    title: "Lo mismo, en el umbral del 99 %" },
+  { key: "windowSeconds", label: "Ventana", unit: "s", digits: 3,
+    title: "Tiempo en atravesar la ventana de curva" },
+  { key: "deltaSeconds", label: "Δ ref", unit: "s", digits: 3,
+    title: "Tiempo de ventana menos el de la misma ventana en la serie de referencia" },
+];
+
+function renderCornerTable(slot, analysis, { sync, onShowTelemetry }) {
+  const { available, unavailable } = availabilityFor(analysis, "cornerTable");
+  const head = el("div.section-head",
+    el("div",
+      el("h2", {}, "Curvas"),
+      el("p.lede", {}, "Cada curva medida sobre una ventana que no se solapa con ninguna otra, "
+        + "así que los tiempos se pueden sumar sin contar dos veces el mismo metro.")),
+    el("div.rule"));
+
+  if (!available.length) {
+    mount(slot, head, el("section.card", el("div.card-body",
+      emptyState("Sin tabla de curvas",
+        unavailable.map((item) => `${item.label}: ${item.reason}`).join(" · ")
+          || "Esta comparación no trae geometría de curvas."))));
+    return;
+  }
+
+  const comparing = available.length > 1;
+  const ui = { seriesId: available[0].id, corner: null };
+  const seriesById = new Map(available.map((item) => [item.id, item]));
+  const chosen = () => seriesById.get(ui.seriesId) || available[0];
+  const rowsOf = (series) => (series?.corners || []).filter(Boolean);
+
+  const card = chartCard({
+    id: "corner-table",
+    title: "Tabla de curvas",
+    filename: "tabla-curvas",
+    context: () => exportContext(),
+    methodology: {
+      source: "Telemetría FastF1 de cada vuelta exactamente identificada, sobre la geometría de "
+        + "curvas de la sesión de referencia.",
+      filtering: analysis.methodology?.cornerTable
+        || "Ventanas de curva que no se solapan, definidas por la geometría de referencia.",
+      calculation: "Entrada y salida son la velocidad en el primer y el último metro de la ventana. "
+        + "La mínima es la más baja dentro de ella. El inicio de frenada usa la misma detección "
+        + "validada que el análisis de frenada. El delta resta el tiempo de ventana de la serie de "
+        + "referencia.",
+      assumptions: "Las ventanas salen de la geometría de la serie de referencia y se aplican al eje "
+        + "de distancia propio de cada serie, igual que en el análisis de frenada. Las diferencias "
+        + "de trazado entre temporadas las informa el bloque de compatibilidad.",
+      limitations: "Cuando la mínima cae en el borde de la ventana no hay vértice medible dentro de "
+        + "ella y las medidas definidas «después del vértice» no se publican. Una curva sin evento "
+        + "de frenada detectado no tiene inicio de frenada: eso es un dato que falta, no un cero.",
+    },
+    csv: () => available.flatMap((series) => rowsOf(series).map((row) => ({
+      serie_id: series.id,
+      temporada: series.year ?? "",
+      evento: series.event || "",
+      sesion: series.session || "",
+      piloto: series.driver,
+      vuelta: series.lap ?? "",
+      curva: row.label,
+      ventana_inicio_m: row.start,
+      ventana_fin_m: row.end,
+      entrada_kmh: row.entrySpeed ?? "",
+      minima_kmh: row.minSpeed ?? "",
+      salida_kmh: row.exitSpeed ?? "",
+      vertice_en_ventana: row.apexInWindow,
+      inicio_frenada_m_antes: row.brakeStart ?? "",
+      duracion_freno_s: row.brakeSeconds ?? "",
+      suelta_freno_m: row.brakeRelease ?? "",
+      gas_20pct_m: row.throttleAt ?? "",
+      gas_99pct_m: row.fullThrottleAt ?? "",
+      tiempo_ventana_s: row.windowSeconds ?? "",
+      delta_vs_referencia_s: row.deltaSeconds ?? "",
+    }))),
+  });
+
+  const body = el("div");
+  card.setBody(body);
+  if (comparing) {
+    card.setControls([
+      segmented({
+        label: "Serie",
+        options: available.map((series) => ({
+          value: series.id,
+          label: series.fullLabel || series.label || series.driver,
+          title: series.fullLabel || series.label,
+        })),
+        value: ui.seriesId,
+        onChange: (value) => { ui.seriesId = value; draw(); },
+      }),
+    ]);
+  }
+  draw();
+  mount(slot, head, card.node);
+
+  function draw() {
+    const series = chosen();
+    const rows = rowsOf(series);
+    const columns = CORNER_COLUMNS.filter((column) => comparing || column.key !== "deltaSeconds");
+    card.setMeta([
+      `${rows.length} curvas`,
+      series.fullLabel || series.label || series.driver,
+      comparing ? `Δ vs ${(available[0].fullLabel || available[0].label)}` : "serie única",
+    ].filter(Boolean));
+    card.setNote(comparing
+      ? "El delta compara la MISMA ventana en las dos series. Una celda vacía es una medida que "
+        + "esta vuelta no soporta, nunca un cero."
+      : "Una sola vuelta: las medidas absolutas están todas; sólo el delta necesita una segunda serie.");
+
+    mount(body, dataTable({
+      head: [
+        { label: "Curva", sticky: true, title: "Pulsa una fila para llevar la telemetría a esa curva" },
+        ...columns.map((column) => ({
+          label: `${column.label}${column.unit ? ` (${column.unit})` : ""}`,
+          title: column.title,
+        })),
+      ],
+      rows: rows.map((row) => cornerRow(row, columns, series)),
+    }));
+  }
+
+  function cornerRow(row, columns, series) {
+    const selected = ui.corner === row.label;
+    const label = el("td.col-driver.corner-cell", {
+      class: selected ? "is-selected" : "",
+      title: `${row.start}–${row.end} m${row.apexInWindow ? "" : " · sin vértice dentro de la ventana"}`,
+    }, el("button.corner-pick", {
+      type: "button",
+      onclick: () => focusCorner(row),
+    }, `T${row.label}`, row.apexInWindow ? null : el("span.micro", {}, "·")));
+    return [label, ...columns.map((column) => valueCell(row, column, series))];
+  }
+
+  function valueCell(row, column, series) {
+    const value = row[column.key];
+    if (!isNum(value)) {
+      return el("td.none", {
+        title: reasonForCell(row, column, series),
+      }, DASH);
+    }
+    const text = column.digits === 0 ? String(Math.round(value)) : value.toFixed(column.digits);
+    // The delta is the one column where the sign carries the meaning.
+    if (column.key === "deltaSeconds") {
+      const cls = value < 0 ? "gain" : value > 0 ? "loss" : "";
+      return el("td", { class: `delta-cell ${cls}` }, `${value > 0 ? "+" : ""}${text}`);
+    }
+    return el("td", {}, text);
+  }
+
+  /** Why a cell is empty, said in the cell rather than left to be guessed. */
+  function reasonForCell(row, column, series) {
+    if (column.key === "deltaSeconds") {
+      return series.id === analysis.referenceSeriesId
+        ? "Esta es la serie de referencia"
+        : "Una de las dos ventanas no se pudo medir";
+    }
+    if (column.key === "brakeStart" || column.key === "brakeSeconds") {
+      return "No se detectó ningún evento de frenada en esta ventana";
+    }
+    if (column.key === "throttleAt" || column.key === "fullThrottleAt") {
+      return row.apexInWindow
+        ? "El acelerador no cruza el umbral y lo mantiene dentro de la ventana"
+        : "La mínima cae en el borde de la ventana: no hay vértice desde el que medir";
+    }
+    return "Medida no disponible en esta vuelta";
+  }
+
+  /** Point the shared telemetry range at one corner. Nothing else moves. */
+  function focusCorner(row) {
+    ui.corner = ui.corner === row.label ? null : row.label;
+    draw();
+    if (ui.corner === null) return;
+    if (typeof sync?.setRange === "function") {
+      sync.setRange([Number(row.start) - CORNER_ZOOM_PAD_M, Number(row.end) + CORNER_ZOOM_PAD_M]);
+    }
+    // The cursor follows so the map and the HUD point at the same corner.
+    if (typeof sync?.focusDistance === "function") {
+      sync.focusDistance((Number(row.start) + Number(row.end)) / 2);
+    }
+    card.setNote(`Telemetría centrada en T${row.label} · ${row.start}–${row.end} m. `
+      + "La selección de vueltas y la referencia no cambian.");
+    if (onShowTelemetry) {
+      card.setControls([
+        ...(comparing ? [seriesControl()] : []),
+        el("button.btn.btn-ghost", {
+          type: "button", onclick: () => onShowTelemetry(),
+        }, `Ver T${row.label} en Comparación`),
+      ]);
+    }
+  }
+
+  function seriesControl() {
+    return segmented({
+      label: "Serie",
+      options: available.map((series) => ({
+        value: series.id,
+        label: series.fullLabel || series.label || series.driver,
+      })),
+      value: ui.seriesId,
+      onChange: (value) => { ui.seriesId = value; draw(); },
+    });
+  }
+}
+
+/* ========================================================================== */
+/* Dónde se gana el tiempo — deterministic, from the segment partition         */
+/* ========================================================================== */
+function renderTimeGain(slot, analysis) {
+  const regions = analysis.timeGain || [];
+  const summary = analysis.summary;
+  if (!regions.length && !summary) return;
+
+  const byId = new Map((analysis.series || []).map((series) => [series.id, series]));
+  const nameOf = (id) => {
+    const series = byId.get(id);
+    return series ? (series.fullLabel || series.label || series.driver) : id;
+  };
+
+  const card = chartCard({
+    id: "time-gain",
+    title: "Dónde se gana el tiempo",
+    filename: "donde-se-gana-el-tiempo",
+    context: () => exportContext(),
+    methodology: {
+      source: "Tiempos de tránsito de cada serie sobre la partición de la vuelta en curvas y enlaces.",
+      filtering: analysis.methodology?.timeGain
+        || "Tramos que cubren toda la vuelta sin solaparse; los consecutivos con el mismo ganador se agrupan.",
+      calculation: "En cada tramo gana la serie con menos tiempo y el margen es la diferencia con la "
+        + "SEGUNDA, no con la referencia — así el resultado no cambia de significado según cuál sea "
+        + "la referencia. Los márgenes de los tramos agrupados se suman.",
+      assumptions: "Los tramos salen de la geometría de curvas de la serie de referencia.",
+      limitations: "Describe DÓNDE se ganó el tiempo, no por qué. Un tramo que alguna serie no cubre "
+        + "no se adjudica a nadie y corta la agrupación. Por debajo de 5 ms la diferencia es del "
+        + "interpolado, no del piloto, y no se publica.",
+    },
+    csv: () => regions.map((region, index) => ({
+      puesto: index + 1,
+      region: region.label,
+      serie_id: region.seriesId,
+      piloto: byId.get(region.seriesId)?.driver || "",
+      temporada: byId.get(region.seriesId)?.year ?? "",
+      vuelta: byId.get(region.seriesId)?.lap ?? "",
+      gana_s: region.seconds,
+      inicio_m: region.startDistance,
+      fin_m: region.endDistance,
+      tramos: region.segments.join(" + "),
+    })),
+  });
+
+  const list = el("ol.time-gain");
+  for (const region of regions.slice(0, 3)) {
+    const series = byId.get(region.seriesId);
+    list.append(el("li.time-gain-row",
+      el("span.bar", { style: { background: readable(series?.color) } }),
+      el("strong.region", {}, region.label),
+      el("span.who", {}, nameOf(region.seriesId)),
+      el("span.mono.gain", {}, `gana ${region.seconds.toFixed(3)} s`),
+      el("span.micro.where", {}, `${Math.round(region.startDistance)}–${Math.round(region.endDistance)} m`)));
+  }
+
+  const facts = el("div.gain-facts");
+  for (const entry of summary?.series || []) {
+    const who = nameOf(entry.seriesId);
+    const bits = [];
+    if (isNum(entry.topSpeedDelta)) {
+      bits.push(`Vmax: ${who} ${signed(entry.topSpeedDelta, 1)} km/h`);
+    }
+    if (isNum(entry.meanMinSpeedDelta)) {
+      bits.push(`Vmín media: ${who} ${signed(entry.meanMinSpeedDelta, 1)} km/h`);
+    }
+    if (entry.brakingZonesComparable > 0) {
+      bits.push(`Frenada: ${who} frena más tarde en ${entry.brakesLaterIn}/${entry.brakingZonesComparable} `
+        + "zonas comparables");
+    }
+    if (bits.length) facts.append(el("div.gain-fact", {}, bits.join(" · ")));
+  }
+
+  card.setBody(
+    regions.length ? list : emptyState("Sin diferencias publicables",
+      "Ninguna región supera el umbral de 5 ms."),
+    facts);
+  card.setMeta([
+    `${regions.length} ${regions.length === 1 ? "región" : "regiones"}`,
+    summary ? `vs ${nameOf(summary.referenceSeriesId)}` : null,
+  ].filter(Boolean));
+  card.setNote("Dónde, no por qué. El margen es contra la segunda serie más rápida en cada tramo, "
+    + "y los tramos no se solapan, así que una misma ganancia no aparece dos veces.");
+  mount(slot,
+    el("div.section-head",
+      el("div", el("h2", {}, "Dónde se gana el tiempo")),
+      el("div.rule")),
+    card.node);
+}
+
+function signed(value, digits) {
+  return `${value > 0 ? "+" : ""}${value.toFixed(digits)}`;
 }
 
 /* ========================================================================== */

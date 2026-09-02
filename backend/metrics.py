@@ -931,6 +931,374 @@ def driving_state_bases(tel: pd.DataFrame) -> dict | None:
     return {"time": by_time, "distance": driving_state(tel, basis="distance")}
 
 
+CORNER_TABLE = {
+    # How far a corner's analysis window may reach either side of the corner's
+    # published reference point. Beyond this the metres belong to a straight,
+    # not to the corner, whatever the neighbouring corner is doing.
+    "max_before_m": 200.0,
+    "max_after_m": 200.0,
+    # Reuse the validated braking-detection rules verbatim, so a brake start in
+    # the corner table and a brake point in the braking overview are the same
+    # measurement read over different bounds.
+    "brake_active": DRIVING_STATE["brake_active"],
+    "brake_gap_m": 25.0,
+    "brake_throttle_break_pct": 80.0,
+    # Throttle is back on when it crosses this and STAYS across it — a single
+    # sample above the line during a correction is not a recovery.
+    "throttle_recovery_pct": 20.0,
+    "throttle_hold_m": 15.0,
+    "full_throttle_pct": DRIVING_STATE["full_throttle_pct"],
+    # Below this many samples a window cannot support any of these readings.
+    "min_samples": 4,
+    # A region has to be worth more than this to be published as a place the
+    # lap was won. Transit times are interpolated onto each series' own trace,
+    # so a margin thinner than a few milliseconds is the interpolation talking,
+    # not the driver. The segment is still ADJUDICATED below this — it is only
+    # the headline list that stays quiet about it.
+    "min_region_seconds": 0.005,
+    # A region never spans more than this. Merging adjacent segments with the
+    # same winner is what stops one gain being reported as several; without a
+    # cap it does the opposite, and a lap where one series is quicker
+    # everywhere collapses into a single region reading "T5-T18, 3.1 s", which
+    # answers "where?" with "everywhere". A longer run of the same winner is
+    # reported as consecutive regions instead.
+    "max_region_m": 1200.0,
+}
+
+
+def corner_windows(corners: list, lap_distance: float) -> list:
+    """One NON-OVERLAPPING analysis window per corner, from reference geometry.
+
+    Each window is centred on the corner's published reference distance and cut
+    at the midpoint to each neighbour, then capped at ``max_before_m`` /
+    ``max_after_m`` so a corner at the end of a kilometre straight is not
+    credited with the straight.
+
+    Non-overlap is the whole point rather than a tidiness detail. These windows
+    are both the rows of the corner table and the units that "where the time
+    went" adds up, and two windows sharing metres would report the same tenth of
+    a second twice — once for each corner that contained it.
+
+    Windows are built from the REFERENCE session's geometry and applied to every
+    series' own distance axis, which is the same Phase-1 convention the braking
+    analysis already uses. Layout differences between seasons are reported by
+    the compatibility block rather than silently rescaled here.
+    """
+    usable = [c for c in (corners or []) if c.get("distance") is not None]
+    if not usable:
+        return []
+    span = float(lap_distance) if lap_distance and float(lap_distance) > 0 else None
+    ordered = sorted(usable, key=lambda c: float(c["distance"]))
+    out = []
+    for position, corner in enumerate(ordered):
+        centre = float(corner["distance"])
+        start = centre - CORNER_TABLE["max_before_m"]
+        end = centre + CORNER_TABLE["max_after_m"]
+        if position > 0:
+            start = max(start, (float(ordered[position - 1]["distance"]) + centre) / 2.0)
+        if position < len(ordered) - 1:
+            end = min(end, (centre + float(ordered[position + 1]["distance"])) / 2.0)
+        if span is not None:
+            start = max(0.0, start)
+            end = min(span, end)
+        if end - start <= 0:
+            continue
+        out.append({
+            "number": corner.get("number"),
+            "label": corner.get("label") or str(corner.get("number")),
+            "distance": num(centre, 1),
+            "start": num(start, 1),
+            "end": num(end, 1),
+        })
+    return out
+
+
+def lap_segments(windows: list, lap_distance: float) -> list:
+    """The whole lap as consecutive, non-overlapping, gap-free pieces.
+
+    Corner windows, plus the links between them, plus whatever is left at each
+    end. Every metre of the lap belongs to exactly one piece, which is what
+    makes a sum over pieces a sum over the lap and not an approximation of one.
+    """
+    span = float(lap_distance) if lap_distance and float(lap_distance) > 0 else None
+    if not windows or span is None:
+        return ([] if span is None
+                else [{"kind": "link", "label": "Vuelta completa", "start": 0.0,
+                       "end": num(span, 1), "corner": None, "after": None}])
+    segments = []
+    cursor = 0.0
+    for window in windows:
+        start = float(window["start"])
+        if start - cursor > 1e-6:
+            previous = segments[-1]["corner"] if segments and segments[-1]["corner"] else None
+            segments.append({
+                "kind": "link",
+                # A link is named for the corner it leads out of, because that is
+                # how a driver describes it: "the exit of 12", not "the bit
+                # between 12 and 13".
+                "label": f"Salida T{previous}" if previous else "Hasta T"
+                         f"{window['number']}",
+                "start": num(cursor, 1), "end": num(start, 1),
+                "corner": None, "after": previous,
+            })
+        segments.append({
+            "kind": "corner",
+            "label": f"T{window['label']}",
+            "start": num(start, 1), "end": num(float(window["end"]), 1),
+            "corner": window["number"], "after": None,
+        })
+        cursor = float(window["end"])
+    if span - cursor > 1e-6:
+        previous = segments[-1]["corner"] if segments and segments[-1]["corner"] else None
+        segments.append({
+            "kind": "link",
+            "label": f"Salida T{previous}" if previous else "Hasta meta",
+            "start": num(cursor, 1), "end": num(span, 1),
+            "corner": None, "after": previous,
+        })
+    return segments
+
+
+def _zero(value):
+    """Fold -0.0 into 0.0. A distance of "minus zero metres" is a rounding
+    artefact, and it reads as a measurement."""
+    if value is None:
+        return None
+    return 0.0 if value == 0 else value
+
+
+def _interp_at(distance, values, target):
+    """A channel read at an exact distance, or None outside the trace."""
+    if distance is None or len(distance) < 2:
+        return None
+    if target < distance[0] - 1e-6 or target > distance[-1] + 1e-6:
+        return None
+    return float(np.interp(target, distance, values))
+
+
+def _first_sustained(dist, values, lo, hi, threshold, hold_m):
+    """First index in [lo, hi] where ``values`` crosses and STAYS above.
+
+    "Stays" means it does not drop back below the threshold before ``hold_m``
+    further metres, or before the end of the window. Without that guard a single
+    sample of throttle during a mid-corner correction reads as the throttle
+    coming back on, which is the one thing this measurement is for.
+    """
+    for i in range(lo, hi + 1):
+        if not np.isfinite(values[i]) or values[i] < threshold:
+            continue
+        limit = dist[i] + hold_m
+        held = True
+        j = i
+        while j <= hi and dist[j] <= limit:
+            if not np.isfinite(values[j]) or values[j] < threshold:
+                held = False
+                break
+            j += 1
+        # Running out of window is not a failure to hold: there is simply no
+        # more evidence, and the crossing that was observed is what is reported.
+        if held:
+            return i
+    return None
+
+
+def corner_window_metrics(ch: dict, windows: list) -> list:
+    """Per-corner numbers over the non-overlapping windows.
+
+    One entry per window, or None where the window holds too little of the trace
+    to support any reading. Inside an entry every field is independently None
+    when that particular measurement is not there: a corner a driver took
+    without braking has no brake start, and reporting 0 m would say he braked
+    exactly at the apex.
+
+    Definitions, all on the series' OWN distance and time axes:
+
+    ``entrySpeed``   speed at the window's first metre.
+    ``minSpeed``     the lowest speed reached inside the window.
+    ``exitSpeed``    speed at the window's last metre.
+    ``windowSeconds`` time to travel the window, interpolated at both bounds.
+    ``brakeStart``   metres BEFORE the corner reference where the brake run
+                     feeding the minimum first goes on. Same walk-back and the
+                     same 25 m / 80 % break rule as the braking overview.
+    ``brakeSeconds`` from that first brake sample to the last one of the same
+                     run before the minimum.
+    ``brakeRelease`` metres relative to the corner reference where that run
+                     ends; negative is before the corner.
+    ``throttleAt``   metres relative to the corner reference where throttle
+                     first crosses 20 % after the minimum and holds it.
+    ``fullThrottleAt`` the same, at the 99 % full-throttle threshold.
+    """
+    dist, elapsed = ch["dist"], ch["t"]
+    speed, brake, throttle = ch["speed"], ch["brake"], ch["throttle"]
+    rows = []
+    for window in windows:
+        centre = float(window["distance"])
+        start, end = float(window["start"]), float(window["end"])
+        inside = np.where((dist >= start) & (dist <= end))[0]
+        if inside.size < CORNER_TABLE["min_samples"]:
+            rows.append(None)
+            continue
+        lo, hi = int(inside[0]), int(inside[-1])
+        entry_speed = _interp_at(dist, speed, start)
+        exit_speed = _interp_at(dist, speed, end)
+        t_start = _interp_at(dist, elapsed, start)
+        t_end = _interp_at(dist, elapsed, end)
+        min_i = int(inside[int(np.argmin(speed[inside]))])
+        # A minimum sitting ON a boundary is not an apex: the car is still
+        # slowing into the next window, or was still slowing in the last one.
+        # In a quick sequence like Maggotts-Becketts the windows are 50 m wide
+        # and this is the normal case, so it has to be stated rather than
+        # papered over — everything defined "after the apex" is unmeasurable
+        # here, and reporting it anyway would date it from an edge.
+        apex_in_window = lo < min_i < hi
+
+        brake_start = last_brake = None
+        i = min_i
+        while i >= lo:
+            if brake[i] > CORNER_TABLE["brake_active"]:
+                brake_start = last_brake = i
+            elif last_brake is not None and (
+                    (dist[last_brake] - dist[i]) > CORNER_TABLE["brake_gap_m"]
+                    or throttle[i] >= CORNER_TABLE["brake_throttle_break_pct"]):
+                break
+            i -= 1
+        brake_metres = brake_seconds = brake_release = None
+        if brake_start is not None and brake_start < min_i:
+            end_of_run = brake_start
+            for j in range(brake_start, min_i + 1):
+                if brake[j] > CORNER_TABLE["brake_active"]:
+                    end_of_run = j
+                else:
+                    break
+            brake_metres = _zero(num(centre - float(dist[brake_start]), 0))
+            # A run of one sample means the pedal was down for less than the
+            # gap between samples. How much less is not in the feed, and "0.00 s"
+            # would claim it was down for no time at all.
+            brake_seconds = (num(float(elapsed[end_of_run] - elapsed[brake_start]), 2)
+                             if end_of_run > brake_start else None)
+            brake_release = _zero(num(float(dist[end_of_run]) - centre, 0))
+
+        throttle_i = full_i = None
+        if apex_in_window:
+            throttle_i = _first_sustained(dist, throttle, min_i, hi,
+                                          CORNER_TABLE["throttle_recovery_pct"],
+                                          CORNER_TABLE["throttle_hold_m"])
+            full_i = _first_sustained(dist, throttle, min_i, hi,
+                                      CORNER_TABLE["full_throttle_pct"],
+                                      CORNER_TABLE["throttle_hold_m"])
+        rows.append({
+            "number": window["number"],
+            "label": window["label"],
+            "start": num(start, 1),
+            "end": num(end, 1),
+            "entrySpeed": num(entry_speed, 1),
+            "minSpeed": num(float(speed[min_i]), 1),
+            "exitSpeed": num(exit_speed, 1),
+            "apexInWindow": bool(apex_in_window),
+            "minAt": _zero(num(float(dist[min_i]) - centre, 0)) if apex_in_window else None,
+            "windowSeconds": (num(t_end - t_start, 3)
+                              if t_start is not None and t_end is not None else None),
+            "brakeStart": brake_metres,
+            "brakeSeconds": brake_seconds,
+            "brakeRelease": brake_release,
+            "throttleAt": (_zero(num(float(dist[throttle_i]) - centre, 0))
+                           if throttle_i is not None else None),
+            "fullThrottleAt": (_zero(num(float(dist[full_i]) - centre, 0))
+                               if full_i is not None else None),
+        })
+    return rows
+
+
+def segment_transit_times(ch: dict, segments: list) -> list:
+    """Time to cross each segment, or None where the trace does not cover it."""
+    dist, elapsed = ch["dist"], ch["t"]
+    out = []
+    for segment in segments:
+        t_start = _interp_at(dist, elapsed, float(segment["start"]))
+        t_end = _interp_at(dist, elapsed, float(segment["end"]))
+        out.append(None if t_start is None or t_end is None
+                   else num(float(t_end - t_start), 4))
+    return out
+
+
+def time_gain_regions(segments: list, transit_by_series: list, series_ids: list,
+                      *, limit: int = 5) -> list:
+    """Where the lap was actually won, as non-overlapping regions.
+
+    The lap is already partitioned into segments that do not overlap, so no
+    metre can be counted for two regions. What remains is not to split ONE gain
+    across the several segments it happens to span: consecutive segments won by
+    the same series are merged into a single region and their margins added.
+
+    A segment's margin is the gap from the quickest series to the next quickest
+    — the same "how much was actually won here" that mini-sector dominance
+    reports — not the gap to the reference, so with three series the answer does
+    not change meaning depending on which one is the reference.
+
+    A segment any series failed to cover is adjudicated to nobody and breaks the
+    run, rather than being awarded by default to whoever did cover it.
+    """
+    if len(series_ids) < 2 or not segments:
+        return []
+    runs = []
+    for index, segment in enumerate(segments):
+        times = [row[index] for row in transit_by_series]
+        if any(value is None for value in times):
+            runs.append(None)
+            continue
+        order = sorted(range(len(times)), key=lambda i: (times[i], i))
+        best, second = order[0], order[1]
+        runs.append({
+            "winner": best,
+            "margin": float(times[second]) - float(times[best]),
+            "segment": segment,
+        })
+
+    regions = []
+    current = None
+    for entry in runs:
+        if entry is None:
+            current = None
+            continue
+        extends = (current is not None and current["winner"] == entry["winner"]
+                   and (float(entry["segment"]["end"]) - float(current["start"]))
+                   <= CORNER_TABLE["max_region_m"])
+        if extends:
+            current["seconds"] += entry["margin"]
+            current["segments"].append(entry["segment"])
+            current["end"] = entry["segment"]["end"]
+        else:
+            current = {
+                "winner": entry["winner"],
+                "seconds": entry["margin"],
+                "segments": [entry["segment"]],
+                "start": entry["segment"]["start"],
+                "end": entry["segment"]["end"],
+            }
+            regions.append(current)
+
+    out = []
+    for region in regions:
+        corners = [s["corner"] for s in region["segments"] if s["corner"] is not None]
+        if corners:
+            label = (f"T{corners[0]}" if len(corners) == 1
+                     else f"T{corners[0]}–T{corners[-1]}")
+        else:
+            label = region["segments"][0]["label"]
+        out.append({
+            "label": label,
+            "seriesId": series_ids[region["winner"]],
+            "seconds": num(region["seconds"], 3),
+            "startDistance": num(region["start"], 1),
+            "endDistance": num(region["end"], 1),
+            "segments": [s["label"] for s in region["segments"]],
+        })
+    out = [item for item in out
+           if (item["seconds"] or 0.0) >= CORNER_TABLE["min_region_seconds"]]
+    out.sort(key=lambda item: (-(item["seconds"] or 0.0), item["startDistance"]))
+    return out[:limit]
+
+
 # A lap in any of these states cannot be read as an energy-management decision:
 # the driver is lifting because the pit lane, the flag or the stewards told him
 # to. Excluding the lap rather than the event is deliberate — the public feed
@@ -1252,6 +1620,8 @@ __all__ = [
     "lap_frame", "clean_laps", "dist_stats", "kde", "linear_slope", "lap_payload",
     "ideal_lap", "detect_stints", "fuel_coefficient", "fuel_correct_stint",
     "full_throttle_share", "resample_by_distance", "adaptive_mini_sector_count", "mini_sector_dominance",
+    "CORNER_TABLE", "corner_windows", "lap_segments", "corner_window_metrics",
+    "segment_transit_times", "time_gain_regions",
     "smooth", "derived_accelerations", "peak_sustained_deceleration",
     "SUSTAINED_WINDOW_S",
     "DRIVING_STATE", "LIFT_AND_COAST", "race_context", "TRACK_STATUS_CODES",

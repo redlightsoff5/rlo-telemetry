@@ -141,6 +141,24 @@ export function telemetryWorkspace(data, dominance, lift, sel, trackChart, { syn
     redrawForRange();
   }
 
+  /* The one way in from outside this workspace. The corner table lives in
+     another tab and must be able to point the telemetry at a corner without
+     owning a second zoom implementation: it hands over a distance window and
+     everything that reads `sync.range` follows, exactly as the zoom buttons
+     and the wheel already do. Republished on every render because the closure
+     it points at is the one belonging to the data currently on screen. */
+  sync.setRange = (next) => setRange(next);
+  sync.focusDistance = (metres) => {
+    const list = data.distance || [];
+    if (!list.length || !Number.isFinite(Number(metres))) return;
+    let nearest = 0;
+    for (let i = 1; i < list.length; i += 1) {
+      if (Math.abs(list[i] - metres) < Math.abs(list[nearest] - metres)) nearest = i;
+    }
+    setCursor(sync, nearest);
+  };
+  sync.lapDistance = lapDistance;
+
   function redrawForRange() {
     tracesChart.draw();
     mapChart.draw();
