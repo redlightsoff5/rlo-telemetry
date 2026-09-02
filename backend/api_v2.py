@@ -19,10 +19,12 @@ from flask import Blueprint, jsonify, request
 
 import fastf1.exceptions
 from lap_analysis import LapAnalysisService
+from race_trace import build_race_trace
 from comparison import (
     ComparisonRequest,
     ComparisonService,
     ComparisonValidationError,
+    canonical_event_key,
     comparison_cache_key,
 )
 
@@ -1833,6 +1835,37 @@ def telemetry_compare():
     if not result.provisional:
         payload_cache_put(cache_key, result.payload)
     return jsonify(result.payload)
+
+
+@bp.route("/racetrace")
+def racetrace():
+    """The whole race, lap by lap, from ONE session load.
+
+    Deliberately one endpoint rather than one per view: positions, gaps, pit
+    events, flags and stints are all read off the same lap frame, and asking for
+    them separately would load the same race several times and give several
+    chances to disagree about who was leading.
+    """
+    def build():
+        ctx, err = _prepare(code_default="R")
+        if err:
+            return None, err
+        if ctx["kind"] != "race":
+            return None, api_error(
+                "La traza de carrera sólo existe en carreras y sprints.", 422)
+        payload = build_race_trace(
+            ctx["session"], year=ctx["year"], round_number=ctx["round"],
+            session_code=ctx["code"], event_key=canonical_event_key(
+                ctx["meta"].get("location") or ctx["meta"].get("event") or ""),
+            colors=ctx["colors"])
+        payload["event"] = ctx["meta"].get("event")
+        payload["location"] = ctx["meta"].get("location")
+        if not payload.get("available"):
+            return None, api_error(payload.get("reason") or "Sin traza de carrera.", 404)
+        return (payload, ctx["session"]), None
+
+    return _cached("racetrace", build)
+
 
 @bp.route("/lapanalysis/compare", methods=["POST"])
 def lap_analysis_compare():

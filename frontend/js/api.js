@@ -181,6 +181,8 @@ export const api = {
   energyRoster: (base) => get(`/api/v2/energyroster?${base}`),
   energyRanking: (base) => get(`/api/v2/energyranking?${base}`),
   idealLap: (base) => get(`/api/v2/ideallap?${base}`),
+  /* The whole race, lap by lap, from one session load. */
+  raceTrace: (base) => get(`/api/v2/racetrace?${base}`),
   /* Driving, braking and corner metrics for explicit LapRefs, any season. */
   lapAnalysis: (body) => post("/api/v2/lapanalysis/compare", body),
   telemetryComparison: (payload) => post("/api/v2/telemetry/compare", payload),

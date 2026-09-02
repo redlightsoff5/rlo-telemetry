@@ -225,3 +225,44 @@ cuál toca.
 propósito en la iteración del 2026-08-27: el encargo era cerrar la orientación y
 tres defectos de identidad de series, y un refactor transversal de selectores
 habría tocado casi todas las vistas sin ninguna prueba que lo respaldara.
+
+---
+
+## TD-07 · Dos vueltas del mismo piloto en la misma sesión colisionan
+
+**Observado.** Seleccionar `ALO · Q · V8` y `ALO · Q · V5` en el workspace de
+telemetría produce **una sola serie**, no dos. La segunda sustituye a la
+primera en silencio: no hay error, no hay aviso, y el sujeto del análisis pasa a
+ser la última que se eligió.
+
+**Medido el 2026-09-02** con las dos vueltas puestas en la URL. La línea de
+contexto mostró `ALO · Silverstone · Q · V5` y el selector una única fila.
+
+**Dónde.** `frontend/js/telemetryModel.js::sourceKey`, que es
+`sessionKey(sessionRef) + ":" + driver`. El workspace guarda las fuentes en un
+`Map` con esa clave, así que dos vueltas del mismo piloto en la misma sesión son
+la misma entrada. `openIn.js::addToComparison` aplica la misma identidad y
+rechaza la segunda explícitamente.
+
+**Por qué es así.** La clave se diseñó cuando una comparación era «este piloto
+contra aquel»: dentro de una sesión un piloto no puede aparecer dos veces, y
+entre temporadas el año ya distingue. La identidad de SERIE
+(`year:evento:rN:sesión:piloto:VUELTA`) sí incluye la vuelta y es correcta; es la
+clave de FUENTE la que se quedó corta.
+
+**Qué bloquea.**
+
+* comparar dos vueltas de un mismo piloto en una clasificación — el caso más
+  pedido de todos;
+* comparar la Vuelta Ideal con la vuelta real que la origina;
+* cualquier análisis de consistencia vuelta a vuelta dentro de una sesión.
+
+**Para cerrarla.** Llevar `sourceKey` a la identidad completa de la vuelta
+(incluyendo regla y número) y revisar los sitios que asumen «un piloto, una
+fila»: el selector de referencia, el picker de pilotos de la sesión actual, el
+mapa de `currentKeys`, y el rechazo de duplicados de `addToComparison`. No es un
+cambio grande, pero toca la identidad de la selección, y hacerlo en medio de la
+Traza de Carrera habría mezclado dos cosas que fallan de maneras distintas.
+
+**No tocado a propósito** en la iteración del 2026-09-02: el encargo era la
+Traza de Carrera, y esto es un defecto del modelo de selección de telemetría.

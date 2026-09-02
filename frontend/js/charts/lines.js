@@ -16,6 +16,10 @@ import { readable, alpha, dashFor } from "../format.js";
  *   yTicks    explicit tick values
  *   bands     [{from, to, type}]
  *   labelEnds boolean — write the series label at the end of its line
+ *   pointHits boolean — also hit-test every individual point, so a caller can
+ *             identify WHICH series a hover belongs to and not just which x.
+ *             Off by default: the shared hover column is what most of these
+ *             charts want, and 20 series of 60 laps is 1200 extra regions.
  */
 export function linesSpec(opts) {
   const series = opts.series || [];
@@ -25,6 +29,10 @@ export function linesSpec(opts) {
   return {
     height: (width) => Math.round(Math.min(Math.max(width * 0.52, 300), 560)),
     tooltip: opts.tooltip,
+    // Forwarded, not swallowed: a caller that wants to know WHICH point is
+    // under the pointer has nowhere else to be told. Undefined when unused, so
+    // the engine skips it exactly as before.
+    onActive: opts.onActive,
     draw(g) {
       // Measured from the values this chart will actually print, so a points
       // axis and a lap-time axis get the left band each of them needs.
@@ -89,6 +97,12 @@ export function linesSpec(opts) {
             width: g.s(dim ? 1 : (s.highlight ? 2.2 : 1.4)),
             dash: dashFor(s.styleIndex),
           });
+          if (!dim && opts.pointHits) {
+            for (const [index, point] of s.points.entries()) {
+              if (!Number.isFinite(point.x) || !Number.isFinite(point.y)) continue;
+              g.hit({ series: s, point, index }, x(point.x), y(point.y), g.s(5));
+            }
+          }
           if (!dim) {
             for (const marker of s.markers || []) {
               if (!Number.isFinite(marker.x) || !Number.isFinite(marker.y)) continue;

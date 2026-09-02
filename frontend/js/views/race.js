@@ -15,15 +15,29 @@ import { createChart } from "../charts/engine.js";
 import { linesSpec } from "../charts/lines.js";
 import { tableCard, driverCell, textCell } from "../ui/table.js";
 import { tipHtml } from "./pace.js";
+import { raceTraceCard } from "./raceTrace.js";
 import { DASH } from "../format.js";
 
-export async function renderRace(target, { trackChart }) {
+export async function renderRace(target, { trackChart, navigate }) {
   return withState(target, async () => {
-    const [positions, gaps, moments, results] = await Promise.all([
+    /* The energy roster gates ONE button on a panel the user has not opened
+       yet, and it is the slowest request on this page — around four seconds
+       against a warm session. Waiting for it would hold the whole race back to
+       decide the state of a control nobody is looking at, so it is started here
+       and read whenever it lands. Until then the roster is simply unknown,
+       which is the case Open-in already handles by allowing the navigation and
+       letting Energía give the precise reason. */
+    let roster = null;
+    api.energyRoster(state.base)
+      .then((value) => { roster = value; })
+      .catch(() => { roster = null; });
+
+    const [positions, gaps, moments, results, trace] = await Promise.all([
       api.positions(state.base),
       api.gaps(state.base).catch(() => null),
       api.keyMoments(state.base).catch(() => null),
       api.results(state.base).catch(() => null),
+      api.raceTrace(state.base).catch(() => null),
     ]);
 
     const root = el("div");
@@ -35,6 +49,13 @@ export async function renderRace(target, { trackChart }) {
 
     if (moments?.summary) root.append(summaryCard(moments));
     if (results?.results?.length) root.append(resultsCard(results));
+    if (trace?.available) {
+      const energyAvailable = (driver) => {
+        const entry = (roster?.drivers || []).find((item) => item.driver === driver);
+        return entry ? { available: entry.available, reason: entry.reason } : null;
+      };
+      root.append(raceTraceCard(trace, { navigate, energyAvailable }));
+    }
     root.append(positionsCard(positions, trackChart).node);
     if (gaps?.drivers?.length) {
       root.append(gapsCard(gaps, trackChart).node);

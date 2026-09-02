@@ -899,3 +899,45 @@ table.data td.pos { color: var(--text-3); text-align: left; width: 2.4em; }
   .lap-cell { min-width: 56px; height: 30px; }
   .open-in { width: 100%; }
 }
+
+/* ==========================================================================
+   Race trace — one chart, compact controls, one lap in focus
+   ========================================================================== */
+.event-toggles, .driver-toggles { display: flex; flex-wrap: wrap; gap: 4px; }
+.driver-toggles { max-width: 100%; }
+
+.event-toggle, .driver-toggle {
+  font-family: var(--font-mono); font-size: var(--fs-micro); font-weight: 700;
+  letter-spacing: .06em; padding: 3px var(--s-2); border-radius: var(--r-sm);
+  border: 1px solid var(--border); background: transparent; color: var(--text-3);
+  cursor: pointer;
+}
+.event-toggle[aria-pressed="true"], .driver-toggle[aria-pressed="true"] {
+  color: var(--text); background: var(--surface-2); border-color: var(--border-strong);
+}
+.event-toggle:hover, .driver-toggle:hover { color: var(--text); }
+
+/* The lap under the pointer, or the one pinned by a click. It sits under the
+   chart rather than in a panel of its own: it is about the point you are
+   looking at, and it should not push the chart off the screen. */
+.race-lap-detail {
+  display: flex; flex-wrap: wrap; align-items: center; gap: var(--s-2);
+  padding: var(--s-3) 0 0; min-height: 34px;
+}
+.race-lap-head { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s-2); }
+.race-lap-head .bar { width: 3px; height: 16px; border-radius: 2px; flex: 0 0 auto; }
+.race-lap-head strong { font-family: var(--font-mono); font-size: var(--fs-sm); }
+
+.race-chip {
+  font-family: var(--font-mono); font-size: var(--fs-micro); font-weight: 600;
+  padding: 2px var(--s-2); border-radius: 3px;
+  border: 1px solid var(--border); background: var(--surface-2); color: var(--text-2);
+  white-space: nowrap;
+}
+.race-chip.pit { border-color: rgba(233,161,59,.45); color: #e9a13b; }
+.race-chip.warn { border-color: rgba(226,84,74,.45); color: #ff8a80; }
+
+@media (max-width: 640px) {
+  .race-lap-detail { padding-top: var(--s-2); }
+  .driver-toggles { max-height: 84px; overflow-y: auto; }
+}
