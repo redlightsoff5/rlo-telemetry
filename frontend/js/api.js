@@ -183,6 +183,10 @@ export const api = {
   idealLap: (base) => get(`/api/v2/ideallap?${base}`),
   /* The whole race, lap by lap, from one session load. */
   raceTrace: (base) => get(`/api/v2/racetrace?${base}`),
+  /* Fire-and-forget: starts the session's energy calibration server-side and
+     returns at once. Deliberately NOT cached here — its answer is a status,
+     not data, and a cached "building" would stop the next visit asking. */
+  energyPrepare: (base) => fetch(`/api/v2/energy/prepare?${base}`).then((r) => r.json()),
   /* Driving, braking and corner metrics for explicit LapRefs, any season. */
   lapAnalysis: (body) => post("/api/v2/lapanalysis/compare", body),
   telemetryComparison: (payload) => post("/api/v2/telemetry/compare", payload),

@@ -210,7 +210,12 @@ class Graphics {
     const padBottom = this.s(o.bottom ?? 8);
 
     let left = padLeft;
-    if (o.yTitle) left += titleBand(TYPE.axisTitle);
+    // A rotated title is measured by its FONT height across the band, and that
+    // band was exactly 1.5x the size with nothing to spare — a zero-contact
+    // measurement, which is not the same as a safe one. A couple of pixels
+    // either side costs nothing and stops the descenders of a "(s)" or a "ç"
+    // touching the ticks beside it.
+    if (o.yTitle) left += titleBand(TYPE.axisTitle) + this.s(3);
     if (o.gutterText) left += this.measure(o.gutterText, o.gutterSize ?? TYPE.label, 700, true) + gap;
     if (o.yTicks) left += this.measure(o.yTicks, TYPE.tick, 500, true) + gap;
 
@@ -248,7 +253,7 @@ class Graphics {
     // Remembered so axisX/axisY place their titles in the band reserved for
     // them, rather than somewhere inside the data.
     this._bands = {
-      yTitleX: padLeft + titleBand(TYPE.axisTitle) * 0.6,
+      yTitleX: padLeft + this.s(2) + titleBand(TYPE.axisTitle) * 0.6,
       xTitleY: this.height - padBottom - markBand
         - (o.xSubTitle ? this.s(TYPE.micro) * 1.7 : 0),
       xSubY: this.height - padBottom - markBand,
@@ -387,11 +392,26 @@ class Graphics {
     }
     if (title) {
       const ctx = this.ctx;
+      /* A rotated title runs along the PLOT HEIGHT, so its length is bounded by
+         the axis it labels, not by the band reserved for it. "Variación de
+         ritmo (s)" is about 355px at the on-screen size and fits a 449px plot;
+         the same label in a 1.7x social export, or on a chart squeezed into a
+         short card, does not. Reserving more left band cannot help — the
+         constraint is vertical — so the title steps down in size until it fits,
+         and is centred on whatever it ends up being. Shrinking is bounded: a
+         title that would have to go below `floor` is left at `floor` and
+         centre-clipped, which is still better than silently losing both ends. */
+      const available = (p.y1 - p.y0) - this.s(8);
+      const floor = TYPE.axisTitle * 0.72;
+      let size = TYPE.axisTitle;
+      while (size > floor && this.measure([title], size, 650) > available) {
+        size -= 0.5;
+      }
       ctx.save();
       ctx.translate(this._bands ? this._bands.yTitleX : this.s(12), (p.y0 + p.y1) / 2);
       ctx.rotate(-Math.PI / 2);
       this.text(title, 0, 0, {
-        size: TYPE.axisTitle, weight: 650, color: this.t.text, align: "center",
+        size, weight: 650, color: this.t.text, align: "center",
       });
       ctx.restore();
     }
@@ -458,25 +478,39 @@ class Graphics {
    */
   watermark({ strength = null } = {}) {
     const quiet = this.brandStyle === "quiet";
-    const opacity = strength ?? (quiet ? 0.16 : this.exporting ? 0.24 : 0.16);
-    const size = Math.max(TYPE.micro, Math.min(this.width * 0.016, 13.5));
-    const pad = this.s(9);
-    const right = !quiet;
-    const x = right ? this.width - pad : pad;
-    const y = this.height - this.s(3);
-    const align = right ? "right" : "left";
+    /* Centred in the PLOT, not tucked into a corner.
+
+       A corner mark is the first thing a crop removes and the easiest thing to
+       miss, and it competed with whatever else lived in that corner. Centred
+       over the data it survives any crop of the picture, and at these
+       opacities it reads as ground texture rather than as a label: the series
+       are drawn before this and stay legible through it.
+
+       The PLOT rather than the canvas, so it can never sit over an axis, a
+       tick or an axis title. */
+    const opacity = strength ?? (quiet ? 0.07 : this.exporting ? 0.10 : 0.08);
+    const p = this.plot;
+    const width = Math.max(0, p.x1 - p.x0);
+    const height = Math.max(0, p.y1 - p.y0);
+    // A mark wider than the plot is not subtle, it is an obstruction.
+    let size = Math.max(TYPE.micro, Math.min(this.width * 0.030, 30));
+    while (size > TYPE.micro && this.measure([WATERMARK_HANDLE], size, 800) > width * 0.62) {
+      size -= 0.5;
+    }
+    const x = (p.x0 + p.x1) / 2;
+    const y = (p.y0 + p.y1) / 2;
 
     this.ctx.save();
     this.ctx.globalAlpha = opacity;
-    const handleW = this.text(WATERMARK_HANDLE, x, y, {
-      size, weight: 800, color: this.t.text, align, baseline: "bottom",
+    this.text(WATERMARK_HANDLE, x, y, {
+      size, weight: 800, color: this.t.text, align: "center", baseline: "middle",
     });
-    if (!quiet) {
-      // The product name stays, one notch quieter: the handle is the identifier
-      // people are meant to walk away with.
-      this.ctx.globalAlpha = opacity * 0.6;
-      this.text("RLO\u00b7TELEMETRY", x - handleW - this.s(8), y, {
-        size: size * 0.85, weight: 700, color: this.t.text, align, baseline: "bottom",
+    if (!quiet && height > size * 3) {
+      // The product name sits under the handle, quieter again, and only when
+      // there is room for it without crowding the mark.
+      this.ctx.globalAlpha = opacity * 0.62;
+      this.text("RLO·TELEMETRY", x, y + size * 0.95, {
+        size: size * 0.62, weight: 700, color: this.t.text, align: "center", baseline: "middle",
       });
     }
     this.ctx.restore();

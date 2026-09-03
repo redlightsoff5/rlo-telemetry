@@ -93,12 +93,26 @@ function summaryCard(moments) {
 }
 
 /* ---------------- Classification ---------------- */
-function resultsCard(data) {
+/* Exported because the Carrera view only exists for races, and the
+   classification is not a race-only fact: a qualifying session has one, and so
+   does a practice session. The Overview mounts THIS card for those, rather than
+   a second, weaker table living somewhere else. */
+export function resultsCard(data) {
   const rows = data.results;
+  /* Three session shapes, decided by what the data actually carries rather
+     than by a session code. A practice session has no grid, no points and no
+     classification status, and showing it those columns full of dashes — which
+     is what it used to get — implies a race that everybody failed to finish. */
   const isQuali = rows.some((r) => r.q1 || r.q2 || r.q3);
+  const isPractice = !isQuali
+    && rows.some((r) => r.best)
+    && !rows.some((r) => r.time || r.points || r.grid);
+
   const head = isQuali
     ? ["Pos", "Piloto", "Equipo", "Q1", "Q2", "Q3"]
-    : ["Pos", "Piloto", "Equipo", "Parrilla", "Tiempo", "Puntos", "Estado"];
+    : isPractice
+      ? ["Pos", "Piloto", "Equipo", "Mejor vuelta", "Gap", "Vueltas"]
+      : ["Pos", "Piloto", "Equipo", "Parrilla", "Tiempo", "Puntos", "Estado"];
 
   const body = rows.map((r) => [
     el("td.pos", {}, r.position ?? DASH),
@@ -106,7 +120,9 @@ function resultsCard(data) {
     textCell(r.team),
     ...(isQuali
       ? [r.q1, r.q2, r.q3]
-      : [r.grid, r.time, r.points, textCell(r.status)]),
+      : isPractice
+        ? [r.best, r.gap, r.laps]
+        : [r.grid, r.time, r.points, textCell(r.status)]),
   ]);
 
   return tableCard({
@@ -116,7 +132,7 @@ function resultsCard(data) {
     methodology: {
       source: "Clasificación oficial de la sesión vía FastF1 (Ergast para sesiones ya publicadas).",
       filtering: "Se muestran todos los pilotos inscritos, incluidos los no clasificados.",
-      calculation: "Sin cálculo: son los datos publicados. En libres, donde no hay clasificación oficial, el orden se deriva de la mejor vuelta.",
+      calculation: "Sin cálculo: son los datos publicados. En libres, donde no hay clasificación oficial, el orden se deriva de la mejor vuelta y se muestran mejor tiempo, diferencia y vueltas completadas en lugar de parrilla, puntos y estado.",
       assumptions: "Ninguno.",
       limitations: "La clasificación de una sesión recién terminada puede tardar en publicarse y aparecer incompleta.",
     },
@@ -128,6 +144,7 @@ function resultsCard(data) {
       posicion: r.position, piloto: r.abbreviation, nombre: r.driver, equipo: r.team,
       parrilla: r.grid, tiempo: r.time, puntos: r.points, estado: r.status,
       q1: r.q1, q2: r.q2, q3: r.q3,
+      mejor_vuelta: r.best, gap: r.gap, vueltas: r.laps,
     })),
   }).node;
 }

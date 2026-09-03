@@ -546,7 +546,12 @@ table.data td.pos { color: var(--text-3); text-align: left; width: 2.4em; }
 /* ---------- Per-driver lap selection --------------------------------------- */
 .lap-picks {
   display: grid; gap: var(--s-2);
-  grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
+  /* A row carries an identity, a REF state, two selectors and a lap time —
+     about 570px laid out on one line. At 280px the identity was the only
+     flexible thing in it and lost 45px of "LEC · 2026 · V60" to the clip; at
+     340px it fitted but wrapped to three lines. Give the row the width it
+     actually needs and it is both correct AND shorter than it started. */
+  grid-template-columns: repeat(auto-fill, minmax(min(560px, 100%), 1fr));
 }
 .lap-pick {
   display: flex; align-items: center; gap: var(--s-2); flex-wrap: wrap;
@@ -555,18 +560,30 @@ table.data td.pos { color: var(--text-3); text-align: left; width: 2.4em; }
 }
 .lap-pick.is-reference { border-color: var(--accent); }
 .lap-pick .bar { width: 3px; align-self: stretch; min-height: 22px; border-radius: 2px; flex: 0 0 auto; }
-.lap-pick .who { font-family: var(--font-mono); font-weight: 700; letter-spacing: .04em; }
+/* Which lap this row IS. It never shrinks and never wraps: everything else on
+   the row can move to another line, but an identity that reads "LEC · 2026 · V"
+   is worse than no identity at all. */
+.lap-pick .who {
+  font-family: var(--font-mono); font-weight: 700; letter-spacing: .04em;
+  flex: 0 0 auto; white-space: nowrap;
+}
 .lap-pick .ref-tag {
   font-size: 9px; letter-spacing: .08em; text-transform: uppercase; font-weight: 700;
   color: var(--accent); border: 1px solid rgba(70, 213, 200, .35); border-radius: 3px; padding: 0 4px;
+  flex: 0 0 auto; white-space: nowrap; align-self: center;
 }
+.lap-pick .tool-btn.make-ref { flex: 0 0 auto; white-space: nowrap; }
 .lap-pick .lap-value {
   margin-left: auto; font-family: var(--font-mono); font-size: var(--fs-xs);
   color: var(--text-2); font-variant-numeric: tabular-nums; white-space: nowrap;
+  flex: 0 0 auto;
 }
+/* The selectors are what gives way: they carry their own labels and can be read
+   at any width, so they shrink and wrap while the identity holds its ground. */
 .lap-pick select {
   background: var(--surface-3); border: 1px solid var(--border);
   border-radius: 3px; padding: 3px 6px; font-size: var(--fs-xs); color: var(--text);
+  flex: 1 1 130px; min-width: 0; max-width: 100%;
 }
 
 /* ---------- Driver legend with focus --------------------------------------- */

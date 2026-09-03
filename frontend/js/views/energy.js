@@ -74,13 +74,18 @@ export async function renderEnergy(root, { trackChart }) {
   const rankSlot = el("div");
   root.append(regSlot, detailSlot, raceSlot, rankSlot);
 
-  // The roster is the cheap input check for every driver in the session. It
-  // decides who the selector offers; the expensive model runs only for the
-  // driver and lap actually chosen.
-  let roster = null;
-  try {
-    roster = await api.energyRoster(state.base);
-  } catch { /* the detail view degrades to its own defaults */ }
+  /* The roster says WHO can be analysed. It was described here as a cheap
+     input check and is not one: it needs the session's TELEMETRY layer, which
+     measured 4.1 s locally and 15.6 s on the deployed Space, and awaiting it
+     before the analysis meant the selected lap could not even start until it
+     returned.
+
+     It is only genuinely needed to CHOOSE a default driver. When the lap was
+     handed over by Lap Discovery or the ideal-lap table, or when a selection
+     is already remembered, nothing about the primary analysis depends on it —
+     so it runs alongside and fills the selector in when it lands. */
+  const rosterPromise = api.energyRoster(state.base).catch(() => null);
+
   // A lap handed over by lap discovery or the ideal-lap table wins over any
   // default: "Abrir en Energía" has to mean THIS lap, not this driver's best.
   const handover = state.energyLapRef;
@@ -92,9 +97,22 @@ export async function renderEnergy(root, { trackChart }) {
     // of the session, which is not what "open this lap" asked for.
     state.energyLapRef = null;
     writeUrl();
-  } else if (roster && !energySel.picks.length) {
-    energySel.picks = roster.drivers.filter((d) => d.available)
-      .slice(0, 2).map((d) => d.driver);
+  }
+
+  let roster = null;
+  if (!energySel.picks.length) {
+    // Nothing handed over and nothing remembered: the roster is the only thing
+    // that can say who is analysable, so this is the one path that must wait.
+    roster = await rosterPromise;
+    if (roster) {
+      /* Two, as before. Narrowing this to one was tried and measured: a cold
+         qualifying solve costs 25.5 s for one driver and 25.8 s for two, so the
+         expense is shared setup inside the solve rather than per-lap work.
+         Defaulting to one would have bought 0.3 s and cost the reader the
+         comparison. */
+      energySel.picks = roster.drivers.filter((d) => d.available)
+        .slice(0, 2).map((d) => d.driver);
+    }
   }
 
   // The selected lap comes FIRST and alone. The ranking solves the whole grid,
@@ -106,8 +124,18 @@ export async function renderEnergy(root, { trackChart }) {
   mountRankingLauncher(rankSlot, trackChart);
 
   // A stint only exists in a race or a sprint. Offering the evolution view for
-  // a qualifying session would be offering a chart of one point.
-  if (state.kind === "race") await loadRaceEvolution(raceSlot, trackChart);
+  // a qualifying session would be offering a chart of one point. Not awaited:
+  // it is a second analysis, and the selected lap above is the answer the page
+  // was opened for.
+  if (state.kind === "race") loadRaceEvolution(raceSlot, trackChart);
+
+  // If the analysis started without it, the roster fills the selector in when
+  // it arrives: same call, already resolved, so the re-render is a cache hit.
+  if (!roster) {
+    rosterPromise.then((late) => {
+      if (late) loadDetail(detailSlot, regSlot, trackChart, late);
+    });
+  }
 }
 
 /* The ranking is secondary work, so it announces its cost and waits to be
@@ -361,6 +389,22 @@ function socSemanticsCard(data, drivers) {
      soc.absolute
        ? "Las restricciones de la ventana fijan el nivel en esta vuelta."
        : (soc.absoluteReason || "El nivel de partida no queda determinado por la ventana.")],
+    // The convention the main chart is drawn against, stated where the rest of
+    // the SoC vocabulary is defined rather than buried in a chart note.
+    ["SoC estimado · anclaje superior", (!soc.absolute && soc.estimatedStartMj != null)
+      ? `parte de ${Number(soc.estimatedStartMj).toFixed(2)} MJ`
+      : (soc.absolute ? "nivel fijado por las restricciones" : DASH),
+     soc.estimatedAnchorNote
+       || "El gráfico principal dibuja un nivel en MJ; cuando la ventana no fija el punto de partida, se ancla en el mayor nivel inicial compatible con ella."],
+    // The four numbers that describe the anchored trajectory, together, so the
+    // shape of the lap is readable without hovering the chart.
+    ["Recorrido estimado (ini · máx · mín · fin)",
+     [soc.estimatedStartMj, soc.estimatedPeakMj, soc.estimatedMinMj, soc.estimatedEndMj]
+       .every((v) => v != null)
+       ? `${soc.estimatedStartMj.toFixed(2)} · ${soc.estimatedPeakMj.toFixed(2)} · `
+         + `${soc.estimatedMinMj.toFixed(2)} · ${soc.estimatedEndMj.toFixed(2)} MJ`
+       : DASH,
+     "El máximo toca el techo de la ventana por construcción: eso ES el anclaje superior."],
     ["Intervalo E0 factible",
      (soc.feasibleE0LowMj != null && soc.feasibleE0HighMj != null)
        ? `${soc.feasibleE0LowMj.toFixed(2)} – ${soc.feasibleE0HighMj.toFixed(2)} MJ`
@@ -385,8 +429,10 @@ function socSemanticsCard(data, drivers) {
       el("span.micro", {}, "velocidad · acelerador · freno · marcha · RPM"),
       el("span.tag.modelled", {}, "MODELO RLO"),
       el("span.micro", {}, "despliegue MGU-K · recuperación · ΔSoC · banda factible")));
-  card.setNote("ΔSoC desde inicio parte de 0.00 MJ y no necesita conocer el nivel absoluto. "
-    + "La trayectoria normalizada ancla su MÁXIMO al techo de la ventana; no fuerza la primera muestra.");
+  card.setNote("El gráfico principal muestra un SoC ESTIMADO en MJ. Trayectoria anclada al mayor "
+    + "nivel inicial compatible con la ventana reglamentaria de 4 MJ: es una cota superior del "
+    + "recorrido reconstruido, no un SoC identificado. El intervalo factible de ese nivel se "
+    + "publica arriba, y ΔSoC sigue disponible como magnitud puramente relativa.");
   return card.node;
 }
 
@@ -493,8 +539,9 @@ function traceCard(data, drivers, ui, rerender, trackChart) {
     context: exportContext,
     methodology: data.methodology,
     note: "La envolvente punteada detrás de la potencia es el artículo C5.2.8 evaluado a la "
-      + "velocidad medida: eso es OFICIAL. La línea de color es la estimación. Un SoC "
-      + "dibujado a trazos es un nivel relativo, no absoluto.",
+      + "velocidad medida: eso es OFICIAL. La línea de color es la estimación. El SoC se "
+      + "dibuja como nivel TOTAL en MJ; a trazos cuando su punto de partida no lo fijan las "
+      + "restricciones y se ancla en el más alto compatible con la ventana de 4 MJ.",
     csv: () => traceCsv(drivers),
   });
 
@@ -544,9 +591,18 @@ function buildTraceOpts(data, drivers, ui) {
 
   const series = drivers.map((d) => {
     const t = d.trace;
+    /* The main chart answers "what was the battery doing", so it plots a TOTAL
+       level in MJ whenever one can be estimated — which is always, unless the
+       reconstructed trajectory does not fit the window at all.
+
+       Order of preference: the level the constraints PINNED (socMj), then the
+       level anchored at the top of the feasible interval (socEstimatedMj), and
+       only if neither exists the relative trace. The relative shape is still
+       right, and still unreadable as an answer: "the store moved 2.6 MJ" does
+       not say whether the car was managing a full battery or an empty one. */
     const socKey = usePct
-      ? (t.socAbsolute ? "socPct" : "socDeltaPct")
-      : (t.socAbsolute ? "socMj" : "socDeltaMj");
+      ? (t.socAbsolute ? "socPct" : (t.socEstimatedPct ? "socEstimatedPct" : "socDeltaPct"))
+      : (t.socAbsolute ? "socMj" : (t.socEstimatedMj ? "socEstimatedMj" : "socDeltaMj"));
     const bandPct = d.soc.bandPct;
     const band = usePct ? bandPct : (isNum(bandPct) ? bandPct / 100 * (d.soc.windowMj || 4) : null);
     return {
@@ -563,9 +619,13 @@ function buildTraceOpts(data, drivers, ui) {
     };
   });
 
+  /* "estimado" and the anchor, never a bare "SoC": the level is a bound the
+     regulation's window implies, not a quantity anyone measured. */
   const socLabel = reference.trace.socAbsolute
-    ? "Estado del ES estimado"
-    : "Estado del ES estimado (relativo al inicio de vuelta)";
+    ? "SoC estimado"
+    : (reference.trace.socEstimatedMj
+      ? "SoC estimado · anclaje superior"
+      : "SoC relativo al inicio de vuelta");
 
   // Two cars get a difference panel. "Where does he spend more" and "where does
   // he claw it back" are questions about the GAP, and a reader asked to
@@ -575,7 +635,8 @@ function buildTraceOpts(data, drivers, ui) {
     const [a, b] = pair;
     const socOf = (d) => (d.trace.socAbsolute
       ? (usePct ? d.trace.socPct : d.trace.socMj)
-      : (usePct ? d.trace.socDeltaPct : d.trace.socDeltaMj)) || [];
+      : (usePct ? (d.trace.socEstimatedPct || d.trace.socDeltaPct)
+        : (d.trace.socEstimatedMj || d.trace.socDeltaMj))) || [];
     const sa = socOf(a);
     const sb = socOf(b);
     const pa = a.trace.mgukKw || [];

@@ -54,15 +54,33 @@ function build(data, navigate, trackChart) {
   root.append(snapshotBlock(data, navigate));
   root.append(filteringBlock(data));
 
-  // Conditions and event history are context rather than analysis, so they
-  // load after the page is usable and simply do not appear when absent.
+  /* The session's own classification. A race carries it in the Carrera view,
+     which does not exist for practice or qualifying — so those sessions had a
+     final table with nowhere to be. It is the SAME card, imported rather than
+     rewritten, and it loads without blocking the page like everything else
+     here. */
+  const resultsSlot = el("div");
   const weatherSlot = el("div");
   const briefingSlot = el("div");
-  root.append(weatherSlot, briefingSlot);
+  root.append(resultsSlot, weatherSlot, briefingSlot);
+  if (state.kind !== "race") loadResults(resultsSlot);
   loadWeather(weatherSlot, trackChart);
   loadBriefing(briefingSlot);
 
   return root;
+}
+
+/* ---------------- Session classification ---------------- */
+async function loadResults(slot) {
+  let data;
+  try {
+    data = await api.results(state.base);
+  } catch {
+    return;                                   // no classification published yet
+  }
+  if (!data?.results?.length) return;
+  const { resultsCard } = await import("./race.js");
+  mount(slot, resultsCard(data));
 }
 
 /* ---------------- KPI cards ---------------- */

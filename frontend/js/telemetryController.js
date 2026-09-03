@@ -606,6 +606,11 @@ export async function buildTelemetryController({
         role: index === 0 ? "reference" : "comparison",
       })),
     });
+    /* Measured, and left alone. Folding the picks into the control row to get
+       one compact region took the selection from 169px to 237px: a pick is not
+       a chip, it carries a rule selector, a manual lap selector and a remove
+       button, so a row of them wraps rather than sitting beside the reference.
+       The framing around these rows is what got lighter instead. */
     card.setControls([referenceControl, comparePicker, historyButton]);
     card.setBody(picks, historyHost);
     card.setSocialLayout((format, frame) => {

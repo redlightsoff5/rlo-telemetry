@@ -311,7 +311,11 @@ function renderLiftCoast(slot, analysis, trackChart, compare) {
   }));
   const head = el("div.section-head",
     el("div",
-      el("h2", {}, ["Lift & coast estimado ", el("span.badge-derived", {}, "Derivado")]),
+      /* The "Derivado" badge sat in the title saying what the sentence below it
+         already says at length. "estimado" is in the title and the lede states
+         outright that this is inferred from the pedal — the honesty is intact
+         and the heading stops carrying a chip that repeats it. */
+      el("h2", {}, "Lift & coast estimado"),
       el("p.lede", {}, "Levantar antes de frenar. El feed público no publica ninguna orden de gestión de energía, así que esto se infiere del pedal, no se mide.")),
     el("div.rule"));
 

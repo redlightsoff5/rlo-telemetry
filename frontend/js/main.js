@@ -323,6 +323,15 @@ async function loadSession(preferredSection, { push = true } = {}) {
     steps.setStep(1);
     renderContextHeader();
     buildNav();
+    /* Start the session's energy calibration now, not when the Energy tab is
+       clicked. It costs about 29 s, it does not depend on which lap is
+       eventually selected, and the server coalesces: whoever opens the tab
+       attaches to this run instead of starting a second one.
+
+       Triggered HERE rather than from the Overview because a deep link opens
+       whichever section the URL names — arriving straight at Telemetry or
+       Ritmo must warm it too. Nothing awaits it. */
+    warmEnergy();
     await navigate(sectionToOpen(preferredSection), { push });
   } catch (error) {
     state.loaded = false;
@@ -461,6 +470,13 @@ async function renderSection() {
 }
 
 /** Keep the Sesión / Temporada chips agreeing with where the app actually is. */
+/* Fire-and-forget. Only for seasons the energy model actually covers, so a
+   2024 session does not ask the server to prepare something it will refuse. */
+function warmEnergy() {
+  if (!currentSections().includes("energy")) return;
+  api.energyPrepare(state.base).catch(() => { /* the tab asks for itself */ });
+}
+
 function markContext() {
   for (const button of nodes.switch.children) {
     button.setAttribute("aria-selected", String(button.dataset.context === state.context));

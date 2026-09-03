@@ -282,3 +282,12 @@ img { max-width: 100%; display: block; }
   max-width: var(--page-max); margin-inline: auto;
 }
 .footer a { color: var(--text-2); }
+
+/* ---------- Shell density ------------------------------------------------ *
+ * Measured at 1440x900: 200px of shell above the first analytical view —
+ * topbar 56, context header 72, section nav 53. None of it is removable
+ * (identity, orientation, navigation) but the context header spends a --s-3
+ * band above and below two lines of text, and the nav a --s-4 margin below a
+ * border it already has. Same information, less air. */
+.context-header { padding: var(--s-2) 0; }
+.section-nav { margin-bottom: var(--s-3); }

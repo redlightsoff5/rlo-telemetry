@@ -41,14 +41,24 @@
 .history-actions { justify-content: flex-end; }
 .history-actions .history-status { margin-right: auto; }
 
+/* A flex row, not a grid.
+   As a grid this was
+       3px minmax(95px, auto) auto minmax(130px, auto) ...
+   and a grid whose tracks do not fit shrinks them toward their MINIMUM, so the
+   identity column sat at exactly 95px and cut "LEC · 2026 · V60" down to
+   "LEC · 2026 · V". A track minimum is a promise the layout breaks under
+   pressure; flex lets the row wrap instead, and the identity is the item that
+   never gives. */
 .series-pick {
-  display: grid; align-items: center;
-  grid-template-columns: 3px minmax(95px, auto) auto minmax(130px, auto) minmax(155px, auto) minmax(115px, 1fr) auto;
+  display: flex; align-items: center; flex-wrap: wrap;
   gap: var(--s-2);
 }
-.series-pick .who { white-space: nowrap; }
-.series-pick .make-ref { font-size: var(--fs-micro); padding: 3px 6px; white-space: nowrap; }
-.series-pick .lap-value { text-align: right; }
+.series-pick .who { white-space: nowrap; flex: 0 0 auto; }
+.series-pick .ref-tag { flex: 0 0 auto; }
+.series-pick .make-ref { font-size: var(--fs-micro); padding: 3px 6px; white-space: nowrap; flex: 0 0 auto; }
+.series-pick select { flex: 1 1 130px; min-width: 0; }
+.series-pick .lap-value { text-align: right; margin-left: auto; flex: 0 0 auto; }
+.series-pick .token-x { flex: 0 0 auto; }
 .history-add { white-space: nowrap; }
 
 .telemetry-workspace {
@@ -153,12 +163,13 @@
   .telemetry-workspace .trackmap { aspect-ratio: 16 / 10; min-height: 205px; }
   .history-fields { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .historical-form-head { align-items: flex-start; }
-  .series-pick {
-    grid-template-columns: 3px minmax(90px, 1fr) auto auto;
-    gap: var(--s-2);
-  }
-  .series-pick select { grid-column: 2 / -1; min-height: 40px; }
-  .series-pick .lap-value { grid-column: 2 / -1; text-align: left; }
+  /* The row is a flex wrap now, so these are flex rules: the grid overrides
+     that used to live here became inert the moment the base rule changed, and
+     an inert rule reads like a live one. */
+  .series-pick { gap: var(--s-2); }
+  /* Full width and a real touch target on a phone. */
+  .series-pick select { flex: 1 1 100%; min-height: 40px; }
+  .series-pick .lap-value { flex: 1 1 100%; text-align: left; margin-left: 0; }
   .channel-chip { min-height: 38px; }
   .focus-chip { min-height: 38px; }
   .comparison-summary { max-height: 190px; }
@@ -378,3 +389,64 @@
   .time-gain-row .gain { margin-left: 0; }
   .time-gain-row .where { width: 100%; }
 }
+
+/* ---------- Structural simplification ------------------------------------ *
+ * Measured at 1440x900 before this block: 858px of page above the first
+ * trace, three card borders in the way, and the selection region spending a
+ * head, a control row and a body on one decision.
+ *
+ * Nothing is removed here. The selection stops being a bordered CARD and
+ * becomes a toolbar: it configures the analysis rather than being one, and a
+ * card frame around a control surface is chrome that competes with the result
+ * it configures. */
+.telemetry-view [data-card="telemetry-selection"] {
+  border: 0;
+  background: none;
+  border-radius: 0;
+}
+.telemetry-view [data-card="telemetry-selection"] > .card-head {
+  border-bottom: 0;
+  padding: 0 0 var(--s-2);
+}
+.telemetry-view [data-card="telemetry-selection"] > .card-head h3 {
+  font-size: var(--fs-micro); font-weight: 700;
+  letter-spacing: .1em; text-transform: uppercase; color: var(--text-3);
+}
+/* The controls and the picks keep their own rows — see the note in
+   telemetryController — but share one frame instead of two, and the body loses
+   its top padding so the two read as a single surface. */
+.telemetry-view [data-card="telemetry-selection"] > .card-controls {
+  padding: var(--s-2) var(--s-3);
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  border-bottom: 0;
+  border-radius: var(--r) var(--r) 0 0;
+  align-items: center;
+}
+.telemetry-view [data-card="telemetry-selection"] > .card-body {
+  padding: var(--s-2) var(--s-3);
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  border-top: 0;
+  border-radius: 0 0 var(--r) var(--r);
+}
+.telemetry-view [data-card="telemetry-selection"] .historical-host:not(:empty) {
+  margin-top: var(--s-2);
+}
+
+/* The HUD reads label-above-value, which is right for a wide grid and wasteful
+   for three cells above the traces. One line each, same values. */
+.telemetry-view .hud-context { gap: var(--s-2) var(--s-4); padding-bottom: 0; margin-bottom: 0; }
+.telemetry-view .hud-cell { flex-direction: row; align-items: baseline; gap: var(--s-2); min-width: 0; }
+.telemetry-view .hud-cell .v { font-size: var(--fs-sm); }
+.telemetry-view .hud-grid-wrap:not(:empty) { margin-top: var(--s-2); }
+
+/* The transport's tallest control is the 34px play button, in an 80px row: the
+   readout wraps to a second line because the scrubber claims the width first.
+   Give the readout its own line only when it needs one, and let the row be as
+   tall as its controls otherwise. */
+.telemetry-view .transport { row-gap: var(--s-1); }
+.telemetry-view .transport .readout {
+  flex: 1 1 100%; min-width: 0; font-size: var(--fs-xs); color: var(--text-2);
+}
+.telemetry-view .transport .readout:empty { display: none; }

@@ -2163,6 +2163,37 @@ def build_traces(sig: LapSignals, dyn: Dynamics, mguk: MgukEstimate,
         trace["socMj"] = None
         trace["socPct"] = None
         trace["socAbsolute"] = False
+
+    # The ESTIMATED total level, in megajoules.
+    #
+    # Where the store sat inside the 4 MJ window is not observable from public
+    # data, and this model used to answer that by publishing only the relative
+    # shape whenever the constraints did not pin it. That is honest and it is
+    # also unreadable: "the store moved 2.6 MJ" does not tell a reader whether
+    # the car was managing a full battery or scraping an empty one.
+    #
+    # So the level is published against a stated convention: the HIGHEST
+    # starting level consistent with never exceeding the window. It is not a
+    # guess dressed as a measurement — it is the tightest upper bound the
+    # regulation's own constraint gives, `window - max(cumulative)`, and the
+    # feasible interval it sits at the top of is published beside it. On a
+    # qualifying lap, where the car does leave the box full, the bound is also
+    # the physical answer and the trace starts at or just under 4.00 MJ. On a
+    # race lap that recovers before it deploys, the bound is lower and the lap
+    # correctly starts lower.
+    #
+    # `socAbsolute` still says whether the constraints PINNED the level; this
+    # trace says where it sits if the car started as full as it could have.
+    if store.e0_high_mj is not None and store.delta_mj is not None:
+        estimated = float(store.e0_high_mj) + store.delta_mj
+        est_mj = np.interp(grid, d, estimated)
+        trace["socEstimatedMj"] = [num(float(x), 4) for x in est_mj]
+        trace["socEstimatedPct"] = [num(float(x) / window_mj * 100.0, 2) for x in est_mj]
+        trace["socAnchor"] = "upper"
+    else:
+        trace["socEstimatedMj"] = None
+        trace["socEstimatedPct"] = None
+        trace["socAnchor"] = None
     delta = np.interp(grid, d, store.delta_mj)
     trace["socDeltaMj"] = [num(float(x), 4) for x in delta]
     trace["socDeltaPct"] = [num(float(x) / window_mj * 100.0, 2) for x in delta]
@@ -2400,6 +2431,31 @@ def analyse_lap(car: pd.DataFrame, position: pd.DataFrame | None,
             "spanMj": num(store.span_mj, 3),
             "spanPct": num(store.span_mj / window * 100, 1),
             "e0LowMj": num(store.e0_low_mj, 3), "e0HighMj": num(store.e0_high_mj, 3),
+            # The level the estimated trace is anchored to, and the convention
+            # that produced it — so the chart can name its own assumption
+            # instead of the reader having to infer it.
+            "estimatedStartMj": num(store.e0_high_mj, 3),
+            "estimatedStartPct": num(store.e0_high_mj / window * 100
+                                     if store.e0_high_mj is not None else None, 1),
+            "estimatedEndMj": num(
+                store.e0_high_mj + float(store.delta_mj[-1])
+                if store.e0_high_mj is not None else None, 3),
+            # Peak and floor of the anchored trajectory. The peak is the window
+            # ceiling by construction — that is what "upper anchor" means — and
+            # publishing it says so rather than leaving it to be noticed.
+            "estimatedPeakMj": num(
+                store.e0_high_mj + float(np.max(store.delta_mj))
+                if store.e0_high_mj is not None else None, 3),
+            "estimatedMinMj": num(
+                store.e0_high_mj + float(np.min(store.delta_mj))
+                if store.e0_high_mj is not None else None, 3),
+            "estimatedAnchor": "upper" if store.e0_high_mj is not None else None,
+            "estimatedAnchorNote": (
+                "Trayectoria anclada al mayor nivel inicial compatible con la ventana "
+                f"reglamentaria de {window:.1f} MJ (art. C5.2.9). Es una cota superior del "
+                "recorrido reconstruido, no un SoC identificado: el dato público no dice "
+                "dónde estaba el ES. El intervalo factible se publica al lado."
+                if store.e0_high_mj is not None else None),
             "bandPct": num(_soc_band_pct(band, window), 1),
             "reason": store.reason,
             "windowMj": num(window, 2),

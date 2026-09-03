@@ -930,8 +930,10 @@ function createHud(data, visible) {
       mount(context,
         el("div.hud-cell", el("span.k", {}, "Distancia"), el("span.v", {}, DASH)),
         el("div.hud-cell", el("span.k", {}, "Curva"), el("span.v", {}, DASH)),
-        el("div.hud-cell", el("span.k", {}, "Sector"), el("span.v", {}, DASH)),
-        el("div.hud-hint", {}, "pasa el cursor por un canal o por el circuito"));
+        el("div.hud-cell", el("span.k", {}, "Sector"), el("span.v", {}, DASH)));
+      // The transport's readout, one row above, already says to hover. Two
+      // copies of the same instruction ninety pixels apart is not twice as
+      // helpful.
       mount(grid);
       return;
     }

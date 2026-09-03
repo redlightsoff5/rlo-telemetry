@@ -13,6 +13,9 @@ from __future__ import annotations
 from collections import OrderedDict
 from copy import deepcopy
 
+import logging
+import threading
+
 import numpy as np
 import pandas as pd
 from flask import Blueprint, jsonify, request
@@ -2089,8 +2092,18 @@ def _sector_bounds(lap, tel, lap_distance):
 # changing either invalidates every stored payload without anybody having to
 # remember to clear anything.
 # --------------------------------------------------------------------------- #
+log = logging.getLogger("rlo.api_v2")
+
 _ENERGY_CTX: OrderedDict[tuple, object] = OrderedDict()
 _ENERGY_CTX_MAX = 4
+# Guards both dicts below. The calibration itself runs OUTSIDE this lock —
+# holding a global mutex for 29 s would serialise every other endpoint.
+_ENERGY_CTX_LOCK = threading.Lock()
+# key -> Event, set when the in-flight build for that key finishes.
+_ENERGY_CTX_BUILDING: dict[tuple, threading.Event] = {}
+# Long enough for a cold calibration, short enough that a wedged build does not
+# hold a request thread for ever.
+_ENERGY_CTX_WAIT_S = 180.0
 
 
 def _energy_regulation_supported(ctx) -> bool:
@@ -2104,6 +2117,19 @@ def _energy_regulation_supported(ctx) -> bool:
         ctx["year"], ctx["meta"].get("event"), ctx["code"]).version != "unsupported"
 
 
+def _energy_context_key(ctx):
+    return (ctx["year"], ctx["round"], ctx["code"],
+            ENERGY_MODEL_VERSION, REGULATION_VERSION)
+
+
+def _energy_context_cached(key):
+    with _ENERGY_CTX_LOCK:
+        hit = _ENERGY_CTX.get(key)
+        if hit is not None:
+            _ENERGY_CTX.move_to_end(key)
+        return hit
+
+
 def _energy_context(ctx):
     """The session's energy model, built once and re-used.
 
@@ -2113,25 +2139,73 @@ def _energy_context(ctx):
     leave the ranking endpoint reading a model in which twenty cars have no
     calibration at all — and it would do it silently, because an uncalibrated
     car still produces numbers, just worse ones.
+
+    Building it is the expensive part of the whole Energy view: profiled at
+    29.0 s against 0.27 s for the per-lap solve it feeds. The server is
+    threaded and three endpoints reach this function, so a plain
+    check-then-build let two concurrent misses each run a full calibration —
+    two 29 s solves competing for the same CPU, which on a one-core host is
+    worse than twice as slow. Callers that arrive while a build is in flight
+    now WAIT for that build instead of starting their own.
     """
-    key = (ctx["year"], ctx["round"], ctx["code"],
-           ENERGY_MODEL_VERSION, REGULATION_VERSION)
-    hit = _ENERGY_CTX.get(key)
+    key = _energy_context_key(ctx)
+    hit = _energy_context_cached(key)
     if hit is not None:
-        _ENERGY_CTX.move_to_end(key)
         return hit
+
+    with _ENERGY_CTX_LOCK:
+        hit = _ENERGY_CTX.get(key)
+        if hit is not None:
+            _ENERGY_CTX.move_to_end(key)
+            return hit
+        event = _ENERGY_CTX_BUILDING.get(key)
+        builder = event is None
+        if builder:
+            event = threading.Event()
+            _ENERGY_CTX_BUILDING[key] = event
+
+    if not builder:
+        # Someone else is already paying for this exact calibration.
+        event.wait(timeout=_ENERGY_CTX_WAIT_S)
+        hit = _energy_context_cached(key)
+        if hit is not None:
+            return hit
+        # The builder failed or timed out. Fall through and build it here
+        # rather than leaving the caller with nothing.
+        with _ENERGY_CTX_LOCK:
+            if key not in _ENERGY_CTX_BUILDING:
+                _ENERGY_CTX_BUILDING[key] = threading.Event()
+            event = _ENERGY_CTX_BUILDING[key]
 
     def loader(year, rnd, code):
         return load_session(year, rnd, code, laps=True, telemetry=True)
 
-    built = prepare_session(
-        ctx["session"], ctx["year"], ctx["round"], ctx["code"],
-        ctx["meta"].get("event"), load_session_fn=loader)
-    _ENERGY_CTX[key] = built
-    _ENERGY_CTX.move_to_end(key)
-    while len(_ENERGY_CTX) > _ENERGY_CTX_MAX:
-        _ENERGY_CTX.popitem(last=False)
+    try:
+        built = prepare_session(
+            ctx["session"], ctx["year"], ctx["round"], ctx["code"],
+            ctx["meta"].get("event"), load_session_fn=loader)
+    finally:
+        # Released whatever happened: a waiter must never hang on a build that
+        # raised.
+        with _ENERGY_CTX_LOCK:
+            _ENERGY_CTX_BUILDING.pop(key, None)
+        event.set()
+
+    with _ENERGY_CTX_LOCK:
+        _ENERGY_CTX[key] = built
+        _ENERGY_CTX.move_to_end(key)
+        while len(_ENERGY_CTX) > _ENERGY_CTX_MAX:
+            _ENERGY_CTX.popitem(last=False)
     return built
+
+
+def _energy_context_state(ctx):
+    """ready / building / cold, without starting anything."""
+    key = _energy_context_key(ctx)
+    with _ENERGY_CTX_LOCK:
+        if key in _ENERGY_CTX:
+            return "ready"
+        return "building" if key in _ENERGY_CTX_BUILDING else "cold"
 
 
 def _energy_cache_key(name: str) -> str:
@@ -2211,6 +2285,51 @@ def _resolve_energy_lap(session, df, kind, abbr, lap_no, rule):
             f"No hay una vuelta rápida utilizable para {abbr}.",
             code="fastest_lap_not_found", status=422, details={"driver": abbr})
     return lap, "fastest"
+
+
+@bp.route("/energy/prepare")
+def energy_prepare():
+    """Start the session's energy calibration in the background, and say so.
+
+    The calibration costs about 29 s and the per-lap solve it feeds costs 0.27,
+    so the Energy tab's cold wait is almost entirely this one shared step. It
+    does not depend on which driver or lap is selected, so it does not have to
+    wait until someone picks one: the overview calls this once the session is
+    usable, and by the time the tab is clicked the work is either done or
+    already running — and `_energy_context` makes the click ATTACH to that run
+    rather than start a second one.
+
+    Returns immediately in every case. Nothing on the page waits for this, and
+    a session that never opens Energy simply pays for a thread that finishes
+    unobserved.
+    """
+    ctx, err = _prepare(telemetry=False)
+    if err:
+        return err
+    state = _energy_context_state(ctx)
+    if state != "cold":
+        return jsonify({**ctx["meta"], "status": state})
+
+    year, rnd, code = ctx["year"], ctx["round"], ctx["code"]
+    event = ctx["meta"].get("event")
+
+    def warm():
+        try:
+            # Re-loading here rather than closing over ctx["session"]: the
+            # request's session was loaded WITHOUT telemetry, and the
+            # calibration needs it. load_session upgrades in place and is
+            # itself locked, so this cannot race the foreground.
+            session = load_session(year, rnd, code, laps=True, telemetry=True)
+            _energy_context({"session": session, "year": year, "round": rnd,
+                             "code": code, "meta": {"event": event}})
+        except Exception:  # noqa: BLE001
+            # A failed prefetch must be silent: the tab will try again for
+            # itself and report properly there.
+            log.info("energy prefetch failed for %s/%s/%s", year, rnd, code)
+
+    threading.Thread(target=warm, name=f"energy-prefetch-{year}-{rnd}-{code}",
+                     daemon=True).start()
+    return jsonify({**ctx["meta"], "status": "building"})
 
 
 @bp.route("/energy")
