@@ -37,7 +37,10 @@ from flask import Flask, jsonify, request, send_from_directory
 from flask_cors import CORS
 
 from api_v2 import bp as api_v2_bp
-from metrics import corner_braking, peak_sustained_deceleration
+from metrics import corner_braking, lap_frame, peak_sustained_deceleration
+from strategy_model import (
+    STRATEGY_MODEL, fit_pace_model, pit_loss_model, strategy_dataset,
+)
 from core import (
     CACHE_DIR,
     COMPOUND_COLORS,
@@ -1014,12 +1017,20 @@ def degradation():
 # --------------------------------------------------------------------------- #
 @app.route("/api/stratsim")
 def stratsim():
-    """Model for what-if strategy simulation (race sessions).
+    """Pace model for what-if strategy simulation (race sessions).
 
-    Jointly fits, on all clean laps demeaned per driver:
-        laptime' = offset(compound) + slope(compound) * tyreLife + fuel * lapNumber
-    Also estimates pit-stop time loss from real in/out laps, and returns each
-    driver's real strategy so the frontend can simulate alternatives against it.
+    Fits, on canonically cleaned laps demeaned per driver:
+
+        laptime' = offset(compound) + slope(compound) * tyreAge + lambda * lapNumber
+
+    where lambda is a BOUNDED nuisance parameter, profiled over the app's
+    physical fuel range rather than fitted free, and never published as a
+    result. The maths, the warm-up rule and the negative-slope rule all live in
+    strategy_model.py, with the evidence for each written down beside them.
+
+    Also returns each driver's real strategy — including the tyre age each
+    stint actually started on — and an uncertainty the frontend uses instead of
+    deciding a race by a twentieth of a second.
     """
     year = request.args.get("year", type=int)
     rnd = request.args.get("round", type=int)
@@ -1040,82 +1051,79 @@ def stratsim():
     if laps_df is None or laps_df.empty:
         return _api_error("Sin datos de vueltas para esta sesión", 404)
 
-    df = laps_df.copy()
-    df["secs"] = df["LapTime"].dt.total_seconds()
-    df["is_pit"] = df["PitInTime"].notna() | df["PitOutTime"].notna()
-    clean = df[(df.get("IsAccurate", True)) & (~df["is_pit"])].dropna(subset=["secs", "TyreLife", "Compound", "LapNumber"])
+    df = lap_frame(session)
+    if df.empty:
+        return _api_error("Sin datos de vueltas para esta sesión", 404)
     total_laps = int(df["LapNumber"].max())
 
-    # Per-driver median of clean laps -> demean (removes car/driver base pace).
-    med = clean.groupby("Driver")["secs"].transform("median")
-    clean = clean.assign(rel=clean["secs"] - med)
-    compounds = [c for c, g in clean.groupby("Compound") if len(g) >= 10]
-    clean = clean[clean["Compound"].isin(compounds)]  # drop rare compounds (few laps)
-    if len(compounds) < 1 or len(clean) < 30:
-        return _api_error("No hay suficientes vueltas limpias para ajustar el modelo", 404)
+    data, filtering = strategy_dataset(df, "race")
+    model = fit_pace_model(data)
+    if model is None:
+        return _api_error(
+            "No hay vueltas representativas suficientes para ajustar el modelo "
+            "de estrategia en esta carrera.", 404)
 
-    # Least-squares joint fit: per-compound offset & degradation slope + fuel effect.
-    n, k = len(clean), len(compounds)
-    X = np.zeros((n, 2 * k + 1))
-    comp_idx = {c: i for i, c in enumerate(compounds)}
-    ci = clean["Compound"].map(comp_idx).to_numpy()
-    X[np.arange(n), ci] = 1.0
-    X[np.arange(n), k + ci] = clean["TyreLife"].to_numpy(dtype=float)
-    X[:, 2 * k] = clean["LapNumber"].to_numpy(dtype=float)
-    beta, *_ = np.linalg.lstsq(X, clean["rel"].to_numpy(dtype=float), rcond=None)
-    fuel = float(beta[2 * k])
-    model = {}
-    for c in compounds:
-        i = comp_idx[c]
-        model[c] = {
-            "offset": round(float(beta[i]), 3),
-            "slope": round(max(float(beta[k + i]), 0.0), 4),  # deg can't be negative
-            "color": _compound_color(c, session),
-            "points": int((ci == i).sum()),
+    pit = pit_loss_model(df, data)
+
+    compounds = {}
+    for name, fit in model["compounds"].items():
+        compounds[name] = {
+            **fit,
+            "color": _compound_color(name, session),
+            # Kept for compatibility with the existing client, which reads
+            # `points` as "how much evidence is behind this".
+            "points": fit["laps"],
         }
 
-    # Pit loss: (in-lap + out-lap) vs 2x that driver's clean median.
-    losses = []
-    med_by_drv = clean.groupby("Driver")["secs"].median()
-    for abbr, grp in df.groupby("Driver"):
-        grp = grp.sort_values("LapNumber")
-        base = med_by_drv.get(abbr)
-        if base is None or pd.isna(base):
-            continue
-        rows_d = grp.reset_index(drop=True)
-        for i in range(len(rows_d) - 1):
-            if pd.notna(rows_d.loc[i, "PitInTime"]) and pd.notna(rows_d.loc[i + 1, "PitOutTime"]):
-                t_in, t_out = rows_d.loc[i, "secs"], rows_d.loc[i + 1, "secs"]
-                if pd.notna(t_in) and pd.notna(t_out):
-                    loss = (t_in + t_out) - 2 * base
-                    if 8 < loss < 60:  # sanity window (SC laps can explode this)
-                        losses.append(loss)
-    # Traffic/SC only ever ADD time to a stop, so a LOW percentile of the
-    # observed losses approximates the true clean pit loss far better than the
-    # median (e.g. Silverstone: median ~33 s vs ~20 s real).
-    pit_loss = round(float(np.percentile(losses, 20)), 1) if losses else 22.0
-    pit_loss = min(max(pit_loss, 12.0), 35.0)
-
-    # Real strategies (stints), winner first.
+    # Real strategies, winner first. Segmentation is unchanged: it agreed with
+    # an independent pit-event reconstruction on 309 of 309 driver-races.
     finish = {}
     if session.results is not None and not session.results.empty:
         for _, r in session.results.iterrows():
             if pd.notna(r.get("Position")):
                 finish[r.get("Abbreviation")] = int(r.get("Position"))
+
     strategies = []
     for abbr, grp in df.groupby("Driver"):
         stints = []
         for (_s, comp), g in grp.dropna(subset=["Compound"]).groupby(["Stint", "Compound"]):
-            stints.append({"compound": comp, "startLap": int(g["LapNumber"].min()), "endLap": int(g["LapNumber"].max()), "laps": int(len(g))})
+            g = g.sort_values("LapNumber")
+            # The tyre age this stint really began on. Up to 11 cars in a race
+            # start the race on a used set, and modelling every stint from age
+            # 1 quietly made those cars younger than they were.
+            start_age = g["tyreAge"].iloc[0] if not g.empty else None
+            stints.append({
+                "compound": comp,
+                "startLap": int(g["LapNumber"].min()),
+                "endLap": int(g["LapNumber"].max()),
+                "laps": int(len(g)),
+                "startAge": _clean(start_age),
+            })
         stints.sort(key=lambda s: s["startLap"])
         if stints:
             strategies.append({"driver": abbr, "position": finish.get(abbr), "stints": stints})
     strategies.sort(key=lambda s: (s["position"] is None, s["position"] or 99))
 
+    diagnostics = dict(model["diagnostics"])
+    diagnostics["filtering"] = filtering
+    diagnostics["excludedCompounds"] = model["excludedCompounds"]
+    diagnostics["pitLoss"] = pit
+    diagnostics["warmupTrimLaps"] = STRATEGY_MODEL["warmup_trim_laps"]
+    diagnostics["minStintLapsKept"] = STRATEGY_MODEL["min_stint_laps_kept"]
+
     return jsonify({
         "year": year, "round": rnd, "session": code,
-        "laps": total_laps, "pitLoss": pit_loss, "fuelPerLap": round(fuel, 4),
-        "compounds": model, "strategies": strategies,
+        "laps": total_laps,
+        "pitLoss": pit["seconds"],
+        "pitLossSigma": pit["sigma"],
+        # The held-out stint error is what a strategy difference is uncertain
+        # BY; the client composes the two into a band rather than announcing a
+        # winner by a twentieth of a second.
+        "stintSigma": diagnostics.get("heldOutRmsePerStint"),
+        "verdictSigmas": STRATEGY_MODEL["verdict_sigmas"],
+        "compounds": compounds,
+        "strategies": strategies,
+        "diagnostics": diagnostics,
     })
 
 

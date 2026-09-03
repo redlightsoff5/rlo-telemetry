@@ -12,7 +12,7 @@
 import { el, mount } from "../dom.js";
 import { api } from "../api.js";
 import { state, exportContext } from "../state.js";
-import { withState } from "../ui/states.js";
+import { withState, emptyState } from "../ui/states.js";
 import { chartCard } from "../ui/card.js";
 import { segmented, driverSelector, legend } from "../ui/controls.js";
 import { createChart } from "../charts/engine.js";
@@ -614,10 +614,40 @@ function shortTeam(name) {
 /* ========================================================================== */
 /* Strategy Lab                                                                */
 /* ========================================================================== */
+/* A race where no compound's degradation was measurable — a drying track, say.
+   The honest answer is to say so; the alternative is a simulator pricing plans
+   against tyres it has no evidence about. */
+function cannotPrice(model, unpriceable) {
+  const card = chartCard({
+    id: "strategy-lab",
+    title: "Strategy Lab",
+    filename: "strategy-lab",
+    methodology: {
+      source: "Vueltas limpias reales de esta carrera (FastF1).",
+      filtering: "Filtrado canónico de la aplicación más las 2 primeras vueltas de cada tanda.",
+      calculation: "No se publicó ninguna pendiente de degradación para esta carrera.",
+      assumptions: "Ninguna: no se simuló nada.",
+      limitations: "Una carrera en la que el ritmo no depende de forma medible de la vida del neumático (pista secándose, cambio de condiciones) no permite comparar estrategias sin inventar el desgaste.",
+    },
+    context: () => exportContext(),
+  });
+  card.setBody(emptyState(
+    "No se puede simular esta carrera",
+    `No hay evidencia medible de degradación para ${(unpriceable || []).map(compoundShort).join(", ") || "ningún compuesto"}. `
+    + "Publicar esto como degradación cero haría que una tanda de 40 vueltas costara lo mismo que una de 10."));
+  return card.node;
+}
+
 function strategyLab(model, trackChart) {
-  const compounds = Object.keys(model.compounds);
+  /* A compound whose degradation could not be measured in this race carries no
+     slope at all. It used to carry a zero, which told the simulator the tyre
+     never wore out and made a 40-lap stint cost what a 10-lap one did. */
+  const usable = Object.keys(model.compounds).filter((c) => isNum(model.compounds[c].slope));
+  const unpriceable = Object.keys(model.compounds).filter((c) => !isNum(model.compounds[c].slope));
+  const compounds = usable;
   const drivers = model.strategies;
   const ui = { driver: drivers[0] && drivers[0].driver, pitLoss: model.pitLoss, plan: null };
+  if (!compounds.length) return cannotPrice(model, unpriceable);
   resetPlan();
 
   const editor = el("div.stint-editor");
@@ -631,10 +661,10 @@ function strategyLab(model, trackChart) {
     filename: "strategy-lab",
     methodology: {
       source: "Vueltas limpias reales de esta carrera (FastF1).",
-      filtering: "Se ajusta sobre vueltas precisas fuera de los ciclos de parada, demediadas por piloto para quitar el ritmo base del coche.",
-      calculation: `Ajuste conjunto por mínimos cuadrados: tiempo = desplazamiento(compuesto) + degradación(compuesto) × vida + combustible × vuelta. Coste de parada estimado en ${num(model.pitLoss, 1)} s a partir de las paradas reales, y editable. El resultado es el delta acumulado entre las dos estrategias, vuelta a vuelta.`,
-      assumptions: "El modelo es RELATIVO al ritmo de cada piloto, así que solo compara dos estrategias para el mismo coche. No predice un tiempo total de carrera.",
-      limitations: "No incluye tráfico, Safety Car, adelantamientos ni el límite real de vueltas de un juego de neumáticos. Un plan agresivo puede parecer más rápido aquí y ser imposible en pista.",
+      filtering: `Vueltas representativas según el filtrado canónico de la aplicación (sin vueltas de entrada/salida de boxes, borradas, bajo SC/VSC/bandera roja, amarilla, ni fuera de ritmo) y sin las 2 primeras vueltas de cada tanda, que son calentamiento del neumático y no desgaste. Quedan ${model.diagnostics?.laps ?? DASH} vueltas en ${model.diagnostics?.stints ?? DASH} tandas.`,
+      calculation: `Mínimos cuadrados sobre vueltas demediadas por piloto: tiempo = desplazamiento(compuesto) + degradación(compuesto) × vida del neumático. El coeficiente por número de vuelta es un parámetro molesto ACOTADO al rango físico del modelo, no un resultado: mezcla combustible, evolución de pista y condiciones, y los datos públicos no pueden separarlos. Coste de parada ${num(model.pitLoss, 1)} s (±${num(model.pitLossSigma, 1)} s), editable.`,
+      assumptions: "El modelo es RELATIVO al ritmo de cada piloto, así que solo compara dos estrategias para el mismo coche. No predice un tiempo total de carrera. La primera tanda arranca con la vida real del neumático; las siguientes, con un juego nuevo.",
+      limitations: `El error medido fuera de muestra es de ${num(model.stintSigma, 1)} s por tanda, así que una diferencia menor que la banda no distingue dos estrategias por mucho que el número tenga tres decimales. No incluye tráfico, Safety Car, adelantamientos ni el límite real de vueltas de un juego.`,
     },
     context: () => exportContext(),
     csv: () => cumulative().map((v, i) => ({ vuelta: i + 1, deltaAcumulado: v })),
@@ -693,9 +723,14 @@ function strategyLab(model, trackChart) {
 
   function realPlan() {
     const strategy = drivers.find((d) => d.driver === ui.driver) || drivers[0];
-    return ((strategy && strategy.stints) || []).map((s) => ({
-      compound: s.compound in model.compounds ? s.compound : compounds[0],
+    return ((strategy && strategy.stints) || []).map((s, i) => ({
+      compound: compounds.includes(s.compound) ? s.compound : compounds[0],
       endLap: s.endLap,
+      // The age this stint really began on. Cars do start a race on a used
+      // set, and modelling every stint from age 1 made those cars younger
+      // than they were. Only the first stint can inherit it: a later stint is
+      // a fresh set by definition.
+      startAge: i === 0 && isNum(s.startAge) ? s.startAge : 1,
     }));
   }
 
@@ -706,22 +741,36 @@ function strategyLab(model, trackChart) {
   /* Modelled lap times for a plan, plus the laps it stops on. Editing by END
      LAP is what keeps a plan always covering the whole race — asking for a
      count of laps per stint lets it drift out of sync with the distance. */
+  /* Modelled lap times for a plan, plus the laps it stops on.
+
+     No lap-number term: it is a bounded nuisance parameter of the FIT, and it
+     appeared identically in both profiles, so it cancelled from the answer
+     while still being printed in the methodology as "fuel". */
   function profile(plan) {
     const rel = [];
     const stopLaps = [];
+    const ages = new Map();
     let lap = 1;
     plan.forEach((stint, i) => {
       const end = i === plan.length - 1
         ? model.laps
         : Math.min(stint.endLap, model.laps - (plan.length - 1 - i));
-      const spec = model.compounds[stint.compound] || { offset: 0, slope: 0.05 };
-      for (let life = 1; lap <= end; lap++, life++) {
-        rel.push(spec.offset + spec.slope * life + model.fuelPerLap * lap);
+      const spec = model.compounds[stint.compound];
+      if (!spec || !isNum(spec.slope)) return;
+      const from = i === 0 && isNum(stint.startAge) ? stint.startAge : 1;
+      let sumAge = 0;
+      let laps = 0;
+      for (let life = from; lap <= end; lap++, life++) {
+        rel.push(spec.offset + spec.slope * life);
+        sumAge += life;
+        laps += 1;
       }
+      const seen = ages.get(stint.compound) || { laps: 0, sumAge: 0 };
+      ages.set(stint.compound, { laps: seen.laps + laps, sumAge: seen.sumAge + sumAge });
       if (i < plan.length - 1) stopLaps.push(end);
     });
     while (rel.length < model.laps) rel.push(rel.length ? rel[rel.length - 1] : 0);
-    return { rel, stopLaps };
+    return { rel, stopLaps, ages, stints: plan.length };
   }
 
   function cumulative() {
@@ -738,12 +787,54 @@ function strategyLab(model, trackChart) {
     return out;
   }
 
+  /* How many stints of the alternative differ from the real plan. A stint the
+     two share contributes no error to the DIFFERENCE, so counting every stint
+     would widen the band for a change that was never made. */
+  function differingStints(alt, real) {
+    let n = 0;
+    const most = Math.max(alt.length, real.length);
+    for (let i = 0; i < most; i += 1) {
+      const a = alt[i];
+      const b = real[i];
+      if (!a || !b || a.compound !== b.compound || a.endLap !== b.endLap) n += 1;
+    }
+    return n;
+  }
+
+  /* One sigma on the modelled difference.
+
+     Held-out stint error is what the backtest measured, and those errors do
+     not cancel across a race, so they add in quadrature over the stints that
+     actually changed. The pit term only appears when the plans stop a
+     different number of times — an equal number of identical stops cancels. */
+  function sigma() {
+    const alt = ui.plan;
+    const real = realPlan();
+    const changed = differingStints(alt, real);
+    if (!changed || !isNum(model.stintSigma)) return null;
+    const stops = Math.abs(alt.length - real.length);
+    const pace = (model.stintSigma ** 2) * changed;
+    const pit = isNum(model.pitLossSigma) ? (model.pitLossSigma * stops) ** 2 : 0;
+    return Math.sqrt(pace + pit);
+  }
+
   function breakdown() {
     const real = profile(realPlan());
     const alt = profile(ui.plan);
     const pace = alt.rel.reduce((a, v, i) => a + (v - real.rel[i]), 0);
     const pit = (alt.stopLaps.length - real.stopLaps.length) * ui.pitLoss;
-    return { pace, pit, total: pace + pit, stops: alt.stopLaps.length, realStops: real.stopLaps.length };
+    const total = pace + pit;
+    const s = sigma();
+    const band = isNum(s) ? s * (model.verdictSigmas || 2) : null;
+    /* Three outcomes, not two. The old rule switched verdict at 0.05 s against
+       a measured race-scale error of several seconds. */
+    const call = band === null ? "unknown"
+      : total < -band ? "faster"
+        : total > band ? "slower" : "similar";
+    return {
+      pace, pit, total, sigma: s, band, call,
+      stops: alt.stopLaps.length, realStops: real.stopLaps.length,
+    };
   }
 
   function addStop() {
@@ -800,27 +891,47 @@ function strategyLab(model, trackChart) {
 
     const b = breakdown();
     const final = b.total;
-    verdict.className = `verdict ${final < -0.05 ? "good" : final > 0.05 ? "bad" : ""}`;
+    /* The verdict states which of three things the model can support, and the
+       modelled difference is shown beside it rather than as the headline. A
+       number that reads "+0.18 s" is not a finding when the band is seconds
+       wide. */
+    const VERDICT = {
+      faster: ["good", "tu estrategia habría sido más rápida"],
+      slower: ["bad", "tu estrategia habría sido más lenta"],
+      similar: ["", "igual dentro de la incertidumbre del modelo"],
+      unknown: ["", "sin cambios respecto a la estrategia real"],
+    };
+    const [tone, claim] = VERDICT[b.call];
+    verdict.className = `verdict ${tone}`;
     mount(verdict,
-      el("div", {},
-        el("b", {}, `${final > 0 ? "+" : "−"}${Math.abs(final).toFixed(1)} s`),
-        " · ",
-        final < -0.05 ? "tu estrategia habría sido más rápida"
-          : final > 0.05 ? "tu estrategia habría sido más lenta"
-            : "prácticamente empate"),
+      el("div", {}, el("b", {}, claim)),
       el("div.filter-summary", { style: { marginTop: "var(--s-2)" } },
+        el("span", {}, ["diferencia modelada: ",
+          el("b", {}, `${final > 0 ? "+" : "−"}${Math.abs(final).toFixed(1)} s`)]),
+        isNum(b.band)
+          ? el("span", {}, ["banda del modelo: ", el("b", {}, `±${b.band.toFixed(1)} s`)])
+          : null,
         el("span", {}, ["ritmo: ", el("b", {}, `${b.pace > 0 ? "+" : "−"}${Math.abs(b.pace).toFixed(1)} s`)]),
         el("span", {}, ["paradas: ", el("b", {}, `${b.pit > 0 ? "+" : "−"}${Math.abs(b.pit).toFixed(1)} s`)]),
         el("span", {}, `${b.stops} vs ${b.realStops} paradas`),
         el("span", {}, `coste ${ui.pitLoss} s`)),
+      unpriceable.length
+        ? el("div.micro", { style: { marginTop: "var(--s-2)" } },
+          `Sin datos de degradación medibles para ${unpriceable.map(compoundShort).join(", ")} en esta carrera: no se ofrecen como opción.`)
+        : null,
       el("span.badge-derived", { style: { marginTop: "var(--s-2)", display: "inline-block" } }, "modelado"));
 
     chart.update(deltaSpec());
     card.setMeta([
       `${model.laps} vueltas`,
-      `parada ${ui.pitLoss} s`,
-      ...compounds.map((c) => `${compoundShort(c)} ${delta(model.compounds[c].slope, 3)} s/v`),
-    ]);
+      `parada ${ui.pitLoss} ± ${num(model.pitLossSigma, 1)} s`,
+      isNum(model.stintSigma) ? `error ${num(model.stintSigma, 1)} s/tanda` : null,
+      ...compounds.map((c) => {
+        const spec = model.compounds[c];
+        const mark = spec.fallbackUsed ? " ~" : "";
+        return `${compoundShort(c)} ${delta(spec.slope, 3)} s/v${mark}`;
+      }),
+    ].filter(Boolean));
   }
 
   function deltaSpec() {
