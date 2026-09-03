@@ -22,6 +22,52 @@ h1, h2, h3, h4 { margin: 0; font-weight: 650; line-height: var(--lh-tight); lett
 p { margin: 0 0 var(--s-3); }
 a { color: inherit; }
 button, select, input { font: inherit; color: inherit; }
+
+/* ---------- Native control surfaces ------------------------------------- *
+ * `color: inherit` alone gave every unstyled control the page's light text on
+ * the BROWSER's default white background — white on white, and the selected
+ * value unreadable. Three components had each patched their own selects
+ * locally; the surface is defined once here instead, so a control added
+ * anywhere is readable by default rather than by being remembered.
+ *
+ * `option` needs its own colours: on Windows the native dropdown list does not
+ * inherit from the select, so the list stayed unreadable even when the closed
+ * control looked right. */
+select, input, textarea {
+  background-color: var(--surface-2);
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: var(--r-sm);
+  padding: var(--s-2) var(--s-3);
+  font-size: var(--fs-sm);
+  max-width: 100%;
+}
+select option,
+select optgroup {
+  background-color: var(--surface-2);
+  color: var(--text);
+}
+input::placeholder, textarea::placeholder { color: var(--text-3); opacity: 1; }
+select:hover:not(:disabled), input:hover:not(:disabled) { border-color: var(--border-strong); }
+select:focus-visible, input:focus-visible, textarea:focus-visible,
+button:focus-visible, [role="tab"]:focus-visible, a:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+select:disabled, input:disabled, textarea:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+/* Widgets that draw their own thing keep the platform rendering: a surface
+   forced onto them paints over the tick or the slider track. */
+input[type="checkbox"], input[type="radio"] {
+  background-color: initial; border: initial; padding: 0;
+  accent-color: var(--accent);
+}
+input[type="range"] {
+  background-color: transparent; border: 0; padding: 0;
+  accent-color: var(--accent);
+}
 button { cursor: pointer; }
 img { max-width: 100%; display: block; }
 

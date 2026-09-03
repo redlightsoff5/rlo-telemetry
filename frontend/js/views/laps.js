@@ -23,13 +23,13 @@ import { DASH, lapTime, readable } from "../format.js";
 
 export async function renderLaps(target, { navigate }) {
   return withState(target, async () => {
-    const [catalogue, ideal, roster] = await Promise.all([
-      api.lapsCatalogue(state.base),
-      api.idealLap(state.base).catch(() => null),
-      // Cheap input check, used only to decide whether Energy is offered.
-      api.energyRoster(state.base).catch(() => null),
-    ]);
-    return build(catalogue, ideal, roster, navigate);
+    /* Only the lap grid is awaited. It arrives in about half a second; the
+       ideal lap and the energy roster both need the session's TELEMETRY layer
+       and take four and a half, and awaiting all three together made the page
+       four seconds slower than its own primary content. They now fill in
+       where they belong, and the grid is usable immediately. */
+    const catalogue = await api.lapsCatalogue(state.base);
+    return build(catalogue, navigate);
   }, { steps: ["Cargando el catálogo de vueltas"] });
 }
 
@@ -38,13 +38,17 @@ function currentSessionRef() {
            round: state.round, session: state.session };
 }
 
-function build(catalogue, ideal, roster, navigate) {
+function build(catalogue, navigate) {
   const root = el("div.laps-view");
   const drivers = catalogue.drivers || [];
   if (!drivers.length) {
     root.append(emptyState("Sin vueltas", "Esta sesión no publicó vueltas cronometradas."));
     return root;
   }
+
+  // Filled in by the deferred loads below; until then Energy is simply not
+  // offered, which is the same thing the roster says when it fails.
+  let roster = null;
 
   const ui = { validOnly: false, selected: null };
   const detailSlot = el("div");
@@ -77,7 +81,21 @@ function build(catalogue, ideal, roster, navigate) {
           + "en la herramienta que pueda analizarla — la vuelta exacta viaja contigo.")),
       el("div.rule")),
     detailSlot, gridSlot);
-  if (ideal) root.append(idealLapCard(ideal, navigate, energyAvailable, select, drivers));
+  /* The ideal lap is part of this view, so it keeps its place in the order —
+     it just does not hold the grid up while it loads. */
+  const idealSlot = el("div");
+  root.append(idealSlot);
+  api.idealLap(state.base)
+    .then((ideal) => {
+      if (ideal) mount(idealSlot, idealLapCard(ideal, navigate, energyAvailable, select, drivers));
+    })
+    .catch(() => { /* no ideal lap for this session; the card simply is absent */ });
+
+  // Decides only whether "abrir en Energía" is offered, so it must never be
+  // something the page waits for.
+  api.energyRoster(state.base)
+    .then((data) => { roster = data; })
+    .catch(() => { /* Energy stays unoffered */ });
 
   renderDetail();
   renderGrid();

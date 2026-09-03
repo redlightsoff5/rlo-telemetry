@@ -11,7 +11,7 @@ import { api } from "../api.js";
 import { state } from "../state.js";
 import { withState, emptyState } from "../ui/states.js";
 import { chartCard } from "../ui/card.js";
-import { selectControl } from "../ui/controls.js";
+import { searchableSelect, groupByTeam } from "../ui/controls.js";
 import { createChart } from "../charts/engine.js";
 import { linesSpec } from "../charts/lines.js";
 import { rankingSpec } from "../charts/ranking.js";
@@ -203,21 +203,22 @@ export async function renderH2H(target, { trackChart }) {
     if (!list.drivers?.length) return emptyState("Sin datos", "Todavía no hay carreras disputadas en esta temporada.");
     const ui = { a: list.drivers[0].code, b: list.drivers[1]?.code };
     const slot = el("div");
+    /* Two searchable combos rather than two native selects spanning the page.
+       The combo carries the team colour and the driver's full name, is
+       searchable across twenty-three drivers, and is the control the rest of
+       the app already uses for picking a driver. */
+    const groups = groupByTeam(list.drivers.map((d) => ({ ...d, driver: d.code })));
+    const pickA = searchableSelect({
+      label: "Piloto A", groups, value: ui.a,
+      onChange: (v) => { ui.a = v; load(); },
+    });
+    const pickB = searchableSelect({
+      label: "Piloto B", groups, value: ui.b,
+      onChange: (v) => { ui.b = v; load(); },
+    });
     const root = el("div",
       head("Cara a cara", "Duelo de temporada entre dos pilotos, con su percentil frente a toda la parrilla."),
-      el("div.card-controls", { style: { border: "1px solid var(--border)", borderRadius: "var(--r-lg)", marginBottom: "var(--s-4)" } },
-        selectControl({
-          label: "Piloto A",
-          options: list.drivers.map((d) => ({ value: d.code, label: `${d.code} · ${d.name}` })),
-          value: ui.a,
-          onChange: (v) => { ui.a = v; load(); },
-        }),
-        selectControl({
-          label: "Piloto B",
-          options: list.drivers.map((d) => ({ value: d.code, label: `${d.code} · ${d.name}` })),
-          value: ui.b,
-          onChange: (v) => { ui.b = v; load(); },
-        })),
+      el("div.duel-picker", pickA, el("span.duel-vs", {}, "vs"), pickB),
       slot);
     load();
     return root;
@@ -285,8 +286,19 @@ function duelBlock(data, trackChart) {
 }
 
 function roundsTable(data) {
-  const posCell = (value, dnf) => {
-    if (dnf) return el("td.none", { title: "Abandono" }, "DNF");
+  /* A car that was lapped finished the race. Reporting that as an abandonment
+     was the Season view's oldest data defect: roughly half a field is
+     classified "Lapped", so half the field read as retired. The three ways a
+     race can end early are now distinguished, because they mean different
+     things — a car that never started did not break down. */
+  const OUTCOME = {
+    retired: ["DNF", "Abandono"],
+    dns: ["DNS", "No tomó la salida"],
+    dsq: ["DSQ", "Descalificado"],
+  };
+  const posCell = (value, outcome) => {
+    const mark = OUTCOME[outcome];
+    if (mark) return el("td.none", { title: mark[1] }, mark[0]);
     return isNum(value) ? el("td", {}, `P${value}`) : el("td.none", {}, DASH);
   };
   const head = [
@@ -296,8 +308,8 @@ function roundsTable(data) {
   ];
   const rows = data.rounds.map((r) => [
     textCell(r.name, { sticky: true }),
-    posCell(r.g1), posCell(r.p1, r.dnf1),
-    posCell(r.g2), posCell(r.p2, r.dnf2),
+    posCell(r.g1), posCell(r.p1, r.outcome1),
+    posCell(r.g2), posCell(r.p2, r.outcome2),
   ]);
   return tableCard({
     id: "h2h-rounds",
@@ -306,7 +318,7 @@ function roundsTable(data) {
     methodology: {
       source: "Resultados de carrera y parrilla de cada ronda (Ergast).",
       filtering: "Rondas en las que ambos pilotos tienen resultado.",
-      calculation: "Sin cálculo: posiciones publicadas. DNF marca un abandono.",
+      calculation: "Sin cálculo: posiciones publicadas. Un coche doblado TERMINÓ la carrera; DNF marca un abandono, DNS no tomar la salida y DSQ una descalificación.",
       assumptions: "Ninguno.",
       limitations: "No refleja penalizaciones aplicadas fuera del resultado publicado.",
     },
@@ -316,8 +328,8 @@ function roundsTable(data) {
     meta: [`${data.rounds.length} carreras`],
     csv: () => data.rounds.map((r) => ({
       ronda: r.round, gp: r.name,
-      [`${data.d1.code}_parrilla`]: r.g1, [`${data.d1.code}_final`]: r.p1, [`${data.d1.code}_dnf`]: r.dnf1,
-      [`${data.d2.code}_parrilla`]: r.g2, [`${data.d2.code}_final`]: r.p2, [`${data.d2.code}_dnf`]: r.dnf2,
+      [`${data.d1.code}_parrilla`]: r.g1, [`${data.d1.code}_final`]: r.p1, [`${data.d1.code}_resultado`]: r.outcome1,
+      [`${data.d2.code}_parrilla`]: r.g2, [`${data.d2.code}_final`]: r.p2, [`${data.d2.code}_resultado`]: r.outcome2,
     })),
   }).node;
 }

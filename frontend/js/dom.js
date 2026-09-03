@@ -88,9 +88,16 @@ export function debounce(fn, ms = 120) {
  *  The disposer is idempotent: callers routinely close a menu both from the
  *  outside-click handler and from their own teardown, and a second call must
  *  be a no-op rather than a re-entrant loop. */
-export function dismissable(node, onClose) {
+export function dismissable(node, onClose, ignore = null) {
   let closed = false;
-  const onDoc = (event) => { if (!node.contains(event.target)) close(); };
+  // `ignore` is the control that opened this: once a popup is portalled to the
+  // body its trigger is no longer an ancestor, so without this a click on the
+  // trigger would close and immediately reopen instead of toggling shut.
+  const onDoc = (event) => {
+    if (node.contains(event.target)) return;
+    if (ignore && ignore.contains(event.target)) return;
+    close();
+  };
   const onKey = (event) => { if (event.key === "Escape") close(); };
   function close() {
     if (closed) return;

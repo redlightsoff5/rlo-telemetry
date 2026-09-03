@@ -38,6 +38,9 @@ from flask_cors import CORS
 
 from api_v2 import bp as api_v2_bp
 from metrics import corner_braking, lap_frame, peak_sustained_deceleration
+from race_status import CLASSIFIED as RESULT_CLASSIFIED
+from race_status import RETIRED as RESULT_RETIRED
+from race_status import classify as classify_result
 from strategy_model import (
     STRATEGY_MODEL, fit_pace_model, pit_loss_model, strategy_dataset,
 )
@@ -2128,12 +2131,13 @@ def driver_ranking():
             a["points"] += float(d["points"]) + sprint_pts.get(code, 0)
             pos = d["position"]
             grid = d["grid"]
-            status = str(d["status"])
             if pos == 1:
                 a["wins"] += 1
             if pos is not None and pos <= 3:
                 a["podiums"] += 1
-            if status == "Finished" or status.startswith("+"):
+            # A lapped car finished. Counting it as a non-finish made the
+            # finish rate roughly half of what it should be.
+            if classify_result(d.get("status"), d.get("positionText")) == RESULT_CLASSIFIED:
                 a["finishes"] += 1
             if pos is not None and not pd.isna(pos):
                 a["finishPositions"].append(int(pos))
@@ -2273,11 +2277,12 @@ def _season_sprint_positions(year):
             continue
         m = {}
         for _, row in resp.content[0].iterrows():
-            status = str(row.get("status", ""))
+            outcome = classify_result(row.get("status"), row.get("positionText"))
             m[row["driverCode"]] = {
                 "pos": None if pd.isna(row.get("position")) else int(row.get("position")),
                 "grid": None if pd.isna(row.get("grid")) else int(row.get("grid")),
-                "finished": status == "Finished" or status.startswith("+"),
+                "finished": outcome == RESULT_CLASSIFIED,
+                "outcome": outcome,
             }
         if m:
             out[r] = m
@@ -2298,9 +2303,13 @@ def _h2h_season_stats(year):
             code = d["driverCode"]
             pos = None if pd.isna(d["position"]) else int(d["position"])
             grid = None if pd.isna(d["grid"]) else int(d["grid"])
-            status = str(d["status"])
-            finished = status == "Finished" or status.startswith("+")
-            round_map[code] = {"pos": pos, "grid": grid, "finished": finished}
+            # One definition, shared with Race Trace. "Lapped" and "+N Laps" are
+            # classified finishes; only positionText/status agreeing on an early
+            # end makes a DNF.
+            outcome = classify_result(d.get("status"), d.get("positionText"))
+            finished = outcome == RESULT_CLASSIFIED
+            round_map[code] = {"pos": pos, "grid": grid, "finished": finished,
+                               "outcome": outcome}
             a = agg.setdefault(code, {
                 "code": code, "name": f"{d['givenName']} {d['familyName']}",
                 "team": d["constructorName"], "races": 0, "points": 0.0,
@@ -2313,7 +2322,9 @@ def _h2h_season_stats(year):
                 a["wins"] += 1
             if pos is not None and pos <= 3:
                 a["podiums"] += 1
-            if not finished:
+            # A car that never started did not break down, and one excluded
+            # after the flag did finish: neither is a reliability failure.
+            if outcome == RESULT_RETIRED:
                 a["dnfs"] += 1
             if pos is not None:
                 a["best"] = min(a["best"], pos)
@@ -2431,7 +2442,8 @@ def h2h():
         rounds_detail.append({"round": rnd, "name": name,
                               "p1": r1["pos"], "p2": r2["pos"], "g1": r1["grid"], "g2": r2["grid"],
                               "s1": s1["pos"] if s1 else None, "s2": s2["pos"] if s2 else None,
-                              "dnf1": not r1["finished"], "dnf2": not r2["finished"]})
+                              "dnf1": not r1["finished"], "dnf2": not r2["finished"],
+                              "outcome1": r1.get("outcome"), "outcome2": r2.get("outcome")})
 
     def card(code):
         a = agg[code]

@@ -195,22 +195,57 @@ function openPicker(anchor, { groups, actions = [], row, onClose }) {
       }, action.label))),
     list);
 
-  const host = anchor.closest(".control-group") || anchor.parentElement;
-  host.style.position = "relative";
-  host.append(pop);
+  /* Portalled to the body rather than parented to the control.
+
+     Every card sets `overflow: hidden` to keep its own corners, so a popup
+     living inside one was cut off at the card edge — the driver picker was
+     being sliced by the card below it. A child cannot escape an ancestor's
+     overflow, and no z-index fixes that, so the popup leaves the card entirely
+     and is positioned against the viewport instead. */
+  document.body.append(pop);
   anchor.setAttribute("aria-expanded", "true");
+
+  const GAP = 6;
+  const EDGE = 8;
+  function place() {
+    const rect = anchor.getBoundingClientRect();
+    const vw = document.documentElement.clientWidth;
+    const vh = document.documentElement.clientHeight;
+    const width = Math.min(340, vw - EDGE * 2);
+    pop.style.width = `${width}px`;
+
+    const below = vh - rect.bottom - GAP - EDGE;
+    const above = rect.top - GAP - EDGE;
+    // Open upwards only when there is genuinely more room there; on a short
+    // viewport both are cramped and the taller side wins.
+    const up = below < 200 && above > below;
+    const room = Math.max(140, Math.floor(up ? above : below));
+    pop.style.maxHeight = `${Math.min(380, room)}px`;
+    pop.style.top = up ? "" : `${Math.round(rect.bottom + GAP)}px`;
+    pop.style.bottom = up ? `${Math.round(vh - rect.top + GAP)}px` : "";
+    // Clamp horizontally so a control near the right edge does not push the
+    // popup off-screen and give the page a horizontal scrollbar.
+    const left = Math.min(Math.max(rect.left, EDGE), vw - width - EDGE);
+    pop.style.left = `${Math.round(Math.max(EDGE, left))}px`;
+  }
 
   let dispose = null;
   function close() {
     const fn = dispose;
     dispose = null;
     fn?.();
+    window.removeEventListener("resize", place);
+    window.removeEventListener("scroll", place, true);
     pop.remove();
     anchor.setAttribute("aria-expanded", "false");
     onClose?.();
   }
-  dispose = dismissable(pop, close);
+  dispose = dismissable(pop, close, anchor);
   paint("");
+  place();
+  window.addEventListener("resize", place);
+  // Capture phase: the page scrolls inside containers as well as on the window.
+  window.addEventListener("scroll", place, true);
   search.focus();
   return close;
 }

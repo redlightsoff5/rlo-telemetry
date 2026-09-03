@@ -26,12 +26,11 @@ import pandas as pd
 
 from core import num, secs_to_str, td_to_seconds
 from metrics import race_context
+from race_status import is_classified, laps_down
 
 
-# How the timing feed says a race ENDED, as opposed to stopped. The vocabulary
-# differs between sources — "+1 Lap" in one, a bare "Lapped" in another — and
-# all of them mean the car was still running at the flag. Anything outside this
-# set is a car whose race ended early.
+# Kept as the documented vocabulary; the decision itself now lives in
+# race_status, so Season and Race Trace cannot drift apart again.
 CLASSIFIED_FINISHES = ("finished", "lapped")
 
 
@@ -78,16 +77,7 @@ def _classified_as_lapped(status: str | None) -> int | None:
     The status string is the only place the timing feed states this outright, so
     it is preferred over anything inferred from lap counts.
     """
-    if not isinstance(status, str):
-        return None
-    text = status.strip()
-    if not text.startswith("+"):
-        return None
-    head = text[1:].strip().split(" ")[0]
-    try:
-        return int(head)
-    except ValueError:
-        return None
+    return laps_down(status)
 
 
 def _retired(status: str | None) -> bool:
@@ -98,12 +88,13 @@ def _retired(status: str | None) -> bool:
     Withdrew, Disqualified — is not, and the lap it happened on is the driver's
     last recorded lap and nothing finer. The feed carries no within-lap moment
     for a retirement, so none is invented.
+
+    Delegates to race_status so this and the Season pipeline share one
+    definition. The behaviour here is unchanged: DNS and DSQ still count as a
+    race that ended early for the purpose of drawing a trace, because in both
+    cases the car stopped appearing.
     """
-    if not isinstance(status, str) or not status.strip():
-        return False
-    if status.strip().lower() in CLASSIFIED_FINISHES:
-        return False
-    return _classified_as_lapped(status) is None
+    return not is_classified(status)
 
 
 def build_race_trace(session, *, year: int, round_number: int, session_code: str,
