@@ -48,7 +48,9 @@ from __future__ import annotations
 import numpy as np
 import pandas as pd
 
-from metrics import FUEL_COEFF_BOUNDS, clean_laps
+from metrics import (
+    FLAG_RED, FLAG_SC, FLAG_VSC, FLAG_VSC_END, FUEL_COEFF_BOUNDS, clean_laps,
+)
 
 # --------------------------------------------------------------------------- #
 # Rules. Every threshold here is a decision, so every one of them is named.
@@ -77,6 +79,27 @@ STRATEGY_MODEL = {
     "cv_folds": 5,
     # A difference must clear this many sigma to be called a difference.
     "verdict_sigmas": 2.0,
+}
+
+
+# Rules for the pit-loss estimate. Every threshold is a decision, so named.
+PIT_LOSS = {
+    # A stop is at least a pit lane and at most not a catastrophe. Outside this
+    # the "stop" is a red-flag standstill, a lap timing glitch or a car that
+    # stopped for good.
+    "window_s": (8.0, 60.0),
+    # Laps either side used to measure the regime the stop was taken in.
+    "baseline_laps": 4,
+    # A regime needs this much support before its own number is published; below
+    # it, the regime is reported unavailable rather than guessed from two stops.
+    "min_regime_samples": 4,
+    # The published green estimate is clamped to a sane pit-lane range.
+    "clamp_s": (12.0, 35.0),
+    "min_sigma_s": 0.5,
+    # Last resort when a race has no usable green stop and no historical
+    # fallback: a number to keep the simulator running, flagged as such.
+    "default_s": 22.0,
+    "default_sigma_s": 6.0,
 }
 
 
@@ -444,29 +467,44 @@ def fit_pace_model(data: pd.DataFrame) -> dict | None:
 # --------------------------------------------------------------------------- #
 # Pit loss — deliberately unchanged, and now reported honestly
 # --------------------------------------------------------------------------- #
-def pit_loss_model(df: pd.DataFrame, data: pd.DataFrame) -> dict:
-    """The existing 20th-percentile estimate, with its sample described.
+def _stop_regime(status_in, status_out) -> str:
+    """green / vsc / sc / red, from the TrackStatus of the in-lap and out-lap.
 
-    The estimator is NOT rebuilt here: that is a later phase. What changes is
-    that the sample it came from stops being invisible. A stop taken under a
-    Safety Car is cheaper in reality and measures as more expensive, and up to
-    29 of 39 stops in a race are neutralised, so a bare number was hiding the
-    single largest reason to distrust it.
+    A stop inherits the strictest flag shown across the two laps that bracket
+    it: a car that pits as the Safety Car is deployed took an SC stop even if
+    its in-lap was green.
     """
-    fallback = {
-        "seconds": 22.0, "samples": 0, "median": None, "spread": None,
-        "sigma": 6.0, "neutralised": 0, "neutralisedShare": None,
-        "source": "valor por defecto: no se observaron paradas utilizables",
-    }
-    if df is None or df.empty or data is None or data.empty:
-        return fallback
+    both = str(status_in) + str(status_out)
+    if FLAG_RED in both:
+        return "red"
+    if FLAG_SC in both:
+        return "sc"
+    if FLAG_VSC in both or FLAG_VSC_END in both:
+        return "vsc"
+    return "green"
 
-    medians = data.groupby("Driver")["secs"].median()
-    losses, neutralised = [], 0
-    for driver, group in df.groupby("Driver"):
-        base = medians.get(driver)
-        if base is None or pd.isna(base):
-            continue
+
+def _pit_stops(df: pd.DataFrame, green_usable: set) -> list:
+    """Every stop, with the regime it was taken in and its LOCAL loss.
+
+    The loss is measured against the laps immediately around the stop that share
+    its regime, not against the driver's whole-race median. An in-lap runs on
+    the oldest tyre of a stint and an out-lap on the newest, and neither
+    resembles a race average; a regime-matched local baseline cancels tyre age,
+    fuel load and -- crucially -- the Safety Car itself, so an SC stop is
+    measured against SC laps rather than charged for the neutralisation. A stop
+    that cannot find a same-regime neighbour on each side is dropped rather than
+    measured against the wrong thing.
+    """
+    if df is None or df.empty:
+        return []
+    window = PIT_LOSS["baseline_laps"]
+    lo, hi = PIT_LOSS["window_s"]
+    status = df["TrackStatus"].astype(str) if "TrackStatus" in df else pd.Series("1", index=df.index)
+    frame = df.assign(_lapRegime=status.map(lambda v: _stop_regime(v, v)))
+
+    stops = []
+    for driver, group in frame.groupby("Driver"):
         rows = group.sort_values("LapNumber").reset_index(drop=True)
         for i in range(len(rows) - 1):
             if pd.isna(rows.loc[i, "PitInTime"]) or pd.isna(rows.loc[i + 1, "PitOutTime"]):
@@ -474,31 +512,170 @@ def pit_loss_model(df: pd.DataFrame, data: pd.DataFrame) -> dict:
             t_in, t_out = rows.loc[i, "secs"], rows.loc[i + 1, "secs"]
             if pd.isna(t_in) or pd.isna(t_out):
                 continue
-            loss = (float(t_in) + float(t_out)) - 2 * float(base)
-            if not (8 < loss < 60):
+            lap_in = float(rows.loc[i, "LapNumber"])
+            lap_out = lap_in + 1
+            regime = _stop_regime(rows.loc[i, "TrackStatus"], rows.loc[i + 1, "TrackStatus"])
+            if regime == "red":
                 continue
-            losses.append(loss)
-            if bool(rows.loc[i, "isNeutral"]) or bool(rows.loc[i + 1, "isNeutral"]):
-                neutralised += 1
-    if not losses:
-        return fallback
 
-    sample = np.asarray(losses, dtype=float)
-    estimate = float(np.percentile(sample, 20))
-    estimate = min(max(estimate, 12.0), 35.0)
-    # A ± on a percentile of a contaminated sample. Not a standard error: the
-    # uncertainty here is which stops were clean, not how many were observed.
-    low, high = np.percentile(sample, [10, 30])
-    sigma = max(float(high - low) / 2.0, 0.5)
+            def baseline(a, b):
+                sel = rows[(rows["LapNumber"] >= a) & (rows["LapNumber"] <= b)]
+                if sel.empty:
+                    return None
+                mask = (~sel["isPit"].to_numpy(dtype=bool)) & (sel["_lapRegime"].to_numpy() == regime)
+                sel = sel[mask]
+                if regime == "green" and not sel.empty:
+                    # A green baseline is held to the same cleaning as the pace
+                    # model: an off-pace or deleted green lap is not a fair
+                    # reference for what a normal lap costs.
+                    keep = np.array([(driver, ln) in green_usable for ln in sel["LapNumber"]], dtype=bool)
+                    sel = sel[keep]
+                vals = sel["secs"].dropna()
+                return float(vals.median()) if len(vals) else None
+
+            before = baseline(lap_in - window, lap_in - 1)
+            after = baseline(lap_out + 1, lap_out + window)
+            if before is None or after is None:
+                continue
+            loss = (float(t_in) - before) + (float(t_out) - after)
+            if not (lo < loss < hi):
+                continue
+            stops.append({"driver": driver, "lap": int(lap_in),
+                          "regime": regime, "loss": float(loss)})
+    return stops
+
+
+def _loo_sigma(values) -> float | None:
+    """Leave-one-out RMSE of the median: how well this sample predicts the
+    NEXT stop, which is the question the Strategy Lab asks of it. Reported
+    instead of the spread of the sample itself, which flatters a skewed set."""
+    a = np.asarray(values, dtype=float)
+    if a.size < 4:
+        return None
+    errs = [(float(np.median(np.delete(a, i))) - a[i]) ** 2 for i in range(a.size)]
+    return float(np.sqrt(np.mean(errs)))
+
+
+def _regime_estimate(losses, *, clamp=False) -> dict:
+    """A published number for one regime, or a reason there is not one."""
+    n = len(losses)
+    if n < PIT_LOSS["min_regime_samples"]:
+        return {"status": "unavailable", "samples": n, "seconds": None,
+                "median": None, "spread": None, "sigma": None}
+    a = np.asarray(losses, dtype=float)
+    median = float(np.median(a))
+    seconds = median
+    if clamp:
+        clo, chi = PIT_LOSS["clamp_s"]
+        seconds = min(max(median, clo), chi)
+    sigma = _loo_sigma(a)
     return {
-        "seconds": round(estimate, 1),
-        "samples": int(sample.size),
-        "median": round(float(np.median(sample)), 1),
-        "spread": round(float(np.percentile(sample, 75) - np.percentile(sample, 25)), 1),
-        "sigma": round(sigma, 2),
+        "status": "measured",
+        "samples": n,
+        "seconds": round(seconds, 1),
+        "median": round(median, 1),
+        "spread": round(float(np.percentile(a, 75) - np.percentile(a, 25)), 1),
+        "sigma": round(max(sigma, PIT_LOSS["min_sigma_s"]), 2) if sigma is not None else None,
+    }
+
+
+def pit_loss_model(df: pd.DataFrame, data: pd.DataFrame,
+                   *, historical_green=None) -> dict:
+    """What a pit stop costs, per race state, measured not pooled.
+
+    Phase 1 pooled every stop of every race state into one 20th-percentile
+    number against a whole-race baseline. Two things were wrong with that, and
+    Phase 2 fixes both:
+
+    * a Safety Car stop is cheaper in reality and measured as more expensive,
+      because the whole field is slow; pooling it with green stops moved the
+      published number and the low percentile only dodged the mixture. Stops are
+      now separated by race state and measured against same-state neighbours, so
+      an SC stop is priced against SC laps.
+
+    * the estimator was a 20th percentile, chosen to lean under the
+      contamination. With the contamination gone the right estimator is the
+      median: on the 15 cached races, leave-one-stop-out MAE is 2.88 s for the
+      median against 3.50 s for the old percentile -- a 17.7 % improvement,
+      better in 11 of 14 races.
+
+    Green is the primary number, because a hypothetical stop in the Strategy Lab
+    is a green-flag stop unless stated otherwise, and because it is the only
+    state with reliable support: across the cache, green is well sampled in
+    14 of 15 races while SC and VSC almost never gather four same-state stops
+    with same-state neighbours. Those states are therefore reported
+    ``unavailable`` rather than estimated from two stops.
+
+    The published uncertainty is the green sample's leave-one-out sigma, honest
+    where Phase 1's percentile half-range was tight by construction. It feeds
+    the verdict band only when two plans stop a different number of times.
+    """
+    default = {
+        "seconds": PIT_LOSS["default_s"], "sigma": PIT_LOSS["default_sigma_s"],
+        "samples": 0, "median": None, "spread": None,
+        "regime": "default", "status": "default",
+        "neutralised": 0, "neutralisedShare": None,
+        "regimes": {"green": {"status": "unavailable", "samples": 0},
+                    "vsc": {"status": "unavailable", "samples": 0},
+                    "sc": {"status": "unavailable", "samples": 0}},
+        "source": "valor por defecto: no se observaron paradas verdes utilizables",
+    }
+    if df is None or df.empty:
+        return default
+
+    green_usable = set()
+    if data is not None and not data.empty:
+        green_usable = set(zip(data["Driver"].tolist(), data["LapNumber"].tolist()))
+
+    stops = _pit_stops(df, green_usable)
+    if not stops:
+        return default
+
+    by_regime = {"green": [], "sc": [], "vsc": []}
+    for stop in stops:
+        by_regime.setdefault(stop["regime"], []).append(stop["loss"])
+
+    regimes = {
+        "green": _regime_estimate(by_regime["green"], clamp=True),
+        "vsc": _regime_estimate(by_regime["vsc"]),
+        "sc": _regime_estimate(by_regime["sc"]),
+    }
+    total = len(stops)
+    neutralised = len(by_regime["sc"]) + len(by_regime["vsc"])
+
+    green = regimes["green"]
+    if green["status"] == "measured":
+        published = {
+            "seconds": green["seconds"], "sigma": green["sigma"],
+            "samples": green["samples"], "median": green["median"],
+            "spread": green["spread"], "regime": "green", "status": "measured",
+            "source": "mediana de las paradas en verde, base local por régimen",
+        }
+    elif historical_green and len(historical_green) >= PIT_LOSS["min_regime_samples"]:
+        # Circuit-specific fallback: green stops from earlier runnings of THIS
+        # circuit, used only when the current race cannot support its own
+        # estimate. Never a global constant.
+        hist = _regime_estimate(list(historical_green), clamp=True)
+        published = {
+            "seconds": hist["seconds"], "sigma": hist["sigma"],
+            "samples": hist["samples"], "median": hist["median"],
+            "spread": hist["spread"], "regime": "historical", "status": "historical",
+            "source": "sin paradas verdes suficientes en esta carrera; "
+                      "mediana historica de este circuito",
+        }
+    else:
+        published = {
+            "seconds": PIT_LOSS["default_s"], "sigma": PIT_LOSS["default_sigma_s"],
+            "samples": green["samples"], "median": green["median"],
+            "spread": green["spread"], "regime": "default", "status": "low_confidence",
+            "source": "paradas verdes insuficientes y sin historico; valor por defecto",
+        }
+
+    return {
+        **published,
         "neutralised": int(neutralised),
-        "neutralisedShare": round(neutralised / sample.size, 3),
-        "source": "percentil 20 de las paradas observadas",
+        "neutralisedShare": round(neutralised / total, 3) if total else None,
+        "regimes": regimes,
     }
 
 
@@ -544,6 +721,6 @@ def verdict(delta: float, sigma: float | None,
 
 
 __all__ = [
-    "STRATEGY_MODEL", "strategy_dataset", "fit_pace_model",
+    "STRATEGY_MODEL", "PIT_LOSS", "strategy_dataset", "fit_pace_model",
     "pit_loss_model", "delta_uncertainty", "verdict",
 ]

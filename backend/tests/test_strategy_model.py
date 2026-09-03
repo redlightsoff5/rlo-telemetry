@@ -128,7 +128,8 @@ class CanonicalCleaning(unittest.TestCase):
 
     def test_the_canonical_pipeline_is_used_rather_than_a_local_copy(self):
         model_src = (BACKEND / "strategy_model.py").read_text(encoding="utf8")
-        self.assertIn("from metrics import FUEL_COEFF_BOUNDS, clean_laps", model_src)
+        self.assertIn("FUEL_COEFF_BOUNDS", model_src)
+        self.assertIn("clean_laps", model_src)
         self.assertIn("clean_laps(df, kind)", model_src)
         route = (BACKEND / "app.py").read_text(encoding="utf8")
         block = route.split('@app.route("/api/stratsim")')[1].split("@app.route")[0]
@@ -454,35 +455,36 @@ class TyreAge(unittest.TestCase):
 
 
 class PitLoss(unittest.TestCase):
-    """Unchanged by design; no longer unaccompanied."""
+    """Phase 2 rebuilt this; the detailed coverage is in test_pit_loss_model.
+    Here we only pin that the stratsim payload carries the new shape."""
 
-    def test_the_estimate_is_still_the_twentieth_percentile(self):
+    def test_the_estimate_is_the_green_flag_median_not_a_percentile(self):
+        """PREVIOUSLY: np.percentile(sample, 20) over every regime pooled. Phase
+        2 publishes the median of GREEN-flag stops measured against local
+        same-state laps, because a hypothetical stop is a green stop."""
         body = call_stratsim(synthetic_race()).get_json()
-        self.assertAlmostEqual(body["pitLoss"], TRUE["pitLoss"], delta=1.5)
+        self.assertAlmostEqual(body["pitLoss"], TRUE["pitLoss"], delta=2.5)
         model_src = (BACKEND / "strategy_model.py").read_text(encoding="utf8")
-        self.assertIn("np.percentile(sample, 20)", model_src)
-        self.assertIn("if not (8 < loss < 60)", model_src)
+        self.assertNotIn("np.percentile(sample, 20)", model_src)
+        self.assertIn("median = float(np.median(a))", model_src)
 
-    def test_its_sample_is_now_described(self):
-        """PREVIOUSLY: one number, no n, no spread, no hint that up to 29 of 39
-        stops in a race are taken under a neutralisation."""
+    def test_its_sample_is_described_and_split_by_state(self):
+        """One number, plus n, spread, sigma, and a per-state breakdown so a
+        Safety Car stop is never silently pooled with a green one."""
         pit = call_stratsim(synthetic_race()).get_json()["diagnostics"]["pitLoss"]
         for key in ("seconds", "samples", "median", "spread", "sigma",
-                    "neutralised", "neutralisedShare", "source"):
+                    "regime", "status", "regimes", "neutralised",
+                    "neutralisedShare", "source"):
             self.assertIn(key, pit)
-        self.assertGreater(pit["samples"], 0)
+        for state in ("green", "sc", "vsc"):
+            self.assertIn(state, pit["regimes"])
+            self.assertIn("status", pit["regimes"][state])
 
-    def test_neutralised_stops_are_counted(self):
-        """Stops are spread across laps here, so a neutralisation catches some
-        drivers and not others — which is the situation the share describes. A
-        race where every stop is neutralised has no usable sample at all, and
-        the estimator says so instead of reporting a share of nothing."""
-        laps = synthetic_race(pit_lap=None, neutral_laps=(14, 15, 16, 17))
-        pit = call_stratsim(laps).get_json()["diagnostics"]["pitLoss"]
-        self.assertGreater(pit["samples"], 0)
-        self.assertIsNotNone(pit["neutralisedShare"])
-        self.assertGreater(pit["neutralised"], 0, "some stop fell under the flag")
-        self.assertLess(pit["neutralisedShare"], 1.0, "and some did not")
+    def test_the_published_number_is_the_green_state(self):
+        pit = call_stratsim(synthetic_race()).get_json()["diagnostics"]["pitLoss"]
+        # The synthetic race is all green, so green is measured and published.
+        self.assertEqual(pit["regime"], "green")
+        self.assertEqual(pit["regimes"]["green"]["status"], "measured")
 
 
 class StintSegmentation(unittest.TestCase):

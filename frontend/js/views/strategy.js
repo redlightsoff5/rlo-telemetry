@@ -638,6 +638,35 @@ function cannotPrice(model, unpriceable) {
   return card.node;
 }
 
+/* What the pit-loss number is, and what it is not.
+   The editable cost is the median of this race's GREEN-flag stops; the Safety
+   Car and VSC states are estimated separately and almost never have the four
+   same-state samples they would need, so they are shown as what they are —
+   unavailable — rather than folded into the green number. */
+function pitLossDetail(model) {
+  const pit = model.diagnostics?.pitLoss;
+  if (!pit) return null;
+  const regimeLabel = {
+    measured: `${pit.samples} paradas en verde`,
+    historical: "sin paradas verdes suficientes · mediana histórica del circuito",
+    low_confidence: "paradas verdes insuficientes · valor por defecto",
+    default: "sin paradas verdes utilizables · valor por defecto",
+  }[pit.status] || `${pit.samples ?? 0} paradas`;
+
+  const state = (key, name) => {
+    const r = pit.regimes?.[key];
+    if (!r) return null;
+    return el("span.pit-regime", { class: r.status === "measured" ? "is-on" : "" },
+      `${name}: ${r.status === "measured" ? `${num(r.seconds, 1)} s (${r.samples})` : "no disponible"}`);
+  };
+
+  return el("div.pit-loss-detail",
+    el("span.micro", {}, regimeLabel),
+    isNum(pit.spread) ? el("span.micro", {}, `dispersión ${num(pit.spread, 1)} s`) : null,
+    el("span.pit-regimes",
+      state("green", "Verde"), state("sc", "SC"), state("vsc", "VSC")));
+}
+
 function strategyLab(model, trackChart) {
   /* A compound whose degradation could not be measured in this race carries no
      slope at all. It used to carry a zero, which told the simulator the tyre
@@ -662,7 +691,7 @@ function strategyLab(model, trackChart) {
     methodology: {
       source: "Vueltas limpias reales de esta carrera (FastF1).",
       filtering: `Vueltas representativas según el filtrado canónico de la aplicación (sin vueltas de entrada/salida de boxes, borradas, bajo SC/VSC/bandera roja, amarilla, ni fuera de ritmo) y sin las 2 primeras vueltas de cada tanda, que son calentamiento del neumático y no desgaste. Quedan ${model.diagnostics?.laps ?? DASH} vueltas en ${model.diagnostics?.stints ?? DASH} tandas.`,
-      calculation: `Mínimos cuadrados sobre vueltas demediadas por piloto: tiempo = desplazamiento(compuesto) + degradación(compuesto) × vida del neumático. El coeficiente por número de vuelta es un parámetro molesto ACOTADO al rango físico del modelo, no un resultado: mezcla combustible, evolución de pista y condiciones, y los datos públicos no pueden separarlos. Coste de parada ${num(model.pitLoss, 1)} s (±${num(model.pitLossSigma, 1)} s), editable.`,
+      calculation: `Mínimos cuadrados sobre vueltas demediadas por piloto: tiempo = desplazamiento(compuesto) + degradación(compuesto) × vida del neumático. El coeficiente por número de vuelta es un parámetro molesto ACOTADO al rango físico del modelo, no un resultado: mezcla combustible, evolución de pista y condiciones, y los datos públicos no pueden separarlos. Coste de parada ${num(model.pitLoss, 1)} s (±${num(model.pitLossSigma, 1)} s): mediana de las paradas EN VERDE, cada una medida contra las vueltas de su alrededor en el mismo estado de carrera, no contra el ritmo medio del piloto. Las paradas bajo SC o VSC se estiman aparte y sólo si hay muestras suficientes; casi nunca las hay, así que se marcan como no disponibles en vez de mezclarse. Editable.`,
       assumptions: "El modelo es RELATIVO al ritmo de cada piloto, así que solo compara dos estrategias para el mismo coche. No predice un tiempo total de carrera. La primera tanda arranca con la vida real del neumático; las siguientes, con un juego nuevo.",
       limitations: `El error medido fuera de muestra es de ${num(model.stintSigma, 1)} s por tanda, así que una diferencia menor que la banda no distingue dos estrategias por mucho que el número tenga tres decimales. No incluye tráfico, Safety Car, adelantamientos ni el límite real de vueltas de un juego.`,
     },
@@ -712,7 +741,8 @@ function strategyLab(model, trackChart) {
                 if (v >= 10 && v <= 45) { ui.pitLoss = v; render(); }
               },
             }),
-            el("span.micro", {}, "s")))),
+            el("span.micro", {}, "s")),
+          pitLossDetail(model))),
       verdict,
       chartBox));
 
