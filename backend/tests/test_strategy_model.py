@@ -342,10 +342,13 @@ class NegativeSlopes(unittest.TestCase):
             self.assertIsNone(body["compounds"][name]["slope"])
 
     def test_the_client_refuses_to_price_a_compound_with_no_slope(self):
+        """Phase 3 kept this and tightened it: the compound must clear BOTH the
+        published slope and the support model's status, and the profile still
+        declines a stint it has no slope for."""
         lab = source("js", "views", "strategy.js")
-        self.assertIn("const usable = Object.keys(model.compounds)"
-                      ".filter((c) => isNum(model.compounds[c].slope))", lab)
-        self.assertIn("if (!spec || !isNum(spec.slope)) return;", lab)
+        self.assertIn("isNum(model.compounds[c].slope)", lab)
+        self.assertIn('published[c].status !== "unsupported"', lab)
+        self.assertIn("if (!spec || !isNum(spec.slope) || !isNum(end)) return;", lab)
         self.assertIn("function cannotPrice(", lab)
 
 
@@ -447,11 +450,88 @@ class TyreAge(unittest.TestCase):
         self.assertIn("startAge", first)
         self.assertAlmostEqual(first["startAge"], 6.0, places=3)
 
-    def test_the_simulator_uses_it_for_the_first_stint(self):
+    def test_the_simulator_uses_it_for_every_stint_not_just_the_first(self):
+        """STRENGTHENED in Phase 3. This used to pin the first stint only,
+        because the Lab assumed a later stint was a fresh set by definition. It
+        is not: 97 of 572 later stints in the cache (17 %) started used, up to
+        age 13, so a sixth of all stints were modelled younger than they were.
+        The plan now comes from observedPlan, which keeps every age."""
         lab = source("js", "views", "strategy.js").split("function strategyLab")[1]
-        self.assertIn("startAge: i === 0 && isNum(s.startAge) ? s.startAge : 1", lab)
-        self.assertIn("const from = i === 0 && isNum(stint.startAge) ? stint.startAge : 1;", lab)
+        self.assertIn("return observedPlan((selected() || {}).stints || []);", lab)
+        self.assertIn("const from = isNum(stint.startAge) ? stint.startAge : 1;", lab)
+        self.assertNotIn("i === 0 && isNum(stint.startAge)", lab)
         self.assertNotIn("for (let life = 1; lap <= end; lap++, life++)", lab)
+
+    def test_the_real_age_of_every_stint_is_published_not_only_the_first(self):
+        body = call_stratsim(synthetic_race(start_age=6.0)).get_json()
+        for strategy in body["strategies"]:
+            for stint in strategy["stints"]:
+                self.assertIn("startAge", stint)
+                self.assertIn("fresh", stint)
+
+
+class StrategyRules(unittest.TestCase):
+    """Phase 3 added a rules layer; the maths of it is in test_strategy_rules.
+    Here we pin only that the endpoint publishes what the client validates
+    against — a client that has to guess at the rules is a second rule set."""
+
+    def test_the_endpoint_publishes_the_rules_the_client_validates_with(self):
+        body = call_stratsim(synthetic_race(pit_lap=None)).get_json()
+        rules = body["rules"]
+        for key in ("raceLaps", "tyreRule", "compounds", "extrapolation", "tyreSets"):
+            self.assertIn(key, rules)
+        self.assertEqual(rules["raceLaps"], body["laps"])
+        self.assertEqual(rules["extrapolation"]["limitLaps"], 10)
+        self.assertEqual(rules["extrapolation"]["sigmaBands"], [[5, 1.25], [10, 1.64]])
+
+    def test_a_dry_synthetic_race_carries_the_two_compound_rule(self):
+        rules = call_stratsim(synthetic_race(pit_lap=None)).get_json()["rules"]
+        self.assertTrue(rules["tyreRule"]["applies"])
+        self.assertEqual(rules["tyreRule"]["minSlickCompounds"], 2)
+        self.assertEqual(rules["tyreRule"]["wetFieldShare"], 0.0)
+
+    def test_every_compound_says_how_far_its_evidence_reaches(self):
+        """There is no universal maximum stint, so the limit is per compound
+        and per race: the oldest tyre age this race's fitted data contains."""
+        rules = call_stratsim(synthetic_race(pit_lap=None)).get_json()["rules"]
+        for name, spec in rules["compounds"].items():
+            self.assertIn(spec["status"],
+                          ("supported", "low_confidence", "unsupported"), name)
+            if spec["status"] != "unsupported":
+                self.assertGreater(spec["maxSupportedAge"], 0, name)
+                self.assertEqual(spec["extrapolationLimit"],
+                                 spec["maxSupportedAge"] + 10, name)
+                self.assertLessEqual(spec["typicalAge"], spec["maxSupportedAge"], name)
+
+    def test_every_real_strategy_validates(self):
+        """The acceptance requirement, in miniature. On the 15 cached races the
+        same check passes 309 of 309 real driver-strategies."""
+        body = call_stratsim(synthetic_race(pit_lap=None)).get_json()
+        self.assertTrue(body["strategies"])
+        for strategy in body["strategies"]:
+            check = strategy["validation"]
+            self.assertTrue(check["valid"], f"{strategy['driver']}: {check['errors']}")
+            self.assertEqual(check["errors"], [])
+
+    def test_a_strategy_carries_the_distance_that_car_covered(self):
+        """Not the winner's. 90 of 253 classified finishers in the cache were
+        lapped, and a lapped car's strategy is complete over fewer laps."""
+        body = call_stratsim(synthetic_race(pit_lap=None)).get_json()
+        for strategy in body["strategies"]:
+            self.assertIn("lastLap", strategy)
+            self.assertIn("complete", strategy)
+            self.assertEqual(strategy["lastLap"],
+                             max(s["endLap"] for s in strategy["stints"]))
+
+    def test_tyre_set_inventory_is_declared_unknown_rather_than_modelled(self):
+        """FastF1 carries FreshTyre for all 309 stints in the cache and it agrees
+        with TyreLife, so new-vs-used is observable. Set identifiers, the
+        allocation and what practice scrubbed are not published anywhere, so no
+        inventory is modelled."""
+        sets = call_stratsim(synthetic_race(pit_lap=None)).get_json()["rules"]["tyreSets"]
+        self.assertTrue(sets["newUsedKnown"])
+        self.assertFalse(sets["inventoryKnown"])
+        self.assertTrue(sets["note"].strip())
 
 
 class PitLoss(unittest.TestCase):

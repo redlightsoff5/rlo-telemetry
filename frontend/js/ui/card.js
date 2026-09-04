@@ -456,6 +456,10 @@ const METHOD_FIELDS = [
   ["source", "Fuente"],
   ["filtering", "Filtrado"],
   ["calculation", "Cálculo"],
+  // Optional, and only the Strategy Lab fills it in so far: which rules a
+  // proposed plan has to satisfy before anything prices it. It sits before the
+  // assumptions because "what was refused" is part of reading the number.
+  ["validation", "Reglas y validación"],
   ["assumptions", "Supuestos"],
   ["limitations", "Limitaciones"],
 ];

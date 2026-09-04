@@ -23,6 +23,7 @@ import { linesSpec } from "../charts/lines.js";
 import { rankingSpec } from "../charts/ranking.js";
 import { dataTable, driverCell, textCell } from "../ui/table.js";
 import { stats as computeStats } from "../stats.js";
+import { observedPlan, validatePlan } from "../strategy/rules.js";
 import { tipHtml } from "./pace.js";
 import {
   DASH, lapTime, delta, num, isNum,
@@ -667,15 +668,53 @@ function pitLossDetail(model) {
       state("green", "Verde"), state("sc", "SC"), state("vsc", "VSC")));
 }
 
+/* What a plan's problems look like on screen. Errors, blockers and warnings are
+   three different things and are shown as three different things: a plan that
+   could not have happened, a plan this race has no evidence to price, and a
+   plan that is priced with a caveat. The old Lab had one response to all three
+   — quietly change the plan until it worked. */
+function planIssues(check) {
+  if (!check) return null;
+  // One line per distinct reason. A three-stint plan on a compound with no
+  // measured degradation raises the same objection three times, and printing
+  // it three times makes it read like three problems.
+  const unique = (items) => [...new Map(items.map((i) => [i.message, i])).values()];
+  const block = (kind, title, items) => (items.length
+    ? el(`div.plan-issue.${kind}`,
+      el("span.plan-issue-title", {}, title),
+      el("ul", {}, unique(items).map((i) => el("li", {}, i.message))))
+    : null);
+  const parts = [
+    block("is-error", "Reglas incumplidas", check.errors),
+    block("is-blocked", "Sin evidencia para valorarlo", check.blockers),
+    block("is-warn", "Con reservas", check.warnings),
+  ].filter(Boolean);
+  return parts.length ? el("div.plan-issues", parts) : null;
+}
+
 function strategyLab(model, trackChart) {
   /* A compound whose degradation could not be measured in this race carries no
      slope at all. It used to carry a zero, which told the simulator the tyre
      never wore out and made a 40-lap stint cost what a 10-lap one did. */
-  const usable = Object.keys(model.compounds).filter((c) => isNum(model.compounds[c].slope));
-  const unpriceable = Object.keys(model.compounds).filter((c) => !isNum(model.compounds[c].slope));
+  const published = (model.rules && model.rules.compounds) || {};
+  const usable = Object.keys(model.compounds).filter((c) => isNum(model.compounds[c].slope)
+    && (!published[c] || published[c].status !== "unsupported"));
+  const unpriceable = Object.keys(model.compounds).filter((c) => !usable.includes(c));
   const compounds = usable;
   const drivers = model.strategies;
-  const ui = { driver: drivers[0] && drivers[0].driver, pitLoss: model.pitLoss, plan: null };
+  /* The comparison opens on the best-placed car whose REAL strategy this race
+     can price. The winner is the obvious default and often the wrong one: in
+     Silverstone 2026 nineteen of twenty-two cars finished on a soft that left
+     eight clean laps in one stint, far too little to measure, so opening on
+     the winner would open on a refusal. Choosing a car the model can actually
+     compare is a choice of subject, not a repair of anyone's plan — every
+     driver stays selectable and every refusal still says why. */
+  const canPrice = (d) => !d || !d.validation || d.validation.priceable !== false;
+  const ui = {
+    driver: (drivers.find(canPrice) || drivers[0] || {}).driver,
+    pitLoss: model.pitLoss,
+    plan: null,
+  };
   if (!compounds.length) return cannotPrice(model, unpriceable);
   resetPlan();
 
@@ -692,8 +731,9 @@ function strategyLab(model, trackChart) {
       source: "Vueltas limpias reales de esta carrera (FastF1).",
       filtering: `Vueltas representativas según el filtrado canónico de la aplicación (sin vueltas de entrada/salida de boxes, borradas, bajo SC/VSC/bandera roja, amarilla, ni fuera de ritmo) y sin las 2 primeras vueltas de cada tanda, que son calentamiento del neumático y no desgaste. Quedan ${model.diagnostics?.laps ?? DASH} vueltas en ${model.diagnostics?.stints ?? DASH} tandas.`,
       calculation: `Mínimos cuadrados sobre vueltas demediadas por piloto: tiempo = desplazamiento(compuesto) + degradación(compuesto) × vida del neumático. El coeficiente por número de vuelta es un parámetro molesto ACOTADO al rango físico del modelo, no un resultado: mezcla combustible, evolución de pista y condiciones, y los datos públicos no pueden separarlos. Coste de parada ${num(model.pitLoss, 1)} s (±${num(model.pitLossSigma, 1)} s): mediana de las paradas EN VERDE, cada una medida contra las vueltas de su alrededor en el mismo estado de carrera, no contra el ritmo medio del piloto. Las paradas bajo SC o VSC se estiman aparte y sólo si hay muestras suficientes; casi nunca las hay, así que se marcan como no disponibles en vez de mezclarse. Editable.`,
-      assumptions: "El modelo es RELATIVO al ritmo de cada piloto, así que solo compara dos estrategias para el mismo coche. No predice un tiempo total de carrera. La primera tanda arranca con la vida real del neumático; las siguientes, con un juego nuevo.",
-      limitations: `El error medido fuera de muestra es de ${num(model.stintSigma, 1)} s por tanda, así que una diferencia menor que la banda no distingue dos estrategias por mucho que el número tenga tres decimales. No incluye tráfico, Safety Car, adelantamientos ni el límite real de vueltas de un juego.`,
+      assumptions: "El modelo es RELATIVO al ritmo de cada piloto, así que solo compara dos estrategias para el mismo coche. No predice un tiempo total de carrera. Cada tanda de la estrategia real arranca con la vida que el neumático tenía de verdad, nueva o usada; una tanda inventada se supone con juego nuevo, porque los datos públicos dicen si un juego era nuevo pero no qué juegos le quedaban al piloto.",
+      limitations: `El error medido fuera de muestra es de ${num(model.stintSigma, 1)} s por tanda, así que una diferencia menor que la banda no distingue dos estrategias por mucho que el número tenga tres decimales. Cada compuesto solo se valora hasta la vida de neumático que esta carrera llegó a medir; entre 1 y ${(model.rules?.extrapolation?.limitLaps) ?? 10} vueltas por encima se valora con la banda ampliada (×1,25 y ×1,64, medido), y más allá no se valora. No incluye tráfico, Safety Car ni adelantamientos.`,
+      validation: `Un plan pasa por una única capa de validación antes de valorarse: distancia cubierta, tandas positivas y sin solapes, secuencia de paradas, vida de neumático posible, compuestos disponibles, soporte del modelo y ${model.rules?.tyreRule?.applies ? "la regla de dos compuestos de seco (esta carrera la lleva)" : "la regla de dos compuestos (aquí no aplica)"}. Un plan inválido se explica; nunca se corrige por su cuenta.`,
     },
     context: () => exportContext(),
     csv: () => cumulative().map((v, i) => ({ vuelta: i + 1, deltaAcumulado: v })),
@@ -704,6 +744,9 @@ function strategyLab(model, trackChart) {
       label: "Comparar contra",
       options: drivers.slice(0, 8).map((d) => ({
         value: d.driver, label: `${d.driver}${d.position ? ` P${d.position}` : ""}`,
+        title: canPrice(d)
+          ? undefined
+          : `Esta carrera no puede valorar la estrategia real de ${d.driver}`,
       })),
       value: ui.driver,
       onChange: (v) => { ui.driver = v; resetPlan(); render(); },
@@ -751,17 +794,35 @@ function strategyLab(model, trackChart) {
   render();
   return card.node;
 
+  function selected() {
+    return drivers.find((d) => d.driver === ui.driver) || drivers[0];
+  }
+
+  /* The distance the comparison runs over is the SELECTED CAR's, not the
+     winner's. A lapped car ran a complete strategy over fewer laps — 90 of 253
+     classified finishers in the sample were lapped — and holding it to the
+     winner's lap count would call every one of those strategies invalid. */
+  function distance() {
+    const driver = selected();
+    return (driver && driver.lastLap) || model.laps;
+  }
+
+  function rulesFor() {
+    const driver = selected();
+    return {
+      ...(model.rules || {}),
+      raceLaps: distance(),
+      complete: driver ? driver.complete !== false : true,
+    };
+  }
+
+  /* The real strategy, exactly as it was run. It used to be rewritten on the
+     way in: a compound the model could not price was silently swapped for the
+     first one it could, and every stint after the first was assumed to be a
+     fresh set. Both are gone — the compound stays, and every stint keeps the
+     tyre age it really started on (17 % of later stints started used). */
   function realPlan() {
-    const strategy = drivers.find((d) => d.driver === ui.driver) || drivers[0];
-    return ((strategy && strategy.stints) || []).map((s, i) => ({
-      compound: compounds.includes(s.compound) ? s.compound : compounds[0],
-      endLap: s.endLap,
-      // The age this stint really began on. Cars do start a race on a used
-      // set, and modelling every stint from age 1 made those cars younger
-      // than they were. Only the first stint can inherit it: a later stint is
-      // a fresh set by definition.
-      startAge: i === 0 && isNum(s.startAge) ? s.startAge : 1,
-    }));
+    return observedPlan((selected() || {}).stints || []);
   }
 
   function resetPlan() {
@@ -776,39 +837,36 @@ function strategyLab(model, trackChart) {
      No lap-number term: it is a bounded nuisance parameter of the FIT, and it
      appeared identically in both profiles, so it cancelled from the answer
      while still being printed in the methodology as "fuel". */
+  /* No endLap clamp any more. Squeezing a stint back inside the race was a
+     silent repair: the plan being priced stopped being the plan on screen.
+     A plan that does not cover the distance is now reported, not fixed. */
   function profile(plan) {
+    const laps = distance();
     const rel = [];
     const stopLaps = [];
-    const ages = new Map();
     let lap = 1;
     plan.forEach((stint, i) => {
-      const end = i === plan.length - 1
-        ? model.laps
-        : Math.min(stint.endLap, model.laps - (plan.length - 1 - i));
+      const end = i === plan.length - 1 ? laps : stint.endLap;
       const spec = model.compounds[stint.compound];
-      if (!spec || !isNum(spec.slope)) return;
-      const from = i === 0 && isNum(stint.startAge) ? stint.startAge : 1;
-      let sumAge = 0;
-      let laps = 0;
-      for (let life = from; lap <= end; lap++, life++) {
+      if (!spec || !isNum(spec.slope) || !isNum(end)) return;
+      // Every stint from the age it really starts on, first or not.
+      const from = isNum(stint.startAge) ? stint.startAge : 1;
+      for (let life = from; lap <= end && lap <= laps; lap++, life++) {
         rel.push(spec.offset + spec.slope * life);
-        sumAge += life;
-        laps += 1;
       }
-      const seen = ages.get(stint.compound) || { laps: 0, sumAge: 0 };
-      ages.set(stint.compound, { laps: seen.laps + laps, sumAge: seen.sumAge + sumAge });
       if (i < plan.length - 1) stopLaps.push(end);
     });
-    while (rel.length < model.laps) rel.push(rel.length ? rel[rel.length - 1] : 0);
-    return { rel, stopLaps, ages, stints: plan.length };
+    while (rel.length < laps) rel.push(rel.length ? rel[rel.length - 1] : 0);
+    return { rel, stopLaps, stints: plan.length };
   }
 
   function cumulative() {
+    const laps = distance();
     const real = profile(realPlan());
     const alt = profile(ui.plan);
     let cum = 0;
     const out = [];
-    for (let lap = 1; lap <= model.laps; lap++) {
+    for (let lap = 1; lap <= laps; lap++) {
       cum += alt.rel[lap - 1] - real.rel[lap - 1];
       if (alt.stopLaps.includes(lap)) cum += ui.pitLoss;
       if (real.stopLaps.includes(lap)) cum -= ui.pitLoss;
@@ -817,18 +875,29 @@ function strategyLab(model, trackChart) {
     return out;
   }
 
-  /* How many stints of the alternative differ from the real plan. A stint the
-     two share contributes no error to the DIFFERENCE, so counting every stint
-     would widen the band for a change that was never made. */
+  /* Which stints of the alternative differ from the real plan. A stint the two
+     share contributes no error to the DIFFERENCE, so counting every stint
+     would widen the band for a change that was never made.
+
+     A stint is the same only when its compound, its FIRST lap and its last lap
+     all match. Comparing the last lap alone missed the obvious case: move an
+     earlier stop and the final stint runs twenty laps longer while still
+     ending on the same lap. It was counted as unchanged, so a plan whose last
+     stint had been stretched past its evidence kept the band of one that had
+     not — the widening was computed and then applied to nothing. */
   function differingStints(alt, real) {
-    let n = 0;
+    const starts = (plan) => plan.map((s, i) => (i ? plan[i - 1].endLap + 1 : 1));
+    const altStart = starts(alt);
+    const realStart = starts(real);
+    const out = [];
     const most = Math.max(alt.length, real.length);
     for (let i = 0; i < most; i += 1) {
       const a = alt[i];
       const b = real[i];
-      if (!a || !b || a.compound !== b.compound || a.endLap !== b.endLap) n += 1;
+      if (!a || !b || a.compound !== b.compound
+        || a.endLap !== b.endLap || altStart[i] !== realStart[i]) out.push(i);
     }
-    return n;
+    return out;
   }
 
   /* One sigma on the modelled difference.
@@ -836,25 +905,35 @@ function strategyLab(model, trackChart) {
      Held-out stint error is what the backtest measured, and those errors do
      not cancel across a race, so they add in quadrature over the stints that
      actually changed. The pit term only appears when the plans stop a
-     different number of times — an equal number of identical stops cancels. */
-  function sigma() {
+     different number of times — an equal number of identical stops cancels.
+
+     New in Phase 3: a stint asked to run past the oldest tyre this race
+     actually measured carries a wider error than one inside that range, so its
+     term is multiplied by the measured extrapolation factor. Every factor is
+     1 for a plan inside support, which leaves the composition exactly as it
+     was. */
+  function sigma(check) {
     const alt = ui.plan;
     const real = realPlan();
     const changed = differingStints(alt, real);
-    if (!changed || !isNum(model.stintSigma)) return null;
+    if (!changed.length || !isNum(model.stintSigma)) return null;
+    const factors = (check && check.sigmaFactors) || [];
+    const pace = changed.reduce((sum, i) => {
+      const factor = isNum(factors[i]) ? factors[i] : 1;
+      return sum + (model.stintSigma * factor) ** 2;
+    }, 0);
     const stops = Math.abs(alt.length - real.length);
-    const pace = (model.stintSigma ** 2) * changed;
     const pit = isNum(model.pitLossSigma) ? (model.pitLossSigma * stops) ** 2 : 0;
     return Math.sqrt(pace + pit);
   }
 
-  function breakdown() {
+  function breakdown(check) {
     const real = profile(realPlan());
     const alt = profile(ui.plan);
     const pace = alt.rel.reduce((a, v, i) => a + (v - real.rel[i]), 0);
     const pit = (alt.stopLaps.length - real.stopLaps.length) * ui.pitLoss;
     const total = pace + pit;
-    const s = sigma();
+    const s = sigma(check);
     const band = isNum(s) ? s * (model.verdictSigmas || 2) : null;
     /* Three outcomes, not two. The old rule switched verdict at 0.05 s against
        a measured race-scale error of several seconds. */
@@ -869,58 +948,79 @@ function strategyLab(model, trackChart) {
 
   function addStop() {
     if (ui.plan.length >= 4) return;
+    const laps = distance();
     const previousEnd = ui.plan.length > 1 ? ui.plan[ui.plan.length - 2].endLap : 1;
-    const mid = Math.floor((previousEnd + model.laps) / 2);
+    const mid = Math.floor((previousEnd + laps) / 2);
     if (mid <= previousEnd + 1) return;
     ui.plan[ui.plan.length - 1].endLap = mid;
-    ui.plan.push({ compound: compounds[0], endLap: model.laps });
+    ui.plan[ui.plan.length - 1].observed = false;
+    // A stint nobody ran is a new set, because that is the only set anyone can
+    // assume: public data says whether a set was new, never which sets a
+    // driver still had. validatePlan says so out loud.
+    ui.plan.push({ compound: compounds[0], endLap: laps, startAge: 1, observed: false });
     render();
   }
 
   function removeStop() {
     if (ui.plan.length <= 2) return;
     ui.plan.splice(ui.plan.length - 2, 1);
-    ui.plan[ui.plan.length - 1].endLap = model.laps;
+    ui.plan[ui.plan.length - 1].endLap = distance();
+    ui.plan[ui.plan.length - 1].observed = false;
     render();
   }
 
   function render() {
+    const laps = distance();
+    const rules = rulesFor();
+    const driver = selected();
     const real = realPlan();
+    const realCheck = validatePlan(real, rules);
+    const check = validatePlan(ui.plan, rules);
+
     mount(realRow, real.map((s, i) => {
       const from = i === 0 ? 1 : real[i - 1].endLap + 1;
-      return el("span.chip", { "aria-pressed": "true" },
+      const used = isNum(s.startAge) && s.startAge > 1;
+      return el("span.chip", { "aria-pressed": "true",
+        title: used ? `Juego usado: empezó con ${num(s.startAge, 0)} vueltas de vida` : "Juego nuevo" },
         el("span.swatch", { style: { background: compoundColor(s.compound) } }),
-        `${compoundShort(s.compound)} · V${from}–${s.endLap}`);
+        `${compoundShort(s.compound)} · V${from}–${s.endLap}${used ? ` · usado (${num(s.startAge, 0)}v)` : ""}`);
     }));
 
+    /* The end lap is no longer clamped and the stints after it are no longer
+       pushed along to keep the plan legal. min/max stay on the input as an
+       affordance; what the user types is what gets validated. */
     mount(editor, ui.plan.map((stint, i) => {
       const isLast = i === ui.plan.length - 1;
       const min = i === 0 ? 2 : ui.plan[i - 1].endLap + 1;
-      const max = model.laps - (ui.plan.length - 1 - i);
-      return el("div.stint-row",
+      const bad = check.errors.concat(check.blockers).some((e) => e.stint === i);
+      return el("div.stint-row", { class: bad ? "is-invalid" : "" },
         el("span.idx", { style: { borderLeftColor: compoundColor(stint.compound) } }, `Tanda ${i + 1}`),
         el("select", {
-          onchange: (e) => { stint.compound = e.target.value; render(); },
+          onchange: (e) => {
+            stint.compound = e.target.value;
+            // A different compound is necessarily a different set, and nobody
+            // can say which one, so it starts new and the plan says so.
+            stint.startAge = 1;
+            stint.observed = false;
+            render();
+          },
         }, compounds.map((c) => el("option", { value: c, selected: c === stint.compound }, compoundLabel(c)))),
         el("span.micro", {}, "hasta la vuelta"),
         el("input", {
-          type: "number", value: String(isLast ? model.laps : stint.endLap),
-          min: String(min), max: String(max), disabled: isLast,
+          type: "number", value: String(isLast ? laps : stint.endLap),
+          min: String(min), max: String(laps), disabled: isLast,
           onchange: (e) => {
-            const v = Math.max(min, Math.min(max, Number(e.target.value) || min));
-            stint.endLap = v;
-            for (let j = i + 1; j < ui.plan.length - 1; j++) {
-              if (ui.plan[j].endLap <= ui.plan[j - 1].endLap) {
-                ui.plan[j].endLap = ui.plan[j - 1].endLap + 1;
-              }
-            }
+            const v = Number(e.target.value);
+            if (!Number.isFinite(v)) { render(); return; }
+            stint.endLap = Math.trunc(v);
+            stint.observed = false;
             render();
           },
         }));
     }));
 
-    const b = breakdown();
-    const final = b.total;
+    const priced = check.valid && check.priceable;
+    const b = priced ? breakdown(check) : null;
     /* The verdict states which of three things the model can support, and the
        modelled difference is shown beside it rather than as the headline. A
        number that reads "+0.18 s" is not a finding when the band is seconds
@@ -931,20 +1031,39 @@ function strategyLab(model, trackChart) {
       similar: ["", "igual dentro de la incertidumbre del modelo"],
       unknown: ["", "sin cambios respecto a la estrategia real"],
     };
-    const [tone, claim] = VERDICT[b.call];
+    const [tone, claim] = priced
+      ? VERDICT[b.call]
+      : [check.valid ? "" : "bad",
+        check.valid
+          ? "esta carrera no tiene datos para valorar este plan"
+          : "esta estrategia no habría sido posible"];
     verdict.className = `verdict ${tone}`;
+    const final = b ? b.total : null;
     mount(verdict,
       el("div", {}, el("b", {}, claim)),
-      el("div.filter-summary", { style: { marginTop: "var(--s-2)" } },
-        el("span", {}, ["diferencia modelada: ",
-          el("b", {}, `${final > 0 ? "+" : "−"}${Math.abs(final).toFixed(1)} s`)]),
-        isNum(b.band)
-          ? el("span", {}, ["banda del modelo: ", el("b", {}, `±${b.band.toFixed(1)} s`)])
-          : null,
-        el("span", {}, ["ritmo: ", el("b", {}, `${b.pace > 0 ? "+" : "−"}${Math.abs(b.pace).toFixed(1)} s`)]),
-        el("span", {}, ["paradas: ", el("b", {}, `${b.pit > 0 ? "+" : "−"}${Math.abs(b.pit).toFixed(1)} s`)]),
-        el("span", {}, `${b.stops} vs ${b.realStops} paradas`),
-        el("span", {}, `coste ${ui.pitLoss} s`)),
+      priced
+        ? el("div.filter-summary", { style: { marginTop: "var(--s-2)" } },
+          el("span", {}, ["diferencia modelada: ",
+            el("b", {}, `${final > 0 ? "+" : "−"}${Math.abs(final).toFixed(1)} s`)]),
+          isNum(b.band)
+            ? el("span", {}, ["banda del modelo: ", el("b", {}, `±${b.band.toFixed(1)} s`)])
+            : null,
+          el("span", {}, ["ritmo: ", el("b", {}, `${b.pace > 0 ? "+" : "−"}${Math.abs(b.pace).toFixed(1)} s`)]),
+          el("span", {}, ["paradas: ", el("b", {}, `${b.pit > 0 ? "+" : "−"}${Math.abs(b.pit).toFixed(1)} s`)]),
+          el("span", {}, `${b.stops} vs ${b.realStops} paradas`),
+          el("span", {}, `coste ${ui.pitLoss} s`),
+          check.status === "extrapolated"
+            ? el("span", {}, `banda ampliada ×${Math.max(...check.sigmaFactors).toFixed(2)}`)
+            : null)
+        : null,
+      planIssues(check),
+      /* The real strategy is the thing everything is measured against, so when
+         IT cannot be priced the Lab says so instead of comparing against a
+         silently substituted plan. */
+      realCheck.priceable ? null : el("div.plan-issue.is-blocked",
+        el("span.plan-issue-title", {},
+          `La estrategia real de ${driver ? driver.driver : ""} tampoco se puede valorar`),
+        el("ul", {}, realCheck.blockers.map((i) => el("li", {}, i.message)))),
       unpriceable.length
         ? el("div.micro", { style: { marginTop: "var(--s-2)" } },
           `Sin datos de degradación medibles para ${unpriceable.map(compoundShort).join(", ")} en esta carrera: no se ofrecen como opción.`)
@@ -952,19 +1071,38 @@ function strategyLab(model, trackChart) {
       el("span.badge-derived", { style: { marginTop: "var(--s-2)", display: "inline-block" } }, "modelado"));
 
     chart.update(deltaSpec());
+    const priceableDrivers = drivers.filter(canPrice).length;
     card.setMeta([
-      `${model.laps} vueltas`,
+      `${laps} vueltas`,
+      driver && driver.complete === false ? "el coche no acabó la carrera" : null,
+      priceableDrivers < drivers.length
+        ? `${priceableDrivers} de ${drivers.length} estrategias reales valorables`
+        : null,
       `parada ${ui.pitLoss} ± ${num(model.pitLossSigma, 1)} s`,
       isNum(model.stintSigma) ? `error ${num(model.stintSigma, 1)} s/tanda` : null,
       ...compounds.map((c) => {
         const spec = model.compounds[c];
         const mark = spec.fallbackUsed ? " ~" : "";
-        return `${compoundShort(c)} ${delta(spec.slope, 3)} s/v${mark}`;
+        const reach = published[c] && published[c].maxSupportedAge;
+        return `${compoundShort(c)} ${delta(spec.slope, 3)} s/v${mark}`
+          + (isNum(reach) ? ` · hasta ${num(reach, 0)}v` : "");
       }),
     ].filter(Boolean));
   }
 
   function deltaSpec() {
+    const rules = rulesFor();
+    const check = validatePlan(ui.plan, rules);
+    if (!check.valid || !check.priceable) {
+      return {
+        height: () => 180,
+        draw(g) {
+          g.frame();
+          g.text(check.valid ? "Sin datos para valorar este plan" : "Plan no válido",
+            g.width / 2, g.height / 2, { align: "center", color: g.t.text3 });
+        },
+      };
+    }
     const values = cumulative();
     const final = values[values.length - 1];
     return linesSpec({

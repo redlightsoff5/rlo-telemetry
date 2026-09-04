@@ -1,0 +1,321 @@
+{
+ "_comment": [
+  "One specification of the strategy rules, run by BOTH implementations:",
+  "backend/tests/test_strategy_rules.py and frontend/tests/strategy-rules.mjs.",
+  "The Python module and the JS module are a transcription of each other, and",
+  "this file is what stops them drifting apart in production instead of in a",
+  "test. Messages are deliberately NOT compared - they are UI copy, and pinning",
+  "them would freeze the wording; codes, statuses and numbers are the contract.",
+  "",
+  "`rulesPatch` shallow-merges over `baseRules`; `compoundPatch` merges per",
+  "compound, and a null value removes that compound entirely."
+ ],
+ "baseRules": {
+  "raceLaps": 52,
+  "complete": true,
+  "tyreRule": { "applies": true, "minSlickCompounds": 2 },
+  "extrapolation": { "limitLaps": 10, "sigmaBands": [[5, 1.25], [10, 1.64]] },
+  "compounds": {
+   "SOFT": { "class": "slick", "status": "supported", "maxSupportedAge": 24, "typicalAge": 20, "laps": 93, "stints": 11 },
+   "MEDIUM": { "class": "slick", "status": "supported", "maxSupportedAge": 34, "typicalAge": 26, "laps": 387, "stints": 26 },
+   "HARD": { "class": "slick", "status": "low_confidence", "maxSupportedAge": 45, "typicalAge": 38, "laps": 324, "stints": 21 },
+   "INTERMEDIATE": { "class": "intermediate", "status": "unsupported", "maxSupportedAge": 32, "typicalAge": 27, "laps": 263, "stints": 25 }
+  }
+ },
+ "cases": [
+  {
+   "name": "a valid two-compound dry plan that ends exactly at the flag",
+   "plan": [
+    { "compound": "SOFT", "endLap": 20, "startAge": 1, "observed": true },
+    { "compound": "MEDIUM", "endLap": 52, "startAge": 1, "observed": true }
+   ],
+   "expect": {
+    "valid": true, "priceable": true, "status": "valid",
+    "errors": [], "blockers": [], "warnings": [],
+    "sigmaFactors": [1, 1], "stintStatus": ["supported", "supported"],
+    "stops": [20], "extrapolatedLaps": 0
+   }
+  },
+  {
+   "name": "three stints, the last ending on the final lap",
+   "plan": [
+    { "compound": "SOFT", "endLap": 15, "startAge": 1, "observed": true },
+    { "compound": "MEDIUM", "endLap": 35, "startAge": 1, "observed": true },
+    { "compound": "SOFT", "endLap": 52, "startAge": 1, "observed": true }
+   ],
+   "expect": {
+    "valid": true, "priceable": true, "status": "valid",
+    "errors": [], "blockers": [], "warnings": [],
+    "sigmaFactors": [1, 1, 1], "stops": [15, 35]
+   }
+  },
+  {
+   "name": "one dry compound in a dry race is illegal",
+   "plan": [
+    { "compound": "MEDIUM", "endLap": 26, "startAge": 1, "observed": true },
+    { "compound": "MEDIUM", "endLap": 52, "startAge": 1, "observed": true }
+   ],
+   "expect": {
+    "valid": false, "priceable": true, "status": "invalid",
+    "errors": ["tyre_rule"], "blockers": [], "warnings": [],
+    "sigmaFactors": [1, 1]
+   }
+  },
+  {
+   "name": "one compound and no stop at all: illegal AND past support",
+   "plan": [{ "compound": "MEDIUM", "endLap": 52, "startAge": 1, "observed": true }],
+   "expect": {
+    "valid": false, "priceable": false, "status": "invalid",
+    "errors": ["tyre_rule"], "blockers": ["beyond_support"], "warnings": [],
+    "stintStatus": ["unsupported"]
+   }
+  },
+  {
+   "name": "a race run in the wet does not carry the two-compound rule",
+   "rulesPatch": { "tyreRule": { "applies": false, "minSlickCompounds": 0 } },
+   "plan": [
+    { "compound": "MEDIUM", "endLap": 26, "startAge": 1, "observed": true },
+    { "compound": "MEDIUM", "endLap": 52, "startAge": 1, "observed": true }
+   ],
+   "expect": {
+    "valid": true, "priceable": true, "status": "valid",
+    "errors": [], "blockers": [], "warnings": []
+   }
+  },
+  {
+   "name": "a sprint does not carry the two-compound rule either",
+   "rulesPatch": {
+    "raceLaps": 20,
+    "tyreRule": { "applies": false, "minSlickCompounds": 0 }
+   },
+   "plan": [{ "compound": "SOFT", "endLap": 20, "startAge": 1, "observed": true }],
+   "expect": {
+    "valid": true, "priceable": true, "status": "valid",
+    "errors": [], "blockers": [], "warnings": [], "stops": []
+   }
+  },
+  {
+   "name": "fitting intermediates waives the dry rule for that driver",
+   "compoundPatch": { "INTERMEDIATE": { "status": "supported" } },
+   "plan": [
+    { "compound": "INTERMEDIATE", "endLap": 20, "startAge": 1, "observed": true },
+    { "compound": "MEDIUM", "endLap": 52, "startAge": 1, "observed": true }
+   ],
+   "expect": {
+    "valid": true, "priceable": true, "status": "valid",
+    "errors": [], "blockers": [], "warnings": ["tyre_rule_waived"]
+   }
+  },
+  {
+   "name": "a used set is where the stint really starts",
+   "plan": [
+    { "compound": "SOFT", "endLap": 20, "startAge": 5, "fresh": false, "observed": true },
+    { "compound": "MEDIUM", "endLap": 52, "startAge": 1, "observed": true }
+   ],
+   "expect": {
+    "valid": true, "priceable": true, "status": "valid",
+    "errors": [], "blockers": [], "warnings": [],
+    "stintEndAge": [24, 32], "sigmaFactors": [1, 1]
+   }
+  },
+  {
+   "name": "the same stint one lap longer runs past its evidence",
+   "plan": [
+    { "compound": "SOFT", "endLap": 21, "startAge": 5, "fresh": false, "observed": true },
+    { "compound": "MEDIUM", "endLap": 52, "startAge": 1, "observed": true }
+   ],
+   "expect": {
+    "valid": true, "priceable": true, "status": "extrapolated",
+    "errors": [], "blockers": [], "warnings": ["extrapolated"],
+    "stintEndAge": [25, 31], "sigmaFactors": [1.25, 1],
+    "stintStatus": ["extrapolated", "supported"], "extrapolatedLaps": 1
+   }
+  },
+  {
+   "name": "six laps past support widens the band further",
+   "plan": [
+    { "compound": "SOFT", "endLap": 30, "startAge": 1, "observed": true },
+    { "compound": "MEDIUM", "endLap": 52, "startAge": 1, "observed": true }
+   ],
+   "expect": {
+    "valid": true, "priceable": true, "status": "extrapolated",
+    "errors": [], "blockers": [], "warnings": ["extrapolated"],
+    "sigmaFactors": [1.64, 1], "extrapolatedLaps": 6
+   }
+  },
+  {
+   "name": "past the furthest extrapolation ever checked, it is not priced",
+   "plan": [
+    { "compound": "SOFT", "endLap": 40, "startAge": 1, "observed": true },
+    { "compound": "MEDIUM", "endLap": 52, "startAge": 1, "observed": true }
+   ],
+   "expect": {
+    "valid": true, "priceable": false, "status": "unpriceable",
+    "errors": [], "blockers": ["beyond_support"], "warnings": [],
+    "stintStatus": ["unsupported", "supported"]
+   }
+  },
+  {
+   "name": "a long stint inside support is fine, borrowed slope or not",
+   "plan": [
+    { "compound": "MEDIUM", "endLap": 20, "startAge": 1, "observed": true },
+    { "compound": "HARD", "endLap": 52, "startAge": 1, "observed": true }
+   ],
+   "expect": {
+    "valid": true, "priceable": true, "status": "low_confidence",
+    "errors": [], "blockers": [], "warnings": ["low_confidence_compound"],
+    "sigmaFactors": [1, 1], "stintStatus": ["supported", "low_confidence"]
+   }
+  },
+  {
+   "name": "a compound with no measured degradation is legal but unpriceable",
+   "plan": [
+    { "compound": "MEDIUM", "endLap": 26, "startAge": 1, "observed": true },
+    { "compound": "INTERMEDIATE", "endLap": 52, "startAge": 1, "observed": true }
+   ],
+   "expect": {
+    "valid": true, "priceable": false, "status": "unpriceable",
+    "errors": [], "blockers": ["unsupported_compound"],
+    "warnings": ["tyre_rule_waived"]
+   }
+  },
+  {
+   "name": "a compound this race never ran cannot be priced either",
+   "plan": [
+    { "compound": "MEDIUM", "endLap": 26, "startAge": 1, "observed": true },
+    { "compound": "WET", "endLap": 52, "startAge": 1, "observed": true }
+   ],
+   "expect": {
+    "valid": true, "priceable": false, "status": "unpriceable",
+    "errors": [], "blockers": ["unknown_compound"],
+    "warnings": ["tyre_rule_waived"]
+   }
+  },
+  {
+   "name": "a plan that stops short of the distance is not a plan",
+   "plan": [
+    { "compound": "SOFT", "endLap": 20, "startAge": 1, "observed": true },
+    { "compound": "MEDIUM", "endLap": 45, "startAge": 1, "observed": true }
+   ],
+   "expect": {
+    "valid": false, "priceable": true, "status": "invalid",
+    "errors": ["distance_short"], "blockers": [], "warnings": []
+   }
+  },
+  {
+   "name": "nor is one that runs past it",
+   "plan": [
+    { "compound": "SOFT", "endLap": 20, "startAge": 1, "observed": true },
+    { "compound": "MEDIUM", "endLap": 60, "startAge": 1, "observed": true }
+   ],
+   "expect": {
+    "valid": false, "priceable": true, "status": "invalid",
+    "errors": ["distance_long"], "blockers": [], "warnings": ["extrapolated"],
+    "sigmaFactors": [1, 1.64]
+   }
+  },
+  {
+   "name": "two stops on the same lap",
+   "plan": [
+    { "compound": "SOFT", "endLap": 20, "startAge": 1, "observed": true },
+    { "compound": "MEDIUM", "endLap": 20, "startAge": 1, "observed": true },
+    { "compound": "HARD", "endLap": 52, "startAge": 1, "observed": true }
+   ],
+   "expect": {
+    "valid": false, "priceable": true, "status": "invalid",
+    "errors": ["non_positive_stint", "duplicate_stop"],
+    "blockers": [], "warnings": ["low_confidence_compound"],
+    "stops": [20, 20]
+   }
+  },
+  {
+   "name": "a stint that ends before it starts",
+   "plan": [
+    { "compound": "SOFT", "endLap": 20, "startAge": 1, "observed": true },
+    { "compound": "MEDIUM", "endLap": 15, "startAge": 1, "observed": true },
+    { "compound": "HARD", "endLap": 52, "startAge": 1, "observed": true }
+   ],
+   "expect": {
+    "valid": false, "priceable": true, "status": "invalid",
+    "errors": ["non_positive_stint"], "blockers": [],
+    "warnings": ["low_confidence_compound"], "stops": [20, 15]
+   }
+  },
+  {
+   "name": "a stop on the final lap buys nothing",
+   "plan": [
+    { "compound": "SOFT", "endLap": 52, "startAge": 1, "observed": true },
+    { "compound": "MEDIUM", "endLap": 52, "startAge": 1, "observed": true }
+   ],
+   "expect": {
+    "valid": false, "priceable": false, "status": "invalid",
+    "errors": ["non_positive_stint", "stop_after_finish"],
+    "blockers": ["beyond_support"], "warnings": []
+   }
+  },
+  {
+   "name": "missing tyre-age data falls back to a new set without complaining",
+   "plan": [
+    { "compound": "SOFT", "endLap": 20, "startAge": null, "observed": true },
+    { "compound": "MEDIUM", "endLap": 52, "startAge": null, "observed": true }
+   ],
+   "expect": {
+    "valid": true, "priceable": true, "status": "valid",
+    "errors": [], "blockers": [], "warnings": [],
+    "stintStartAge": [1, 1]
+   }
+  },
+  {
+   "name": "a tyre age of zero is not a set that exists",
+   "plan": [
+    { "compound": "SOFT", "endLap": 20, "startAge": 0, "observed": true },
+    { "compound": "MEDIUM", "endLap": 52, "startAge": 1, "observed": true }
+   ],
+   "expect": {
+    "valid": false, "priceable": true, "status": "invalid",
+    "errors": ["invalid_start_age"], "blockers": [], "warnings": []
+   }
+  },
+  {
+   "name": "a stint the timing has no compound for",
+   "plan": [
+    { "compound": "MEDIUM", "endLap": 20, "startAge": 1, "observed": true },
+    { "compound": null, "endLap": 35, "startAge": 1, "observed": true },
+    { "compound": "SOFT", "endLap": 52, "startAge": 1, "observed": true }
+   ],
+   "expect": {
+    "valid": true, "priceable": false, "status": "unpriceable",
+    "errors": [], "blockers": ["missing_compound"], "warnings": []
+   }
+  },
+  {
+   "name": "a car that did not finish was not yet held to the tyre rule",
+   "rulesPatch": { "raceLaps": 22, "complete": false },
+   "plan": [{ "compound": "MEDIUM", "endLap": 22, "startAge": 1, "observed": true }],
+   "expect": {
+    "valid": true, "priceable": true, "status": "valid",
+    "errors": [], "blockers": [], "warnings": ["incomplete_race"]
+   }
+  },
+  {
+   "name": "a hypothetical stint says out loud that the set is assumed new",
+   "plan": [
+    { "compound": "SOFT", "endLap": 20, "startAge": 1 },
+    { "compound": "MEDIUM", "endLap": 52, "startAge": 1 }
+   ],
+   "expect": {
+    "valid": true, "priceable": true, "status": "valid",
+    "errors": [], "blockers": [], "warnings": ["tyre_sets_unknown"]
+   }
+  },
+  {
+   "name": "an empty plan",
+   "plan": [],
+   "expect": {
+    "valid": false, "priceable": false, "status": "invalid",
+    "errors": ["empty_plan"], "blockers": [], "warnings": [],
+    "sigmaFactors": [], "stops": []
+   }
+  }
+ ]
+}

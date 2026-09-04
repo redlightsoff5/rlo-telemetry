@@ -44,6 +44,9 @@ from race_status import classify as classify_result
 from strategy_model import (
     STRATEGY_MODEL, fit_pace_model, pit_loss_model, strategy_dataset,
 )
+from strategy_rules import (
+    STRATEGY_RULES, observed_plan, support_model, tyre_rule, validate_plan,
+)
 from core import (
     CACHE_DIR,
     COMPOUND_COLORS,
@@ -1081,31 +1084,84 @@ def stratsim():
     # Real strategies, winner first. Segmentation is unchanged: it agreed with
     # an independent pit-event reconstruction on 309 of 309 driver-races.
     finish = {}
+    outcome = {}
     if session.results is not None and not session.results.empty:
         for _, r in session.results.iterrows():
+            abbr = r.get("Abbreviation")
             if pd.notna(r.get("Position")):
-                finish[r.get("Abbreviation")] = int(r.get("Position"))
+                finish[abbr] = int(r.get("Position"))
+            outcome[abbr] = classify_result(r.get("Status"), r.get("PositionText"))
 
     strategies = []
     for abbr, grp in df.groupby("Driver"):
         stints = []
         for (_s, comp), g in grp.dropna(subset=["Compound"]).groupby(["Stint", "Compound"]):
             g = g.sort_values("LapNumber")
-            # The tyre age this stint really began on. Up to 11 cars in a race
-            # start the race on a used set, and modelling every stint from age
-            # 1 quietly made those cars younger than they were.
+            # The tyre age this stint really began on — for EVERY stint, not
+            # just the first. The Lab used to assume a later stint was a fresh
+            # set by definition; 97 of 572 later stints in the cache (17 %)
+            # started used, up to age 13.
             start_age = g["tyreAge"].iloc[0] if not g.empty else None
+            fresh = g["FreshTyre"].iloc[0] if "FreshTyre" in g and not g.empty else None
             stints.append({
                 "compound": comp,
                 "startLap": int(g["LapNumber"].min()),
                 "endLap": int(g["LapNumber"].max()),
                 "laps": int(len(g)),
                 "startAge": _clean(start_age),
+                # New vs used IS observable; which SETS were available is not.
+                "fresh": None if fresh is None or pd.isna(fresh) else bool(fresh),
             })
         stints.sort(key=lambda s: s["startLap"])
         if stints:
-            strategies.append({"driver": abbr, "position": finish.get(abbr), "stints": stints})
+            result = outcome.get(abbr, RESULT_CLASSIFIED)
+            strategies.append({
+                "driver": abbr, "position": finish.get(abbr), "stints": stints,
+                # The distance THIS car covered. A lapped car's strategy is a
+                # complete strategy over fewer laps, and 90 of 253 classified
+                # finishers in the cache were lapped — holding them to the
+                # winner's lap count would call every one of them invalid.
+                "lastLap": max(s["endLap"] for s in stints),
+                "outcome": result,
+                "complete": result == RESULT_CLASSIFIED,
+            })
     strategies.sort(key=lambda s: (s["position"] is None, s["position"] or 99))
+
+    # What a strategy is allowed to be in this race, in one place: the tyre
+    # rule as the regulations write it, and how far each compound's slope has
+    # evidence behind it. The client validates against exactly this.
+    support = support_model(data, model["compounds"], model["excludedCompounds"])
+    rule = tyre_rule(strategies, kind="race" if code == "R" else "sprint")
+    rules = {
+        "raceLaps": total_laps,
+        "tyreRule": rule,
+        "compounds": support,
+        "extrapolation": {
+            "limitLaps": STRATEGY_RULES["extrapolation_limit_laps"],
+            "sigmaBands": [list(b) for b in STRATEGY_RULES["extrapolation_sigma"]],
+        },
+        "tyreSets": {
+            # FastF1 carries FreshTyre for every stint in the cache (309 of 309)
+            # and it agrees with TyreLife, so new-vs-used is observable. The set
+            # INVENTORY is not: there are no set identifiers, no allocation and
+            # no record of what practice scrubbed, so none is modelled here.
+            "newUsedKnown": True,
+            "inventoryKnown": False,
+            "note": "Se sabe si un juego era nuevo o usado y con cuántas vueltas "
+                    "empezó, pero no qué juegos le quedaban al piloto: los datos "
+                    "públicos no publican el inventario de neumáticos.",
+        },
+    }
+    for strategy in strategies:
+        check = validate_plan(observed_plan(strategy["stints"]), {
+            **rules, "raceLaps": strategy["lastLap"], "complete": strategy["complete"],
+        })
+        strategy["validation"] = {
+            "valid": check["valid"], "priceable": check["priceable"],
+            "status": check["status"],
+            "errors": check["errors"], "blockers": check["blockers"],
+            "warnings": check["warnings"],
+        }
 
     diagnostics = dict(model["diagnostics"])
     diagnostics["filtering"] = filtering
@@ -1126,6 +1182,7 @@ def stratsim():
         "verdictSigmas": STRATEGY_MODEL["verdict_sigmas"],
         "compounds": compounds,
         "strategies": strategies,
+        "rules": rules,
         "diagnostics": diagnostics,
     })
 

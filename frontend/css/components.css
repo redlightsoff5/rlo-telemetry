@@ -992,3 +992,26 @@ table.data td.pos { color: var(--text-3); text-align: left; width: 2.4em; }
   border: 1px solid var(--border); color: var(--text-3);
 }
 .pit-regime.is-on { color: var(--text-2); border-color: var(--border-strong); }
+
+/* ---------- Strategy Lab plan validation --------------------------------- */
+/* Three tones for three different things, and the difference is the point: a
+   plan that could not have happened, a plan this race cannot price, and a plan
+   that is priced with a caveat. The old Lab quietly rewrote all three. */
+.plan-issues { display: flex; flex-direction: column; gap: var(--s-2); margin-top: var(--s-3); }
+.plan-issue {
+  padding: var(--s-2) var(--s-3); border-radius: var(--r-sm);
+  border: 1px solid var(--border); background: var(--surface-2);
+  font-size: var(--fs-xs); color: var(--text-2);
+}
+.plan-issue + .plan-issue, .verdict > .plan-issue { margin-top: var(--s-2); }
+.plan-issue-title {
+  display: block; font-weight: 700; font-size: var(--fs-micro);
+  text-transform: uppercase; letter-spacing: 0.04em; color: var(--text-3);
+  margin-bottom: var(--s-1);
+}
+.plan-issue ul { margin: 0; padding-left: var(--s-4); }
+.plan-issue li + li { margin-top: 2px; }
+.plan-issue.is-error { border-color: rgba(226, 84, 74, 0.45); background: rgba(226, 84, 74, 0.08); }
+.plan-issue.is-blocked { border-color: var(--border-strong); }
+.plan-issue.is-warn { border-style: dashed; }
+.stint-row.is-invalid { border-color: rgba(226, 84, 74, 0.55); }
