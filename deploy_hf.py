@@ -20,6 +20,9 @@ IGNORE = [
     # repo, and would publish ~10 MB of generated evidence renders to a public
     # Space. Anything added to .gitignore for that reason belongs here too.
     "audit-evidence/*", "export-review/*",
+    # Feed captures and scraped pages from the F2/F3 timing investigation:
+    # working material, not part of the app, and the Space is public.
+    "tools/f2f3-feed-audit/*",
 ]
 
 api = HfApi()
