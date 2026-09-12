@@ -21,8 +21,9 @@ import { rankingSpec } from "../charts/ranking.js";
 import { scatterSpec } from "../charts/scatter.js";
 import { sectionBarsSpec } from "../charts/sectionBars.js";
 import {
-  FALLBACK_RESOLUTION_S, choiceFromSection, cornerTargets, csvRows,
-  sectionCaption, sectionChoices, sectionQuery, sectionTitle,
+  FALLBACK_RESOLUTION_S, choiceFromSection, cornerChoices, cornerTargets, csvRows,
+  highlightReadout, metricsFor, sectionCaption, sectionQuery, sectionTitle,
+  segmentTypes, segmentsOfType, typeOfChoice,
 } from "../sectionRanking.js";
 import { tipHtml, compoundPill, spreadLegend } from "./pace.js";
 import {
@@ -207,8 +208,9 @@ const ALIGNMENT_TEXT = {
 };
 
 /**
- * One section, the whole field, one lap each. Every number comes from
- * /api/v2/sectionranking; this card chooses the question and draws the answer.
+ * One segment of the circuit, the whole field, one lap each. Every number comes
+ * from /api/v2/sectionranking; this card chooses the question and draws the
+ * answer. WHICH segments exist is the server's catalogue, never a list here.
  */
 async function loadSectionRanking(slot, trackChart) {
   const ui = { rule: "fastest", choice: null, payload: null };
@@ -223,17 +225,17 @@ async function loadSectionRanking(slot, trackChart) {
     const same = handoff.session
       && handoff.session.year === state.year && handoff.session.round === state.round
       && handoff.session.session === state.session;
-    if (same) ui.choice = { kind: "range", start: handoff.start, end: handoff.end, domain: handoff.domain };
+    if (same) ui.choice = { type: "range", start: handoff.start, end: handoff.end, domain: handoff.domain };
   }
 
   const card = chartCard({
     id: "section-ranking",
-    title: "Ranking por sección",
-    filename: "ranking-seccion",
+    title: "Ranking por tramo",
+    filename: "ranking-tramo",
     context: () => exportContext(),
     methodology: {
       source: "Telemetría FastF1 de una vuelta por piloto.",
-      calculation: "Se carga con los datos de la sección elegida.",
+      calculation: "Se carga con los datos del tramo elegido.",
     },
     csv: () => (ui.payload ? csvRows(ui.payload) : []),
   });
@@ -253,13 +255,13 @@ async function loadSectionRanking(slot, trackChart) {
       payload = await api.sectionRanking(state.base, sectionQuery(ui.choice) || {}, ui.rule);
     } catch (error) {
       if (mine !== token) return;
-      // A refused section (a range shorter than its own boundary error, say)
+      // A refused segment (a corner shorter than its own boundary error, say)
       // keeps the controls, so the reader can pick another one.
       if (ui.payload) {
-        mount(status, emptyState("Esa sección no se puede medir", error.message));
+        mount(status, emptyState("Ese tramo no se puede medir", error.message));
         card.setMeta((card.meta || []).filter((m) => m !== "cargando…"));
       } else {
-        card.setBody(emptyState("Ranking por sección no disponible", error.message));
+        card.setBody(emptyState("Ranking por tramo no disponible", error.message));
       }
       return;
     }
@@ -276,8 +278,8 @@ async function loadSectionRanking(slot, trackChart) {
     const section = data.section;
     const title = sectionTitle(section);
     const resolution = Number.isFinite(data.resolution) ? data.resolution : FALLBACK_RESOLUTION_S;
-    card.setTitle(`Ranking por sección · ${title}`);
-    // The image carries the section's own name, the way the brief writes it.
+    card.setTitle(`Ranking por tramo · ${title}`);
+    // The image carries the segment's own name, the way the catalogue writes it.
     card.opts.exportTitle = title.toUpperCase();
     card.opts.methodology = data.methodology;
     card.setControls([
@@ -295,8 +297,11 @@ async function loadSectionRanking(slot, trackChart) {
     ]);
     const anchored = data.alignment?.anchored ?? 0;
     const others = (data.rows || []).filter((row) => row.alignment !== "reference").length;
-    card.setNote(`Referencia: ${data.reference.driver} V${data.reference.lap} (${data.reference.lapTime}); `
-      + `sus metros definen la sección. ${anchored} de ${others} vueltas ancladas en las líneas de sector. `
+    // Where the segment comes from is part of the answer: a reader who cannot
+    // see how its edges were placed cannot judge a two-hundredth of a second.
+    card.setNote(`${title}: ${section.provenance}. `
+      + `Referencia: ${data.reference.driver} V${data.reference.lap} (${data.reference.lapTime}); `
+      + `sus metros definen el tramo. ${anchored} de ${others} vueltas ancladas en las líneas de sector. `
       + `Una diferencia menor que ±${resolution.toFixed(1)} s no distingue a dos pilotos con telemetría pública.`);
 
     if (!chart) {
@@ -314,6 +319,7 @@ async function loadSectionRanking(slot, trackChart) {
     const data = ui.payload;
     const resolution = Number.isFinite(data.resolution) ? data.resolution : FALLBACK_RESOLUTION_S;
     const ruleShort = ui.rule === "fastest" ? "vuelta rápida" : "vuelta representativa";
+    const metrics = metricsFor(data.section);
     return sectionBarsSpec({
       rows: (data.rows || []).map((row) => ({
         id: row.driver, label: row.driver, color: row.color, styleIndex: row.styleIndex,
@@ -325,6 +331,7 @@ async function loadSectionRanking(slot, trackChart) {
       resolution,
       title: sectionTitle(data.section),
       caption: `${sectionCaption(data.section)} · ${ruleShort}`,
+      highlight: highlightReadout(data),
       bandNote: `Banda gris: resolución ±${resolution.toFixed(1)} s. Dentro, indistinguible de P1.`,
       format: (value) => value.toFixed(3),
       tooltip: (row) => {
@@ -332,10 +339,11 @@ async function loadSectionRanking(slot, trackChart) {
         const speed = (v) => (isNum(v) ? String(Math.round(v)) : DASH);
         return tipHtml(`${r.name || r.driver}`, r.color, [
           ["Posición", `P${r.rank}`],
-          ["Tiempo en la sección", `${r.seconds.toFixed(3)} s`],
+          ["Tiempo en el tramo", `${r.seconds.toFixed(3)} s`],
           ["Δ al más rápido", r.rank === 1 ? DASH
             : `+${r.delta.toFixed(3)} s${r.withinResolution ? " · ≈ P1" : ""}`],
-          ["Entrada / mín. / salida", `${speed(r.entrySpeed)} / ${speed(r.minSpeed)} / ${speed(r.exitSpeed)} km/h`],
+          // The speeds this KIND of segment is read for, in the server's order.
+          ...metrics.map((m) => [m.label, `${speed(r[m.key])} ${m.unit || ""}`.trim()]),
           ["Vuelta", `V${r.lap ?? DASH} · ${r.lapTime || DASH}`],
         ], [r.team, ALIGNMENT_TEXT[r.alignment]].filter(Boolean).join(" · "));
       },
@@ -343,65 +351,93 @@ async function loadSectionRanking(slot, trackChart) {
   }
 }
 
-/* Section and, for corners, how far it runs. The "hasta" list starts at the
-   chosen corner, so a backwards pair cannot be built in the first place. */
+/* Type first, then the segment. The lists come from the server's catalogue, so
+   a segment this circuit does not have cannot be asked for; a combination is
+   the one thing built here, from two corners, and its "hasta" list starts
+   after the chosen corner so a backwards pair cannot be built either. */
 function sectionPicker(data, choice, onPick) {
-  const { sectors, corners, named } = sectionChoices(data.catalogue);
+  const catalogue = data.catalogue || {};
+  const types = segmentTypes(catalogue);
+  const corners = cornerChoices(catalogue);
   const current = choice || {};
-  const main = el("select", { "aria-label": "Sección" });
-  const group = (label, items) => (items.length
-    ? main.append(el("optgroup", { label }, items.map((o) => el("option", { value: o.value }, o.label))))
-    : null);
-  if (current.kind === "range") {
-    group("Telemetría", [{
-      value: "range",
-      label: `${Math.round(data.section.start)}–${Math.round(data.section.end)} m · rango de Telemetría`,
-    }]);
-  }
-  group("Sectores oficiales", sectors);
-  group("Curvas", corners);
-  group("Con nombre", named);
-  main.value = current.kind === "sector" ? `sector:${current.number}`
-    : current.kind === "corners" ? String(current.from)
-      : current.kind === "named" ? `named:${current.id}` : "range";
+  const activeType = typeOfChoice(current);
 
+  const typeSelect = el("select", { "aria-label": "Tipo de tramo" }, types.map((item) =>
+    el("option", { value: item.value }, item.count ? `${item.label} (${item.count})` : item.label)));
+  if (types.some((item) => item.value === activeType)) typeSelect.value = activeType;
+
+  const segSelect = el("select", { "aria-label": "Tramo" });
+  const from = el("select", { "aria-label": "Desde la curva" },
+    corners.map((o) => el("option", { value: o.value }, o.label)));
   const to = el("select", { "aria-label": "Hasta la curva" });
+  const segGroup = el("div.control-group", el("span.micro", {}, "Tramo"), segSelect);
+  const fromGroup = el("div.control-group", el("span.micro", {}, "Desde"), from);
   const toGroup = el("div.control-group", el("span.micro", {}, "hasta"), to);
-  const isCorner = (value) => corners.some((o) => o.value === value);
+  // A hand-drawn range has no list to pick from: it was drawn in Telemetría.
+  const rangeGroup = el("div.control-group", el("span.micro", {}, "Rango"),
+    el("span.control-static", {}, sectionCaption(data.section)));
+  if (current.type === "group") {
+    from.value = String(current.from);
+  }
+
+  const fillSegments = () => {
+    const options = segmentsOfType(catalogue, typeSelect.value);
+    mount(segSelect, options.map((o) => el("option", { value: o.value, title: o.detail },
+      o.detail ? `${o.label} · ${o.detail}` : o.label)));
+    if (current.type === "segment" && options.some((o) => o.value === current.id)) {
+      segSelect.value = current.id;
+    }
+  };
   const fillTo = () => {
-    const keep = current.kind === "corners" && String(current.from) === main.value
-      ? String(current.to) : main.value;
-    mount(to, cornerTargets(corners, main.value).map((o) => el("option", { value: o.value }, o.label)));
-    to.value = keep;
+    const keep = current.type === "group" && String(current.from) === from.value
+      ? String(current.to) : to.value;
+    // A single corner is a corner, not a combination of itself, so the corner
+    // chosen as the start is not offered as the end.
+    const options = cornerTargets(corners, from.value).filter((o) => o.value !== from.value);
+    mount(to, options.map((o) => el("option", { value: o.value }, o.label)));
+    to.value = options.some((o) => o.value === keep) ? keep : (options[0]?.value || "");
   };
   const refresh = () => {
-    toGroup.classList.toggle("hidden", !isCorner(main.value));
-    if (isCorner(main.value)) fillTo();
+    const type = typeSelect.value;
+    segGroup.classList.toggle("hidden", type === "group" || type === "range");
+    fromGroup.classList.toggle("hidden", type !== "group");
+    toGroup.classList.toggle("hidden", type !== "group");
+    rangeGroup.classList.toggle("hidden", type !== "range");
+    if (type === "group") fillTo();
+    else if (type !== "range") fillSegments();
   };
   const pick = () => {
-    const value = main.value;
-    if (value.startsWith("sector:")) onPick({ kind: "sector", number: Number(value.slice(7)) });
-    else if (value.startsWith("named:")) onPick({ kind: "named", id: value.slice(6) });
-    else if (value === "range") onPick(current);
-    else onPick({ kind: "corners", from: value, to: to.value || value });
+    const type = typeSelect.value;
+    if (type === "group") {
+      if (to.value) onPick({ type: "group", from: from.value, to: to.value });
+    } else if (type === "range") {
+      if (current.type === "range") onPick(current);
+    } else if (segSelect.value) {
+      onPick({ type: "segment", id: segSelect.value });
+    }
   };
-  main.addEventListener("change", () => { refresh(); pick(); });
+  typeSelect.addEventListener("change", () => { refresh(); pick(); });
+  segSelect.addEventListener("change", pick);
+  from.addEventListener("change", () => { fillTo(); pick(); });
   to.addEventListener("change", pick);
   refresh();
-  return [el("div.control-group", el("span.micro", {}, "Sección"), main), toGroup];
+  return [el("div.control-group", el("span.micro", {}, "Tipo"), typeSelect),
+    segGroup, fromGroup, toGroup, rangeGroup];
 }
 
+/* The columns are the ones the server publishes for this KIND of segment: a
+   corner is read entry / minimum / exit, a straight entry / Vmax / before the
+   next braking zone / gain. Nothing here decides which. */
 function rankingTable(data) {
+  const metrics = metricsFor(data.section);
   const speed = (v) => (isNum(v) ? String(Math.round(v)) : el("td.none", {}, DASH));
   return dataTable({
     head: [
       { label: "Pos.", align: "right", sticky: false },
       { label: "Piloto", sticky: true, align: "left" },
-      { label: "Sección (s)", title: "Tiempo en la sección" },
+      { label: "Tramo (s)", title: "Tiempo en el tramo" },
       { label: "Δ (s)", title: "Diferencia con el más rápido. ≈ = dentro de la resolución de la medida" },
-      { label: "Entrada", title: "km/h en el primer metro de la sección" },
-      { label: "Mín.", title: "km/h, la más baja dentro de la sección" },
-      { label: "Salida", title: "km/h en el último metro de la sección" },
+      ...metrics.map((m) => ({ label: m.label, title: m.title || `${m.label} (${m.unit || ""})`.trim() })),
       { label: "Vuelta" },
     ],
     rows: (data.rows || []).map((row) => [
@@ -416,7 +452,7 @@ function rankingTable(data) {
             ? "Dentro de la resolución de la medida: no se distingue de P1 con telemetría pública"
             : "",
         }, `${row.withinResolution ? "≈ " : ""}+${row.delta.toFixed(3)}`),
-      speed(row.entrySpeed), speed(row.minSpeed), speed(row.exitSpeed),
+      ...metrics.map((m) => speed(row[m.key])),
       el("td", { title: row.lapTime || "" }, row.lap != null ? `V${row.lap}` : DASH),
     ]),
   });

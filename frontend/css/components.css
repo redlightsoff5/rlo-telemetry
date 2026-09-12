@@ -1019,6 +1019,12 @@ table.data td.pos { color: var(--text-3); text-align: left; width: 2.4em; }
 /* ---------- Ranking por sección ------------------------------------------ */
 /* The chart carries the answer; the table under it is the same ranking to be
    read line by line, and the list below that says who is missing and why. */
+/* A hand-drawn range has no list to pick from: its metres are shown where the
+   segment selector would be, so the control row keeps its shape. */
+.control-static {
+  font-size: var(--fs-xs); color: var(--text-2); white-space: nowrap;
+  padding: 0 var(--s-2);
+}
 .section-ranking-table { margin-top: var(--s-3); }
 .section-ranking-table td.within-resolution { color: var(--text-3); }
 .section-status:empty { display: none; }

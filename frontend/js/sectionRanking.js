@@ -1,63 +1,82 @@
 /* ==========================================================================
-   RANKING POR SECCIÓN — the client half
+   RANKING POR TRAMO — the client half
    --------------------------------------------------------------------------
-   The server measures; this module only decides how a measured section is
-   named, which map points belong to it, how a selection becomes a request and
-   how the bars are laid out. It imports nothing that touches the DOM, so every
-   rule here is checked in node (frontend/tests/section-ranking.mjs) rather
-   than by looking at a screenshot.
+   The server measures and the server decides what a segment IS: the catalogue
+   of sectors, corners, tramos and named sections arrives whole, with the
+   metres, the name, the provenance and the speeds worth reading in each kind.
+   This module only decides how that answer is turned into a selection, a
+   title, a set of bars and a CSV. It imports nothing that touches the DOM, so
+   every rule here is checked in node (frontend/tests/section-ranking.mjs)
+   rather than by looking at a screenshot.
 
-   The one thing it never does is compute a section time. That lives in
-   backend/section_ranking.py, and a second implementation here would be a
-   second chance for the bar and the table to disagree.
+   Two things it never does: compute a segment time, and invent a segment. A
+   second implementation of either would be a second chance for the bar, the
+   table and the map to disagree.
    ========================================================================== */
 
 /* Used only if a payload arrives without its own resolution. The server's
    number is the measured one and always wins. */
 export const FALLBACK_RESOLUTION_S = 0.1;
 
-const round = (value) => Math.round(Number(value));
+/* The speeds a row can carry, when the server does not say which ones this
+   kind of segment is read for (an older payload). */
+const DEFAULT_METRICS = [
+  { key: "entrySpeed", label: "Entrada", unit: "km/h" },
+  { key: "minSpeed", label: "Mínima", unit: "km/h" },
+  { key: "maxSpeed", label: "Vmax", unit: "km/h" },
+  { key: "exitSpeed", label: "Salida", unit: "km/h" },
+];
 
-/** "Sección T20–T21", "Sector 2", "Sección 4120 m – 4635 m" — never invented. */
+const round = (value) => Math.round(Number(value));
+/* Number(null) is 0, and a missing speed drawn as "0 km/h" is a lie the header
+   would tell in large type. Absent stays absent. */
+const numberOf = (value) => (value === null || value === undefined || value === "" ? NaN : Number(value));
+
+/** "Curva T20", "Tramo T3 → T4", "Sector 2" — always the server's own name. */
 export function sectionTitle(section) {
-  if (!section) return "Sección";
+  if (!section) return "Tramo";
   if (section.title) return section.title;
-  if (section.kind === "sector") return `Sector ${section.number}`;
-  if (section.kind === "corners") {
-    const span = section.from === section.to
-      ? `T${section.from}` : `T${section.from}–T${section.to}`;
-    return `Sección ${span}`;
-  }
+  if (section.name) return section.name;
+  if (section.type === "sector") return `Sector ${section.number}`;
+  if (section.type === "corner") return `Curva T${section.corner}`;
+  if (section.type === "group") return `Sección T${section.from}–T${section.to}`;
   return `Sección ${round(section.start)} m – ${round(section.end)} m`;
 }
 
-/** The corners a section contains, as the telemetry range bar writes them. */
+/** The corners a segment contains, as the telemetry range bar writes them. */
 export function cornersLabel(section) {
   const inside = section?.cornersInside || [];
   if (!inside.length) return null;
   return inside.length === 1 ? `T${inside[0]}` : `T${inside[0]}–T${inside[inside.length - 1]}`;
 }
 
-/** One line that says which metres, how long, and — for a bare range — what
-    it contains. A range is named by its metres; the corners are a caption, not
-    a name it did not earn. */
+/** One line that says which metres, how long, and — when the name does not
+    already say it — what the segment contains. A hand-drawn range is named by
+    its metres; the corners inside it are a caption, not a name it earned. */
 export function sectionCaption(section) {
   if (!section) return "";
   const parts = [`${round(section.start)}–${round(section.end)} m`, `${round(section.length)} m`];
   const corners = cornersLabel(section);
-  if (section.kind === "range" && corners) parts.push(`contiene ${corners}`);
-  if (section.kind === "named" && section.cornerLabel) parts.push(section.cornerLabel);
+  if (section.type === "range" && corners) parts.push(`contiene ${corners}`);
+  if (section.type === "named" && section.cornerLabel) parts.push(section.cornerLabel);
+  // A piece between two corners is named for those corners, never for how
+  // straight it is — the name has to be as stable as their numbers. The
+  // measurement goes here instead, where a number belongs.
+  const straightness = numberOf(section.straightness);
+  if (section.type === "straight" && Number.isFinite(straightness)) {
+    parts.push(`rectitud ${straightness.toFixed(2)}`);
+  }
   return parts.join(" · ");
 }
 
-/** Is a reference-lap metre inside the section? Inclusive at both ends. */
+/** Is a reference-lap metre inside the segment? Inclusive at both ends. */
 export function inSection(metre, section) {
   const d = Number(metre);
   return Number.isFinite(d) && d >= Number(section.start) && d <= Number(section.end);
 }
 
 /**
- * First and last map point inside the section, on the SAME axis the section is
+ * First and last map point inside the segment, on the SAME axis the segment is
  * defined on (the reference lap's metres). The map is highlighted from this and
  * from nothing else, so the red on the circuit and the metres in the title are
  * one fact read twice.
@@ -74,52 +93,71 @@ export function sectionIndexRange(distance, section) {
   return first < 0 ? null : [first, last];
 }
 
-/* ---- selection ⇄ request -------------------------------------------------- */
+/* ---- the catalogue ⇄ the selector ------------------------------------------ */
 
-/** What the section selector offers, from the server's catalogue. */
-export function sectionChoices(catalogue) {
-  const sectors = (catalogue?.sectors || []).map((item) => ({
-    value: `sector:${item.number}`, label: item.label,
+/** The types this session can offer, in the server's order. A combination is
+    built from two corners rather than picked, so it has no segment list. */
+export function segmentTypes(catalogue) {
+  return (catalogue?.types || []).map((item) => ({
+    value: String(item.type), label: String(item.label), count: item.count ?? null,
   }));
-  const corners = (catalogue?.corners || []).map((item) => ({
-    value: String(item.label), label: `T${item.label}`,
-  }));
-  const named = (catalogue?.named || []).map((item) => ({
-    value: `named:${item.id}`, label: item.name,
-  }));
-  return { sectors, corners, named };
 }
 
-/** The query for a choice. Corners take a from and a to; a single corner is
-    both. Returns null for a choice that is not a request (a malformed value). */
+/** The segments of one type that can actually be ranked, as options. A segment
+    too short for its own boundary error stays in the catalogue — the partition
+    has to cover the lap — but is never offered. */
+export function segmentsOfType(catalogue, type) {
+  return (catalogue?.segments || [])
+    .filter((item) => item.type === type && item.rankable !== false)
+    .map((item) => ({
+      value: String(item.id),
+      label: String(item.label ?? item.name ?? item.id),
+      detail: Number.isFinite(Number(item.length)) ? `${round(item.length)} m` : "",
+    }));
+}
+
+/** Which type filter a returned segment belongs under. */
+export function typeOfChoice(choice) {
+  if (!choice) return null;
+  if (choice.type === "group" || choice.type === "range") return choice.type;
+  return String(choice.id || "").split(":")[0] || null;
+}
+
+/** The query for a choice. Returns null for a choice that is not a request
+    (a malformed range), so a bad selection asks for nothing at all. */
 export function sectionQuery(choice) {
   if (!choice) return {};
-  if (choice.kind === "sector") return { sector: choice.number };
-  if (choice.kind === "named") return { named: choice.id };
-  if (choice.kind === "corners") return { from: choice.from, to: choice.to ?? choice.from };
-  if (choice.kind === "range") {
+  if (choice.type === "segment") return choice.id ? { segment: choice.id } : null;
+  if (choice.type === "group") return { from: choice.from, to: choice.to ?? choice.from };
+  if (choice.type === "range") {
     const start = Number(choice.start);
     const end = Number(choice.end);
     if (!Number.isFinite(start) || !Number.isFinite(end)) return null;
     return {
       start: Math.round(start * 10) / 10,
       end: Math.round(end * 10) / 10,
-      domain: Number.isFinite(Number(choice.domain)) ? Math.round(Number(choice.domain) * 10) / 10 : undefined,
+      domain: Number.isFinite(Number(choice.domain))
+        ? Math.round(Number(choice.domain) * 10) / 10 : undefined,
     };
   }
   return null;
 }
 
-/** The choice a returned section corresponds to, so the controls show what the
+/** The choice a returned segment corresponds to, so the controls show what the
     server actually answered — the default included. */
 export function choiceFromSection(section) {
   if (!section) return null;
-  if (section.kind === "sector") return { kind: "sector", number: section.number };
-  if (section.kind === "named") return { kind: "named", id: String(section.id).replace(/^n:/, "") };
-  if (section.kind === "corners") return { kind: "corners", from: section.from, to: section.to };
-  const requested = section.requested || {};
-  return { kind: "range", start: requested.start ?? section.start, end: requested.end ?? section.end,
-    domain: requested.domain };
+  if (section.type === "group") return { type: "group", from: section.from, to: section.to };
+  if (section.type === "range") {
+    const requested = section.requested || {};
+    return {
+      type: "range",
+      start: requested.start ?? section.start,
+      end: requested.end ?? section.end,
+      domain: requested.domain,
+    };
+  }
+  return { type: "segment", id: section.id };
 }
 
 /**
@@ -131,6 +169,56 @@ export function cornerTargets(corners, fromLabel) {
   const list = corners || [];
   const index = list.findIndex((item) => String(item.value) === String(fromLabel));
   return index < 0 ? list : list.slice(index);
+}
+
+/** The corner windows as options for the combination picker. */
+export function cornerChoices(catalogue) {
+  return (catalogue?.corners || []).map((item) => ({
+    value: String(item.label), label: `T${item.label}`,
+  }));
+}
+
+/* ---- what each kind of segment is read for --------------------------------- */
+
+/** The speed columns this segment is published with. The server decides; this
+    only falls back when an older payload does not say. */
+export function metricsFor(section) {
+  const list = section?.metrics;
+  return Array.isArray(list) && list.length ? list : DEFAULT_METRICS;
+}
+
+/** The one number worth showing large beside the winner — Vmax on a straight,
+    the minimum in a corner, nothing on a mixed section. Read off the FASTEST
+    car, because the header is about the car that won the segment, and the
+    ranking is by time: the quickest car through a straight is not always the
+    one with the highest Vmax, and saying whose number this is keeps that
+    visible instead of implying they are the same thing. */
+export function highlightReadout(payload) {
+  const key = payload?.section?.highlight;
+  const rows = payload?.rows || [];
+  if (!key || !rows.length) return null;
+  const metric = metricsFor(payload.section).find((item) => item.key === key);
+  const value = numberOf(rows[0][key]);
+  if (!metric || !Number.isFinite(value)) return null;
+  // The highest figure in the field either way: the most speed carried through
+  // a corner is the highest minimum, not the lowest.
+  const best = rows.reduce((a, b) => {
+    const x = numberOf(a[key]);
+    const y = numberOf(b[key]);
+    if (!Number.isFinite(y)) return a;
+    if (!Number.isFinite(x)) return b;
+    return y > x ? b : a;
+  }, rows[0]);
+  const bestValue = numberOf(best[key]);
+  return {
+    label: metric.label.toUpperCase(),
+    unit: metric.unit || "",
+    value: Math.round(value),
+    driver: rows[0].driver,
+    // Named only when someone else holds it: "VER 331 (LEC 334)".
+    bestDriver: Number.isFinite(bestValue) && best.driver !== rows[0].driver ? best.driver : null,
+    bestValue: Number.isFinite(bestValue) ? Math.round(bestValue) : null,
+  };
 }
 
 /* ---- the bars --------------------------------------------------------------- */
@@ -187,13 +275,19 @@ export function barLayout({ plotWidth, count, valueWidth, labelWidth, lineHeight
 
 /* ---- data out --------------------------------------------------------------- */
 
-/** Everything on screen, and everyone left off it with the reason. */
+/** Everything on screen, and everyone left off it with the reason. Every speed
+    is written whether or not this kind of segment shows it on screen: a CSV is
+    read away from the page that chose the columns. */
 export function csvRows(payload) {
   const section = payload?.section || {};
   const common = {
-    seccion: sectionTitle(section),
+    tramo: sectionTitle(section),
+    tipo_tramo: section.type || "",
+    id_tramo: section.id || "",
     inicio_m: section.start ?? "",
     fin_m: section.end ?? "",
+    longitud_m: section.length ?? "",
+    procedencia: section.provenance || "",
     regla_vuelta: payload?.rule || "",
     resolucion_s: payload?.resolution ?? "",
   };
@@ -205,12 +299,14 @@ export function csvRows(payload) {
     equipo: row.team || "",
     vuelta: row.lap ?? "",
     tiempo_vuelta: row.lapTime || "",
-    tiempo_seccion_s: row.seconds,
+    tiempo_tramo_s: row.seconds,
     delta_s: row.delta,
     indistinguible_de_p1: row.withinResolution ? "si" : "no",
     entrada_kmh: row.entrySpeed ?? "",
     minima_kmh: row.minSpeed ?? "",
+    maxima_kmh: row.maxSpeed ?? "",
     salida_kmh: row.exitSpeed ?? "",
+    ganancia_kmh: row.speedGain ?? "",
     fuente_tiempo: row.timeSource === "timing" ? "timing oficial" : "telemetria",
     alineacion: row.alignment,
     motivo_exclusion: "",
@@ -223,12 +319,14 @@ export function csvRows(payload) {
     equipo: item.team || "",
     vuelta: item.lap ?? "",
     tiempo_vuelta: "",
-    tiempo_seccion_s: "",
+    tiempo_tramo_s: "",
     delta_s: "",
     indistinguible_de_p1: "",
     entrada_kmh: "",
     minima_kmh: "",
+    maxima_kmh: "",
     salida_kmh: "",
+    ganancia_kmh: "",
     fuente_tiempo: "",
     alineacion: "",
     motivo_exclusion: item.reason,

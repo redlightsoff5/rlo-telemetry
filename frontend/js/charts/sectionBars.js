@@ -34,7 +34,7 @@ export function sectionBarsSpec(opts) {
   const count = rows.length;
   const resolution = Number.isFinite(opts.resolution) ? opts.resolution : 0.1;
   const fmt = opts.format || ((v) => v.toFixed(3));
-  const axisLabel = opts.axisLabel || "Tiempo en la sección (s)";
+  const axisLabel = opts.axisLabel || "Tiempo en el tramo (s)";
   const labels = rows.map((row) => row.label + (row.styleIndex ? ` ${glyphFor(row.styleIndex)}` : ""));
 
   const headerCss = (width) => Math.round(Math.min(Math.max(width * 0.24, 112), 190));
@@ -62,7 +62,7 @@ export function sectionBarsSpec(opts) {
         g.reserve({ top: (headTop + headH) / g.scale + 8 });
         g.frame();
         drawHeader(g, headTop, headH, titleH);
-        g.text(opts.emptyText || "Ningún piloto tiene esta sección medible",
+        g.text(opts.emptyText || "Ningún piloto tiene este tramo medible",
           g.width / 2, (headTop + headH + g.height) / 2, { align: "center", color: g.t.text3 });
         return;
       }
@@ -225,6 +225,31 @@ export function sectionBarsSpec(opts) {
       });
       g.text(time, x + codeW, line, { size, weight: 700, mono: true, color: t.text, baseline: "top" });
       line += g.s(size) * 1.35;
+    }
+    // The number this KIND of segment is really about, next to the winner:
+    // Vmax on a straight, the minimum in a corner, nothing on a mixed section.
+    // It is the fastest car's figure, and it says so when the highest in the
+    // field belongs to somebody else — quickest through a straight and highest
+    // top speed are not the same thing, and the chart must not blur them.
+    const hl = opts.highlight;
+    if (hl && room >= g.s(120)) {
+      const size = TYPE.title * 0.95;
+      let cx = x;
+      cx += g.text(`${hl.label} `, cx, line + g.s(size) * 0.26, {
+        size: TYPE.micro, weight: 700, color: t.text3, baseline: "top",
+      });
+      cx += g.text(String(hl.value), cx, line, {
+        size, weight: 800, mono: true, color: t.text, baseline: "top",
+      });
+      cx += g.text(` ${hl.unit}`, cx, line + g.s(size) * 0.34, {
+        size: TYPE.sub, weight: 600, color: t.text2, baseline: "top",
+      });
+      if (hl.bestDriver) {
+        g.text(`  máx ${hl.bestDriver} ${hl.bestValue}`, cx, line + g.s(size) * 0.34, {
+          size: TYPE.sub, color: t.text3, baseline: "top",
+        });
+      }
+      line += g.s(size) * 1.3;
     }
     for (const text of [opts.caption, opts.bandNote].filter(Boolean)) {
       for (const piece of wrapLines(g, text, TYPE.sub, 500, room, 2)) {

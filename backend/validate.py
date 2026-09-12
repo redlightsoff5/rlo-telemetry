@@ -259,21 +259,130 @@ def validate(client, year: int, rnd: int, code: str):
                                                   + three[abbr]["seconds"], 3),
                   round(lap["LapTime"].total_seconds(), 3), tol=0.0021)
 
-        # A corner section: named after its corner, inside the lap, and actually
-        # drawn on the map the payload ships.
-        corners = sr2["catalogue"]["corners"]
-        if corners:
-            label = corners[0]["label"]
-            cs = client.get(f"/api/v2/sectionranking?{base}&from={label}").get_json()
-            if "error" not in cs:
-                section, reference = cs["section"], cs["reference"]
-                check("corner section title", section["title"], f"Sección T{label}")
-                check("corner section inside the lap",
-                      0 <= section["start"] < section["end"] <= reference["lapDistance"] + 1, True)
+        # ---- the segment catalogue, on this circuit's real geometry -------- #
+        # Corners and straights are ONE partition of the lap. On real geometry
+        # that has to hold to the metre: no hole between two pieces, no metre
+        # counted twice, and the whole lap covered. A future "who dominates the
+        # circuit" map adds these up, and a map that adds up to most of a lap
+        # is a map that is wrong somewhere.
+        catalogue = sr2["catalogue"]
+        lap_metres = sr2["reference"]["lapDistance"]
+        pieces = sorted([s for s in catalogue["segments"] if s["type"] in ("corner", "straight")],
+                        key=lambda s: s["start"])
+        if pieces:
+            check("partition starts at the line", pieces[0]["start"], 0.0, tol=0.05)
+            check("partition ends at the line", pieces[-1]["end"], lap_metres, tol=0.15)
+            worst = max((abs(b["start"] - a["end"]) for a, b in zip(pieces, pieces[1:])), default=0.0)
+            check("partition has no gaps or overlaps", worst < 0.05, True)
+            check("partition covers the lap once",
+                  round(sum(p["length"] for p in pieces), 1), round(lap_metres, 1), tol=0.3)
+        for segment in catalogue["segments"]:
+            check(f"{segment['id']} says where it came from", bool(segment.get("provenance")), True)
+            check(f"{segment['id']} length agrees with its metres",
+                  segment["length"], round(segment["end"] - segment["start"], 1), tol=0.11)
+            check(f"{segment['id']} fraction agrees with its metres",
+                  segment["startFraction"], segment["start"] / lap_metres, tol=0.001)
+
+        def ask(segment_id):
+            body = client.get(f"/api/v2/sectionranking?{base}&segment={segment_id}").get_json()
+            return None if "error" in body else body
+
+        # A corner: named after its corner, read for entry / minimum / exit, on
+        # the same metres the catalogue publishes, and drawn on the map.
+        corner_entry = next((s for s in catalogue["segments"]
+                             if s["type"] == "corner" and s["rankable"]), None)
+        if corner_entry:
+            cs = ask(corner_entry["id"])
+            if cs:
+                section = cs["section"]
+                check("corner title", section["title"], f"Curva T{corner_entry['corner']}")
+                check("corner metres are the catalogue's",
+                      (section["start"], section["end"]), (corner_entry["start"], corner_entry["end"]))
+                check("corner metrics", [m["key"] for m in section["metrics"]],
+                      ["entrySpeed", "minSpeed", "exitSpeed"])
+                check("corner inside the lap",
+                      0 <= section["start"] < section["end"] <= lap_metres + 1, True)
                 on_map = [d for d in (cs.get("map") or {}).get("distance", [])
                           if section["start"] <= d <= section["end"]]
-                check("corner section is on the map", len(on_map) > 0, True)
+                check("corner is on the map", len(on_map) > 0, True)
+                for row in cs["rows"][:5]:
+                    check(f"{row['driver']} corner minimum is its lowest reading",
+                          row["minSpeed"] <= min(row["entrySpeed"], row["exitSpeed"]) + 0.05, True)
+
+        # A straight: it runs from one corner window's end to the next one's
+        # start, and its Vmax is a reading of ITS metres — never of the corner
+        # either side of it.
+        straight_entry = next((s for s in catalogue["segments"]
+                               if s["type"] == "straight" and s["rankable"]
+                               and s.get("fromCorner") and s.get("toCorner")), None)
+        if straight_entry:
+            ss = ask(straight_entry["id"])
+            before = next((s for s in catalogue["segments"]
+                           if s["id"] == f"corner:{straight_entry['fromCorner']}"), None)
+            after = next((s for s in catalogue["segments"]
+                          if s["id"] == f"corner:{straight_entry['toCorner']}"), None)
+            if ss and before and after:
+                section = ss["section"]
+                check("straight starts where the corner window ends",
+                      section["start"], before["end"], tol=0.001)
+                check("straight ends where the next window starts",
+                      section["end"], after["start"], tol=0.001)
+                check("straight is named for both corners",
+                      section["title"].endswith(
+                          f"T{straight_entry['fromCorner']} \u2192 T{straight_entry['toCorner']}"), True)
+                check("straight metrics", [m["key"] for m in section["metrics"]],
+                      ["entrySpeed", "maxSpeed", "exitSpeed", "speedGain"])
+                check("straight headline is its Vmax", section["highlight"], "maxSpeed")
+                for row in ss["rows"][:5]:
+                    check(f"{row['driver']} Vmax is inside the straight",
+                          row["maxSpeed"] >= max(row["entrySpeed"], row["exitSpeed"]) - 0.05, True)
+                    check(f"{row['driver']} gain is Vmax minus entry",
+                          row["speedGain"], round(row["maxSpeed"] - row["entrySpeed"], 1), tol=0.11)
+
+        # The start/finish straight: two halves cut by the line, because a lap
+        # begins and ends on it and a segment cannot cross it.
+        # How straight a piece runs is a number, and one lap cannot supply it:
+        # it is the median of every lap in the ranking, and it never reaches
+        # the name.
+        for segment in catalogue["segments"]:
+            if segment["type"] != "straight":
+                continue
+            check(f"{segment['id']} is named for its corners",
+                  segment["name"].startswith("Tramo "), True)
+            if segment.get("straightness") is None:
+                continue
+            check(f"{segment['id']} straightness is a ratio",
+                  0.0 < segment["straightness"] <= 1.0, True)
+            check(f"{segment['id']} straightness is the median of the field",
+                  segment["straightnessLaps"] >= len(sr2["rows"]) - 1, True)
+
+        halves = [s for s in catalogue["segments"] if s.get("startFinish")]
+        for half in halves:
+            check(f"{half['id']} is named for the line", "meta" in half["name"], True)
+            check(f"{half['id']} does not cross the line",
+                  half["start"] >= -0.05 and half["end"] <= lap_metres + 0.05, True)
+        if len(halves) == 2:
+            check("the start/finish straight is published in two halves",
+                  round(min(h["start"] for h in halves), 1), 0.0, tol=0.05)
+
+        # A combination of two corners: the one segment built on demand.
+        corner_list = [s for s in catalogue["segments"] if s["type"] == "corner"]
+        if len(corner_list) >= 2:
+            first, last = corner_list[0]["corner"], corner_list[1]["corner"]
+            gs = client.get(f"/api/v2/sectionranking?{base}&from={first}&to={last}").get_json()
+            if "error" not in gs:
+                check("combination title", gs["section"]["title"],
+                      f"Secci\u00f3n T{first}\u2013T{last}")
+                check("combination spans both windows",
+                      (gs["section"]["start"], gs["section"]["end"]),
+                      (corner_list[0]["start"], corner_list[1]["end"]))
+
+        offered = [s for s in catalogue["segments"] if s["rankable"]]
         print(f"  section ranking    {len(sr2['rows'])} drivers; sector sections match the timing feed")
+        print(f"  segment catalogue  {len(catalogue['segments'])} segments "
+              f"({len(offered)} rankable) in {len(catalogue['types'])} types; "
+              f"curvas + tramos cubren {sum(p['length'] for p in pieces):.0f} "
+              f"of {lap_metres:.0f} m")
 
 
 def _parse_time(text):

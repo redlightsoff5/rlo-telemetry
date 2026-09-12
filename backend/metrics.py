@@ -1272,13 +1272,17 @@ def section_reading(ch: dict, start: float, end: float) -> dict | None:
     brackets = [bracket(float(start)), bracket(float(end))]
     gaps = [g for g, _ in brackets if g is not None]
     errors = [e for _, e in brackets if e is not None]
-    entry = exit_ = minimum = None
+    entry = exit_ = minimum = maximum = None
     if speed is not None:
         entry = _interp_at(dist, speed, float(start))
         exit_ = _interp_at(dist, speed, float(end))
         values = [v for v in (entry, exit_) if v is not None and np.isfinite(v)]
         values += [float(v) for v in np.asarray(speed)[inside] if np.isfinite(v)]
+        # Both ends are included on purpose: the highest speed on a straight is
+        # normally the last metre of it, and the lowest in a corner is normally
+        # not. Neither is ever read from outside the bounds.
         minimum = min(values) if values else None
+        maximum = max(values) if values else None
     return {
         "seconds": float(transit),
         "samples": int(np.count_nonzero(inside)),
@@ -1286,6 +1290,7 @@ def section_reading(ch: dict, start: float, end: float) -> dict | None:
         "boundaryErrorS": max(errors) if errors else None,
         "entrySpeed": entry,
         "minSpeed": minimum,
+        "maxSpeed": maximum,
         "exitSpeed": exit_,
     }
 

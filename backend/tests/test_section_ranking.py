@@ -16,6 +16,7 @@ would only reveal as a wrong bar:
 
 from __future__ import annotations
 
+import math
 import sys
 import unittest
 from pathlib import Path
@@ -39,8 +40,35 @@ from tests.telemetry_fixtures import FakeSession  # noqa: E402
 RES = sr.SECTION_RANKING["resolution_s"]
 
 
+def stadium_xy(dist, lap_distance=4000.0, radius=400.0):
+    """X/Y for a lap shaped like a running track: two dead-straight sides and
+    two semicircles, and a path whose length IS the distance axis. A piece of it
+    therefore either measures straight or measurably does not, which is what the
+    naming of a straight turns on.
+
+    Returned in tenths of a metre, the units FastF1 publishes position in.
+    """
+    straight = (float(lap_distance) - 2 * math.pi * radius) / 2.0
+    out = []
+    for value in np.asarray(dist, dtype=float):
+        s = float(value) % float(lap_distance)
+        if s < straight:
+            x, y = s, 0.0
+        elif s < straight + math.pi * radius:
+            a = (s - straight) / radius
+            x, y = straight + radius * math.sin(a), radius - radius * math.cos(a)
+        elif s < 2 * straight + math.pi * radius:
+            x, y = straight - (s - straight - math.pi * radius), 2 * radius
+        else:
+            a = (s - 2 * straight - math.pi * radius) / radius
+            x, y = -radius * math.sin(a), radius + radius * math.cos(a)
+        out.append((x * 10.0, y * 10.0))
+    return np.asarray(out)
+
+
 def trace(*, lap_distance=4000.0, samples=801, kmh=216.0, start=0.0, speed_at=None,
-          drop=None, sector_fractions=(0.35, 0.70), lap_start=100.0, sectors_sum_off=0.0):
+          drop=None, sector_fractions=(0.35, 0.70), lap_start=100.0, sectors_sum_off=0.0,
+          shape="ellipse"):
     """A lap and its telemetry, with every landmark placed on purpose.
 
     ``speed_at(d)`` overrides the constant speed; ``drop`` removes samples in
@@ -54,14 +82,19 @@ def trace(*, lap_distance=4000.0, samples=801, kmh=216.0, start=0.0, speed_at=No
     keep = np.ones_like(dist, dtype=bool)
     if drop is not None:
         keep &= ~((dist > drop[0]) & (dist < drop[1]))
-    angle = (dist - start) / (lap_distance - start) * 2 * np.pi
+    if shape == "stadium":
+        xy = stadium_xy(dist, lap_distance)
+        px, py = xy[:, 0], xy[:, 1]
+    else:
+        angle = (dist - start) / (lap_distance - start) * 2 * np.pi
+        px, py = np.cos(angle) * 10000.0, np.sin(angle) * 6000.0
     tel = pd.DataFrame({
         "Distance": dist[keep],
         "Time": pd.to_timedelta(elapsed[keep], unit="s"),
         "SessionTime": pd.to_timedelta(lap_start + elapsed[keep], unit="s"),
         "Speed": speed[keep],
-        "X": (np.cos(angle) * 10000.0)[keep],
-        "Y": (np.sin(angle) * 6000.0)[keep],
+        "X": px[keep],
+        "Y": py[keep],
     })
     lap_seconds = float(elapsed[-1])
     marks = [start + f * (lap_distance - start) for f in sector_fractions]
@@ -89,6 +122,14 @@ CORNERS = [
     {"number": 7, "label": "7", "distance": 2000.0, "x": 3.0, "y": 3.0},
     {"number": 20, "label": "20", "distance": 3300.0, "x": 4.0, "y": 4.0},
     {"number": 21, "label": "21", "distance": 3500.0, "x": 5.0, "y": 5.0},
+]
+
+# Five corners placed on the two bends of the stadium lap, so that the pieces
+# between them are one true straight, one bend nobody would call a straight,
+# and the two halves of the start/finish straight.
+STADIUM_CORNERS = [
+    {"number": n, "label": str(n), "distance": d, "x": float(n), "y": float(n)}
+    for n, d in enumerate((1000.0, 1400.0, 1800.0, 3000.0, 3300.0), start=1)
 ]
 
 
@@ -182,28 +223,208 @@ class LapAndAlignmentTests(unittest.TestCase):
         self.assertAlmostEqual(sr.to_car_metres(0.0, late, ref), 0.6)
         fraction_ref = car("NOR", start=0.0, sectors_sum_off=0.5)
         self.assertAlmostEqual(sr.to_car_metres(0.0, late, fraction_ref), 0.6)
-        section = {"kind": "sector", "number": 1, "start": 0.0, "end": ref["knots"][1]}
+        section = {"type": "sector", "number": 1, "start": 0.0, "end": ref["knots"][1]}
         rows, excluded = sr.rank_section([ref, late], ref, section)
         self.assertEqual(len(rows), 2)
         self.assertEqual(excluded, [])
 
 
 # --------------------------------------------------------------------------- #
-# Sections and their names
+# The segment catalogue: what exists, where it starts and ends, what it is called
 # --------------------------------------------------------------------------- #
-class SectionTests(unittest.TestCase):
+class CatalogueTests(unittest.TestCase):
     def setUp(self):
         self.ref = car("NOR", lap_distance=4000.0)
-        self.catalogue = sr.section_catalogue(self.ref, CORNERS, "zandvoort")
+        self.catalogue = sr.segment_catalogue(self.ref, CORNERS, "zandvoort")
+        self.windows = corner_windows(CORNERS, 4000.0)
+
+    def ids(self, kind=None):
+        return [s["id"] for s in self.catalogue["segments"] if kind is None or s["type"] == kind]
+
+    def test_one_entry_per_sector_per_corner_and_per_piece_between_corners(self):
+        self.assertEqual(self.ids("sector"), ["sector:1", "sector:2", "sector:3"])
+        self.assertEqual(self.ids("corner"),
+                         ["corner:1", "corner:2", "corner:7", "corner:20", "corner:21"])
+        self.assertEqual(self.ids("straight"),
+                         ["straight:meta-1", "straight:2-7", "straight:7-20", "straight:21-meta"])
+        self.assertEqual([s["name"] for s in self.catalogue["segments"] if s["type"] == "straight"],
+                         ["Tramo meta → T1", "Tramo T2 → T7", "Tramo T7 → T20", "Tramo T21 → meta"])
+        self.assertEqual(self.ids("named"), [])
+
+    def test_every_entry_carries_metres_a_fraction_a_name_and_where_it_came_from(self):
+        for segment in self.catalogue["segments"]:
+            for key in ("id", "type", "name", "label", "start", "end", "length",
+                        "startFraction", "endFraction", "provenance", "timeSource", "rankable"):
+                self.assertIn(key, segment, segment["id"])
+            self.assertTrue(str(segment["provenance"]).strip(), segment["id"])
+            self.assertAlmostEqual(segment["length"], segment["end"] - segment["start"], places=1)
+            self.assertAlmostEqual(segment["startFraction"], segment["start"] / 4000.0, places=4)
+            self.assertAlmostEqual(segment["endFraction"], segment["end"] / 4000.0, places=4)
+
+    def test_corners_and_straights_cover_the_whole_lap_exactly_once(self):
+        """The partition is metrics.lap_segments, not a second one built here:
+        no overlap and no hole, which is what makes a future dominance map add
+        up to a lap instead of to most of one."""
+        pieces = sorted([s for s in self.catalogue["segments"] if s["type"] in ("corner", "straight")],
+                        key=lambda s: s["start"])
+        self.assertEqual(pieces[0]["start"], 0.0)
+        self.assertAlmostEqual(pieces[-1]["end"], self.ref["lapDistance"], places=1)
+        for first, second in zip(pieces, pieces[1:]):
+            self.assertAlmostEqual(first["end"], second["start"], places=6,
+                                   msg=f"{first['id']} → {second['id']}")
+        self.assertAlmostEqual(sum(p["length"] for p in pieces), self.ref["lapDistance"], places=1)
+
+    def test_a_corner_segment_is_exactly_its_window_from_the_corner_table(self):
+        for window in self.windows:
+            entry = next(s for s in self.catalogue["segments"] if s["id"] == f"corner:{window['label']}")
+            self.assertEqual((entry["start"], entry["end"]), (window["start"], window["end"]))
+            self.assertEqual(entry["name"], f"Curva T{window['label']}")
+
+    def test_a_straight_runs_from_one_window_edge_to_the_next_and_touches_neither(self):
+        """The one boundary rule between the two kinds: a straight begins where
+        a corner window ends, to the metre, and contains no corner."""
+        for entry in self.catalogue["segments"]:
+            if entry["type"] != "straight":
+                continue
+            if entry.get("fromCorner"):
+                before = next(w for w in self.windows if str(w["label"]) == entry["fromCorner"])
+                self.assertEqual(entry["start"], before["end"])
+            if entry.get("toCorner"):
+                after = next(w for w in self.windows if str(w["label"]) == entry["toCorner"])
+                self.assertEqual(entry["end"], after["start"])
+            for corner in CORNERS:
+                self.assertFalse(entry["start"] < corner["distance"] < entry["end"],
+                                 f"{entry['id']} contains T{corner['label']}")
+
+    def test_the_official_sectors_overlap_the_partition_on_purpose(self):
+        """Two complete ways of cutting the same lap, not one cut twice. The
+        sectors tile it, the corners and straights tile it, and their edges do
+        not line up — so an overlap between a sector and a corner is intended,
+        while an overlap INSIDE the partition is the bug the test above finds."""
+        sectors = [s for s in self.catalogue["segments"] if s["type"] == "sector"]
+        self.assertAlmostEqual(sum(s["length"] for s in sectors), self.ref["lapDistance"], places=1)
+        edges = {s["start"] for s in sectors} | {s["end"] for s in sectors}
+        pieces = [s for s in self.catalogue["segments"] if s["type"] in ("corner", "straight")]
+        straddling = [p for p in pieces if any(p["start"] < e < p["end"] for e in edges)]
+        self.assertTrue(straddling, "a sector line should fall inside some piece")
+        self.assertFalse(edges <= ({p["start"] for p in pieces} | {p["end"] for p in pieces}))
+
+    def test_a_piece_too_short_to_measure_stays_in_the_partition_but_is_not_offered(self):
+        # T8 sits 420 m after T7: their windows leave 20 m between them, which
+        # is shorter than the minimum a boundary can be placed to.
+        tight = CORNERS + [{"number": 8, "label": "8", "distance": 2420.0, "x": 6.0, "y": 6.0}]
+        catalogue = sr.segment_catalogue(self.ref, tight, None)
+        short = [s for s in catalogue["segments"] if not s["rankable"]]
+        self.assertEqual([s["id"] for s in short], ["straight:7-8"])
+        self.assertTrue(all(s["length"] < sr.SECTION_RANKING["min_length_m"] for s in short))
+        pieces = sorted([s for s in catalogue["segments"] if s["type"] in ("corner", "straight")],
+                        key=lambda s: s["start"])
+        for first, second in zip(pieces, pieces[1:]):
+            self.assertAlmostEqual(first["end"], second["start"], places=6)
+
+    def test_the_types_offered_are_the_ones_with_something_to_offer(self):
+        types = {t["type"]: t for t in self.catalogue["types"]}
+        self.assertEqual(types["straight"]["label"], "Tramos")
+        self.assertEqual(list(types), ["sector", "corner", "straight", "group"])
+        self.assertEqual(types["corner"]["count"], 5)
+        self.assertEqual(types["straight"]["count"], 4)
+        self.assertIsNone(types["group"]["count"])
+        self.assertEqual(self.catalogue["default"], "sector:1")
+
+    def test_without_sector_lines_there_are_no_sectors_and_the_default_is_a_corner(self):
+        ref = car("NOR", sectors_sum_off=0.5)
+        catalogue = sr.segment_catalogue(ref, CORNERS)
+        self.assertEqual([s for s in catalogue["segments"] if s["type"] == "sector"], [])
+        self.assertEqual(catalogue["default"], "corner:1")
+        self.assertEqual(sr.resolve_section(None, catalogue, ref, CORNERS)["title"], "Curva T1")
+
+    def test_no_sectors_and_no_corners_is_a_stated_refusal(self):
+        ref = car("NOR", sectors_sum_off=0.5)
+        with self.assertRaises(ComparisonValidationError) as raised:
+            sr.resolve_section(None, sr.segment_catalogue(ref, []), ref, [])
+        self.assertEqual(raised.exception.code, "no_sections")
+
+
+class StraightNameTests(unittest.TestCase):
+    """A piece between two corners is named for those corners and for nothing
+    else. How straight it runs is a measured number published beside it."""
+
+    def setUp(self):
+        self.ref = car("REF", lap_distance=4000.0, shape="stadium")
+        self.catalogue = sr.segment_catalogue(self.ref, STADIUM_CORNERS, None)
+        self.by_id = {s["id"]: s for s in self.catalogue["segments"]}
+
+    def test_a_piece_is_named_for_the_corners_either_side_of_it(self):
+        entry = self.by_id["straight:3-4"]
+        self.assertEqual(entry["name"], "Tramo T3 → T4")
+        self.assertEqual(entry["label"], "T3 → T4")
+        self.assertEqual(entry["id"], "straight:3-4")
+
+    def test_how_straight_it_runs_is_a_number_next_to_the_name_not_in_it(self):
+        """The naming cannot move with the data: the piece that runs dead
+        straight and the piece that is a bend are named the same way, and only
+        the published number tells them apart."""
+        straight = self.by_id["straight:3-4"]
+        bend = self.by_id["straight:5-meta"]
+        self.assertEqual(straight["name"].split()[0], bend["name"].split()[0])
+        self.assertGreater(straight["straightness"], 0.99)
+        self.assertLess(bend["straightness"], 0.95)
+        self.assertIn("rectitud", straight["provenance"])
+        self.assertEqual(straight["straightnessLaps"], 1)
+
+    def test_the_number_is_the_median_of_the_field_not_of_one_lap(self):
+        """One lap is not a measurement of the track: in the 2026 Monza race
+        the 21 fastest laps read the main straight anywhere from 0.821 to
+        1.000. A single outlier must not move the published figure."""
+        good = [car(f"G{i}", lap_distance=4000.0, shape="stadium") for i in range(4)]
+        rogue = car("BAD", lap_distance=4000.0, shape="stadium")
+        # One lap whose position trace wanders: its own reading is nonsense.
+        rogue["x"] = rogue["x"] * 0.0
+        rogue["y"] = rogue["y"] * 0.0
+        alone = sr.segment_catalogue(rogue, STADIUM_CORNERS, None)
+        self.assertEqual(next(s["straightness"] for s in alone["segments"]
+                              if s["id"] == "straight:3-4"), 0.0)
+        field = sr.segment_catalogue(good[0], STADIUM_CORNERS, None, cars=[*good, rogue])
+        entry = next(s for s in field["segments"] if s["id"] == "straight:3-4")
+        self.assertGreater(entry["straightness"], 0.99, "the median ignores the rogue lap")
+        self.assertEqual(entry["straightnessLaps"], 5)
+
+    def test_the_start_finish_straight_is_published_as_its_two_halves(self):
+        """A lap begins and ends on the line, so a segment cannot cross it. Both
+        halves say so in their name instead of pretending to be one piece."""
+        first, last = self.by_id["straight:meta-1"], self.by_id["straight:5-meta"]
+        self.assertEqual(first["name"], "Tramo meta → T1")
+        self.assertEqual(last["name"], "Tramo T5 → meta")
+        self.assertTrue(first["startFinish"] and last["startFinish"])
+        self.assertEqual(first["start"], 0.0)
+        self.assertAlmostEqual(last["end"], self.ref["lapDistance"], places=1)
+        self.assertIn("dos mitades", first["provenance"])
+
+    def test_without_position_data_the_number_is_absent_rather_than_invented(self):
+        lap, tel = trace(shape="stadium")
+        ref = sr.car_from_lap("REF", lap, tel.drop(columns=["X", "Y"]))
+        catalogue = sr.segment_catalogue(ref, STADIUM_CORNERS, None)
+        entry = next(s for s in catalogue["segments"] if s["id"] == "straight:3-4")
+        self.assertEqual(entry["name"], "Tramo T3 → T4", "the name does not depend on it")
+        self.assertIsNone(entry.get("straightness"))
+        self.assertIsNone(entry.get("straightnessLaps"))
+        self.assertNotIn("rectitud", entry["provenance"])
+
+
+# --------------------------------------------------------------------------- #
+# Asking for a segment, and being refused one
+# --------------------------------------------------------------------------- #
+class ResolveTests(unittest.TestCase):
+    def setUp(self):
+        self.ref = car("NOR", lap_distance=4000.0)
+        self.catalogue = sr.segment_catalogue(self.ref, CORNERS, "zandvoort")
         self.windows = corner_windows(CORNERS, 4000.0)
 
     def resolve(self, request):
         return sr.resolve_section(request, self.catalogue, self.ref, CORNERS)
 
-    def test_the_catalogue_offers_the_official_sectors_and_one_window_per_corner(self):
-        self.assertEqual([s["label"] for s in self.catalogue["sectors"]], ["Sector 1", "Sector 2", "Sector 3"])
-        self.assertEqual([c["label"] for c in self.catalogue["corners"]], ["1", "2", "7", "20", "21"])
-        self.assertEqual(self.catalogue["named"], [])
+    def by_id(self, segment_id):
+        return self.resolve({"type": "segment", "id": segment_id})
 
     def test_the_default_is_sector_one_and_says_it_is_the_default(self):
         section = self.resolve(None)
@@ -211,64 +432,106 @@ class SectionTests(unittest.TestCase):
         self.assertTrue(section["default"])
         self.assertEqual(section["timeSource"], "timing")
 
-    def test_without_sector_lines_the_default_is_the_first_corner(self):
-        ref = car("NOR", sectors_sum_off=0.5)
-        catalogue = sr.section_catalogue(ref, CORNERS)
-        self.assertEqual(catalogue["sectors"], [])
-        self.assertEqual(sr.resolve_section(None, catalogue, ref, CORNERS)["title"], "Sección T1")
+    def test_a_resolved_segment_is_the_catalogue_entry_to_the_metre(self):
+        """One geometry, quoted once: the picker, the chart title and the red on
+        the map all read the same start and end."""
+        for entry in self.catalogue["segments"]:
+            if not entry["rankable"]:
+                continue
+            section = self.by_id(entry["id"])
+            self.assertEqual((section["start"], section["end"], section["length"]),
+                             (entry["start"], entry["end"], entry["length"]))
+            self.assertEqual(section["title"], entry["name"])
+            self.assertFalse(section["default"])
 
-    def test_no_sectors_and_no_corners_is_a_stated_refusal(self):
-        ref = car("NOR", sectors_sum_off=0.5)
-        with self.assertRaises(ComparisonValidationError) as raised:
-            sr.resolve_section(None, sr.section_catalogue(ref, []), ref, [])
-        self.assertEqual(raised.exception.code, "no_sections")
+    def test_a_corner_is_read_for_entry_minimum_and_exit(self):
+        section = self.by_id("corner:7")
+        self.assertEqual(section["title"], "Curva T7")
+        self.assertEqual([m["key"] for m in section["metrics"]],
+                         ["entrySpeed", "minSpeed", "exitSpeed"])
+        self.assertEqual(section["highlight"], "minSpeed")
+        self.assertEqual(section["cornersInside"], ["7"])
+
+    def test_a_straight_is_read_for_vmax_and_what_it_gained(self):
+        section = self.by_id("straight:7-20")
+        self.assertEqual([m["key"] for m in section["metrics"]],
+                         ["entrySpeed", "maxSpeed", "exitSpeed", "speedGain"])
+        self.assertEqual(section["highlight"], "maxSpeed")
+        self.assertEqual([m["label"] for m in section["metrics"]][2], "Antes de frenar")
+
+    def test_a_mixed_section_claims_no_single_headline_number(self):
+        for segment_id in ("sector:2", "group:20-21"):
+            section = (self.by_id(segment_id) if segment_id.startswith("sector")
+                       else self.resolve({"type": "group", "from": "20", "to": "21"}))
+            self.assertIsNone(section["highlight"])
+            self.assertEqual([m["key"] for m in section["metrics"]],
+                             ["entrySpeed", "minSpeed", "maxSpeed", "exitSpeed"])
 
     def test_a_corner_pair_runs_from_the_first_window_to_the_last(self):
-        section = self.resolve({"kind": "corners", "from": "20", "to": "21"})
+        section = self.resolve({"type": "group", "from": "20", "to": "21"})
         self.assertEqual(section["title"], "Sección T20–T21")
         self.assertEqual(section["label"], "T20–T21")
         self.assertEqual(section["start"], self.windows[3]["start"])
         self.assertEqual(section["end"], self.windows[4]["end"])
         self.assertEqual(section["cornersInside"], ["20", "21"])
 
-    def test_a_single_corner_is_named_once(self):
-        self.assertEqual(self.resolve({"kind": "corners", "from": "7", "to": "7"})["title"], "Sección T7")
+    def test_a_corner_combined_with_itself_is_just_that_corner(self):
+        """The same tarmac cannot be two segments depending on how it was asked
+        for, so from=7&to=7 answers with the corner and its own id."""
+        section = self.resolve({"type": "group", "from": "7", "to": "7"})
+        self.assertEqual((section["id"], section["title"]), ("corner:7", "Curva T7"))
 
     def test_a_backwards_pair_is_refused_not_turned_round(self):
         with self.assertRaises(ComparisonValidationError) as raised:
-            self.resolve({"kind": "corners", "from": "21", "to": "20"})
+            self.resolve({"type": "group", "from": "21", "to": "20"})
         self.assertEqual(raised.exception.code, "invalid_section")
         self.assertEqual(raised.exception.status, 400)
 
     def test_a_corner_that_does_not_exist_is_refused_with_the_ones_that_do(self):
+        for request in ({"type": "group", "from": "99", "to": "99"},
+                        {"type": "segment", "id": "corner:99"}):
+            with self.assertRaises(ComparisonValidationError) as raised:
+                self.resolve(request)
+            self.assertEqual(raised.exception.code, "unknown_corner")
+            self.assertEqual(raised.exception.details["valid"], ["1", "2", "7", "20", "21"])
+
+    def test_a_segment_this_circuit_does_not_have_is_refused(self):
         with self.assertRaises(ComparisonValidationError) as raised:
-            self.resolve({"kind": "corners", "from": "99", "to": "99"})
-        self.assertEqual(raised.exception.code, "unknown_corner")
-        self.assertEqual(raised.exception.details["valid"], ["1", "2", "7", "20", "21"])
+            self.by_id("straight:1-2")
+        self.assertEqual(raised.exception.code, "unknown_section")
+        self.assertIn("straight:2-7", raised.exception.details["valid"])
+
+    def test_a_sector_a_lap_cannot_place_is_refused_with_the_reason(self):
+        ref = car("NOR", sectors_sum_off=0.5)
+        catalogue = sr.segment_catalogue(ref, CORNERS)
+        with self.assertRaises(ComparisonValidationError) as raised:
+            sr.resolve_section({"type": "segment", "id": "sector:2"}, catalogue, ref, CORNERS)
+        self.assertEqual(raised.exception.code, "section_unavailable")
+        self.assertIn("no suman", raised.exception.message)
 
     def test_a_range_is_named_by_its_metres_and_only_captioned_by_its_corners(self):
         """"No inventes nombres falsos": a range that happens to contain T20
         and T21 did not earn their name. It is a range."""
-        section = self.resolve({"kind": "range", "start": 3200.0, "end": 3650.0, "domain": 4000.0})
+        section = self.resolve({"type": "range", "start": 3200.0, "end": 3650.0, "domain": 4000.0})
         self.assertEqual(section["title"], "Sección 3200 m – 3650 m")
         self.assertEqual(section["cornersInside"], ["20", "21"])
         self.assertNotIn("T20", section["title"])
 
     def test_a_range_drawn_on_another_lap_travels_as_a_fraction_of_it(self):
-        section = self.resolve({"kind": "range", "start": 1000.0, "end": 1500.0, "domain": 5000.0})
+        section = self.resolve({"type": "range", "start": 1000.0, "end": 1500.0, "domain": 5000.0})
         self.assertAlmostEqual(section["start"], 800.0, places=1)
         self.assertAlmostEqual(section["end"], 1200.0, places=1)
 
     def test_a_malformed_range_is_refused(self):
-        for request in ({"kind": "range", "start": 1500.0, "end": 1000.0, "domain": 4000.0},
-                        {"kind": "range", "start": -10.0, "end": 400.0, "domain": 4000.0},
-                        {"kind": "range", "start": 3900.0, "end": 4300.0, "domain": 4000.0}):
+        for request in ({"type": "range", "start": 1500.0, "end": 1000.0, "domain": 4000.0},
+                        {"type": "range", "start": -10.0, "end": 400.0, "domain": 4000.0},
+                        {"type": "range", "start": 3900.0, "end": 4300.0, "domain": 4000.0}):
             with self.assertRaises(ComparisonValidationError):
                 self.resolve(request)
 
-    def test_a_section_shorter_than_its_boundary_error_is_refused(self):
+    def test_a_segment_shorter_than_its_boundary_error_is_refused(self):
         with self.assertRaises(ComparisonValidationError) as raised:
-            self.resolve({"kind": "range", "start": 1000.0, "end": 1020.0, "domain": 4000.0})
+            self.resolve({"type": "range", "start": 1000.0, "end": 1020.0, "domain": 4000.0})
         self.assertEqual(raised.exception.code, "section_too_short")
 
     def test_a_name_ships_only_with_a_source(self):
@@ -277,19 +540,31 @@ class SectionTests(unittest.TestCase):
             {"id": "arena", "name": "Arena", "from": "20", "to": "21", "source": "https://example.org/map"},
         ]}
         with patch.dict(sr.NAMED_SECTIONS, named, clear=True):
-            catalogue = sr.section_catalogue(self.ref, CORNERS, "zandvoort")
-            self.assertEqual([n["id"] for n in catalogue["named"]], ["arena"])
-            section = sr.resolve_section({"kind": "named", "id": "arena"}, catalogue, self.ref, CORNERS)
-        self.assertEqual(section["title"], "Sección Arena")
+            catalogue = sr.segment_catalogue(self.ref, CORNERS, "zandvoort")
+            ids = [s["id"] for s in catalogue["segments"] if s["type"] == "named"]
+            self.assertEqual(ids, ["named:arena"])
+            section = sr.resolve_section({"type": "segment", "id": "named:arena"},
+                                         catalogue, self.ref, CORNERS)
+        self.assertEqual(section["title"], "Arena")
         self.assertEqual(section["cornerLabel"], "T20–T21")
         self.assertEqual(section["nameSource"], "https://example.org/map")
 
     def test_the_query_string_is_read_strictly(self):
         self.assertIsNone(sr.parse_section_request({}))
-        self.assertEqual(sr.parse_section_request({"sector": "2"}), {"kind": "sector", "number": 2})
-        self.assertEqual(sr.parse_section_request({"from": "7"}), {"kind": "corners", "from": "7", "to": "7"})
+        self.assertEqual(sr.parse_section_request({"segment": "straight:2-7"}),
+                         {"type": "segment", "id": "straight:2-7"})
+        self.assertEqual(sr.parse_section_request({"sector": "2"}),
+                         {"type": "segment", "id": "sector:2"})
+        self.assertEqual(sr.parse_section_request({"corner": "7"}),
+                         {"type": "segment", "id": "corner:7"})
+        self.assertEqual(sr.parse_section_request({"straight": "2-7"}),
+                         {"type": "segment", "id": "straight:2-7"})
+        self.assertEqual(sr.parse_section_request({"named": "arena"}),
+                         {"type": "segment", "id": "named:arena"})
+        self.assertEqual(sr.parse_section_request({"from": "7"}),
+                         {"type": "group", "from": "7", "to": "7"})
         self.assertEqual(sr.parse_section_request({"start": "10", "end": "90", "domain": "4000"}),
-                         {"kind": "range", "start": 10.0, "end": 90.0, "domain": 4000.0})
+                         {"type": "range", "start": 10.0, "end": 90.0, "domain": 4000.0})
         for bad in ({"sector": "4"}, {"sector": "x"}, {"start": "a", "end": "3"}):
             with self.assertRaises(ComparisonValidationError):
                 sr.parse_section_request(bad)
@@ -300,7 +575,7 @@ class SectionTests(unittest.TestCase):
 # --------------------------------------------------------------------------- #
 class RankingTests(unittest.TestCase):
     def section(self, ref, start=1000.0, end=1600.0):
-        return {"kind": "range", "start": start, "end": end}
+        return {"type": "range", "start": start, "end": end}
 
     def test_quickest_first_with_the_gap_to_the_quickest(self):
         cars = [car("SLO", kmh=200.0), car("FAS", kmh=240.0), car("MID", kmh=220.0)]
@@ -348,7 +623,7 @@ class RankingTests(unittest.TestCase):
     def test_a_sector_is_ranked_on_its_official_time(self):
         ref = car("NOR", kmh=230.0)
         other = car("ALO", kmh=226.0, lap_distance=4030.0)
-        section = {"kind": "sector", "number": 2, "start": ref["knots"][1], "end": ref["knots"][2]}
+        section = {"type": "sector", "number": 2, "start": ref["knots"][1], "end": ref["knots"][2]}
         rows, _ = sr.rank_section([ref, other], ref, section)
         for row in rows:
             source = ref if row["driver"] == "NOR" else other
@@ -357,11 +632,76 @@ class RankingTests(unittest.TestCase):
             # Anchored telemetry lands on the same number: the knots are the lines.
             self.assertAlmostEqual(row["telemetrySeconds"], row["seconds"], delta=0.002)
 
+    def test_the_speeds_of_a_straight_are_read_inside_it_and_nowhere_else(self):
+        """A spike 50 m before the straight and a stop 50 m after it must not
+        reach its entry, its Vmax or the speed it carries into the next braking
+        zone. Both bounds are included on purpose — the fastest metre of a
+        straight is usually its last — and nothing beyond them ever is."""
+        def profile(d):
+            if d < 995.0:
+                return 340.0
+            if d > 1605.0:
+                return 40.0
+            return 200.0 + (d - 1000.0) * 0.1
+
+        c = car("ONE", speed_at=profile)
+        section = {"type": "straight", "start": 1000.0, "end": 1600.0}
+        row = sr.rank_section([c], c, section)[0][0]
+        self.assertAlmostEqual(row["entrySpeed"], 200.0, places=3)
+        self.assertAlmostEqual(row["maxSpeed"], 260.0, places=3)
+        self.assertAlmostEqual(row["exitSpeed"], 260.0, places=3)
+        self.assertAlmostEqual(row["speedGain"], 60.0, places=3)
+        self.assertLess(row["maxSpeed"], 340.0)
+
+    def test_the_speeds_of_a_corner_are_read_inside_it_and_nowhere_else(self):
+        """The slow point of the NEXT corner is not this corner's minimum."""
+        def profile(d):
+            if 1200.0 <= d <= 1300.0:
+                return 90.0            # the corner itself
+            if 1700.0 <= d <= 1800.0:
+                return 60.0            # the next one, outside the window
+            return 250.0
+
+        c = car("ONE", speed_at=profile)
+        section = {"type": "corner", "start": 1100.0, "end": 1500.0}
+        row = sr.rank_section([c], c, section)[0][0]
+        self.assertAlmostEqual(row["minSpeed"], 90.0, places=3)
+        self.assertAlmostEqual(row["entrySpeed"], 250.0, places=3)
+        self.assertAlmostEqual(row["exitSpeed"], 250.0, places=3)
+
+    def test_every_row_carries_every_speed_whatever_the_segment_is(self):
+        """The columns on screen depend on the kind of segment; the CSV does
+        not, and neither does a row."""
+        c = car("ONE", kmh=220.0)
+        row = sr.rank_section([c], c, {"type": "corner", "start": 1000.0, "end": 1600.0})[0][0]
+        for key in ("entrySpeed", "minSpeed", "maxSpeed", "exitSpeed", "speedGain"):
+            self.assertIn(key, row)
+            self.assertIsNotNone(row[key])
+
+    def test_a_straight_is_ranked_on_time_even_when_someone_else_is_faster_at_the_end(self):
+        """The one thing a top-speed table gets wrong: the car that reaches the
+        highest number is not always the car that got through quickest."""
+        def slow_then_fast(d):
+            return 180.0 if d < 1400.0 else 320.0
+
+        def steady(d):  # noqa: ARG001
+            return 240.0
+
+        cars = [car("TRAP", speed_at=slow_then_fast), car("QUICK", speed_at=steady)]
+        ref = sr.choose_reference(cars)
+        rows, _ = sr.rank_section(cars, ref, {"type": "straight", "start": 1000.0, "end": 1600.0})
+        self.assertEqual(rows[0]["driver"], "QUICK")
+        self.assertGreater(next(r["maxSpeed"] for r in rows if r["driver"] == "TRAP"),
+                           rows[0]["maxSpeed"])
+        self.assertEqual([r["rank"] for r in rows], [1, 2])
+        self.assertEqual(rows[0]["delta"], 0.0)
+        self.assertGreater(rows[1]["delta"], 0.0)
+
     def test_a_sector_without_an_official_time_is_left_out(self):
         ref = car("NOR")
         other = car("ALO")
         other["sectors"][1] = None
-        section = {"kind": "sector", "number": 2, "start": ref["knots"][1], "end": ref["knots"][2]}
+        section = {"type": "sector", "number": 2, "start": ref["knots"][1], "end": ref["knots"][2]}
         rows, excluded = sr.rank_section([ref, other], ref, section)
         self.assertEqual([e["code"] for e in excluded], ["no_official_sector"])
 
@@ -461,6 +801,42 @@ class EndpointTests(unittest.TestCase):
         body = self.get().get_json()
         self.assertEqual(body["section"]["title"], "Sector 1")
         self.assertTrue(all(r["timeSource"] == "timing" for r in body["rows"]))
+
+    def test_a_segment_is_asked_for_by_its_catalogue_id(self):
+        body = self.get(segment="corner:7").get_json()
+        self.assertEqual(body["section"]["id"], "corner:7")
+        self.assertEqual(body["section"]["title"], "Curva T7")
+        self.assertEqual([m["key"] for m in body["section"]["metrics"]],
+                         ["entrySpeed", "minSpeed", "exitSpeed"])
+        self.assertTrue(all(r["minSpeed"] is not None for r in body["rows"]))
+
+    def test_a_straight_is_published_with_its_vmax_and_its_gain(self):
+        body = self.get(segment="straight:7-20").get_json()
+        self.assertEqual(body["section"]["type"], "straight")
+        self.assertEqual(body["section"]["highlight"], "maxSpeed")
+        for row in body["rows"]:
+            self.assertIsNotNone(row["maxSpeed"])
+            self.assertAlmostEqual(row["speedGain"], row["maxSpeed"] - row["entrySpeed"], places=1)
+
+    def test_the_catalogue_travels_with_every_answer(self):
+        catalogue = self.get().get_json()["catalogue"]
+        self.assertEqual([t["type"] for t in catalogue["types"]],
+                         ["sector", "corner", "straight", "group"])
+        self.assertEqual(catalogue["default"], "sector:1")
+        self.assertTrue(all({"id", "type", "name", "start", "end", "provenance", "rankable"}
+                            <= set(s) for s in catalogue["segments"]))
+
+    def test_a_hand_drawn_range_adds_its_own_type_to_the_selector(self):
+        body = self.get(start="1000", end="1600", domain="4000").get_json()
+        self.assertEqual(body["section"]["type"], "range")
+        self.assertIn("range", [t["type"] for t in body["catalogue"]["types"]])
+        # And it is not in the catalogue itself: it was drawn, not published.
+        self.assertFalse([s for s in body["catalogue"]["segments"] if s["type"] == "range"])
+
+    def test_a_segment_id_this_circuit_does_not_have_is_refused(self):
+        response = self.get(segment="corner:99")
+        self.assertEqual(response.status_code, 422)
+        self.assertEqual(response.get_json()["code"], "unknown_corner")
 
     def test_a_refused_section_is_an_error_with_a_code_and_is_not_cached(self):
         response = self.get(**{"from": "99"})

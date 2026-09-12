@@ -43,6 +43,29 @@ Two drivers whose OFFICIAL sector 2 differs by g, put in order by this method:
 
 A difference under a tenth is therefore inside the resolution of public
 telemetry, and it is drawn that way rather than printed as a win.
+
+HOW STRAIGHT A PIECE OF TRACK IS — a number, and never a name
+
+A segment between two corner windows is usually a straight. It was tempting to
+say so in its name and call the rest something else, and the data says not to:
+chord between the ends over metres travelled, measured on EVERY fastest lap of
+a session rather than on one, spreads far too wide for one lap to classify
+anything.
+
+    Monza, main straight, 692 m      21 laps read 0.821 to 1.000, median 1.000
+    Albert Park 5-6, 30 m            20 laps read 0.634 to 1.000, median 0.992
+    Spa 15-16, 316 m                 0.940 to 1.000, median 0.998
+
+Which of those lands in the catalogue depends only on who set the quickest lap
+that day, so a name built on it would change between two sessions of the same
+weekend. The median of the field does not: across the two Spa races a year
+apart, every piece moves by at most 0.023 and the real straights by 0.012.
+
+So the name of a piece is its corners and nothing else — "Tramo T3 -> T4",
+stable because corner numbers are — and how straight it runs is published as
+the measured number beside it. A reader who wants to know whether it is a
+straight can read 1.00 and decide; the app does not decide for them on evidence
+this thin.
 """
 
 from __future__ import annotations
@@ -54,7 +77,7 @@ import pandas as pd
 
 from comparison import ComparisonValidationError, _sector_bounds
 from core import num, secs_to_str, td_to_seconds
-from metrics import CORNER_TABLE, corner_windows, section_reading
+from metrics import CORNER_TABLE, corner_windows, lap_segments, section_reading
 
 SECTION_RANKING = {
     # The gap below which two drivers are not told apart. See the module note.
@@ -226,43 +249,279 @@ def to_car_metres(metre: float, car: dict, reference: dict) -> float:
 
 
 # --------------------------------------------------------------------------- #
-# Sections
+# The segment catalogue — every piece of the circuit this session can rank
 # --------------------------------------------------------------------------- #
-def section_catalogue(reference: dict, corners: list, event_key: str | None = None) -> dict:
-    """Every predefined section this session can offer, on the reference axis.
+# The types a segment can have, in the order the selector offers them. Nothing
+# outside this module decides what a type is called or which segments exist:
+# the catalogue is built here, published whole, and the client filters it.
+SEGMENT_TYPES = (
+    ("sector", "Sectores"),
+    ("corner", "Curvas"),
+    ("straight", "Tramos"),
+    ("group", "Combinaciones"),
+    ("named", "Con nombre"),
+    ("range", "Rango de Telemetría"),
+)
 
-    Official sectors, when the reference lap can place its sector lines; one
-    window per corner, from the corner table's own non-overlapping geometry;
-    and a named section only when it has been given a source.
+# What is worth reading in each kind of segment, and what it is called there.
+# A straight ENDS where the next corner's window begins, so its last metre is
+# the speed carried into the braking zone; calling that "salida" would hide the
+# one thing a straight is measured for.
+_ENTRY = {"key": "entrySpeed", "label": "Entrada", "unit": "km/h",
+          "title": "km/h en el primer metro del tramo"}
+_MIN = {"key": "minSpeed", "label": "Mínima", "unit": "km/h",
+        "title": "km/h, la más baja dentro del tramo"}
+_MAX = {"key": "maxSpeed", "label": "Vmax", "unit": "km/h",
+        "title": "km/h, la más alta dentro del tramo"}
+_EXIT = {"key": "exitSpeed", "label": "Salida", "unit": "km/h",
+         "title": "km/h en el último metro del tramo"}
+_BRAKE = {"key": "exitSpeed", "label": "Antes de frenar", "unit": "km/h",
+          "title": "km/h en el último metro de la recta, donde empieza la ventana de la curva siguiente"}
+_GAIN = {"key": "speedGain", "label": "Ganancia", "unit": "km/h",
+         "title": "Vmax menos la velocidad de entrada"}
+
+_MIXED = [_ENTRY, _MIN, _MAX, _EXIT]
+METRIC_SETS = {
+    "corner": [_ENTRY, _MIN, _EXIT],
+    "straight": [_ENTRY, _MAX, _BRAKE, _GAIN],
+    "sector": _MIXED, "group": _MIXED, "named": _MIXED, "range": _MIXED,
+}
+# The one number that says most about this kind of segment, drawn large next to
+# the winner. A straight is about how fast it ends; a corner, about how little
+# speed was given up in it. A mixed section is about neither, so it gets none.
+HIGHLIGHT = {"straight": "maxSpeed", "corner": "minSpeed"}
+
+
+def _position_track(car: dict):
+    """The car's finite (distance, x, y) samples, masked once per lap.
+
+    Every straight in the catalogue is measured against every lap in the field,
+    so the mask is built once and kept rather than rebuilt a few hundred times
+    over the same forty thousand samples.
     """
-    windows = corner_windows(corners or [], reference["lapDistance"])
-    sectors = []
+    if "_position" not in car:
+        x, y, dist = car.get("x"), car.get("y"), car.get("dist")
+        if x is None or y is None or dist is None:
+            car["_position"] = None
+        else:
+            ok = np.isfinite(dist) & np.isfinite(x) & np.isfinite(y)
+            car["_position"] = (dist[ok], x[ok], y[ok]) if int(ok.sum()) >= 3 else None
+    return car["_position"]
+
+
+def _straightness(car: dict, start: float, end: float):
+    """Chord over metres travelled for a piece of ONE lap, or None.
+
+    On its own this is not a measurement of the track — see ``_field_straightness``
+    and the module note. It is the per-lap reading that one is the median of.
+    """
+    track = _position_track(car)
+    span = float(end) - float(start)
+    if track is None or span <= 0:
+        return None
+    d, xs, ys = track
+    # A published metre is rounded to a tenth, so the last piece of the lap can
+    # end a few centimetres past the last sample. That is the rounding, not a
+    # piece running off the trace, so the ends are clamped and only a real
+    # overrun refuses to measure.
+    if float(start) < d[0] - 1.0 or float(end) > d[-1] + 1.0:
+        return None
+    lo = min(max(float(start), float(d[0])), float(d[-1]))
+    hi = min(max(float(end), float(d[0])), float(d[-1]))
+    x0, y0 = float(np.interp(lo, d, xs)), float(np.interp(lo, d, ys))
+    x1, y1 = float(np.interp(hi, d, xs)), float(np.interp(hi, d, ys))
+    # Position arrives in tenths of a metre; distance in metres.
+    chord = math.hypot(x1 - x0, y1 - y0) / 10.0
+    return min(1.0, chord / span)
+
+
+def _field_straightness(reference: dict, cars: list | None, start: float, end: float):
+    """How straight a piece runs, as ``(median, laps that could say)``.
+
+    Every lap in the field, each read on its own axis through the same anchors
+    the ranking uses. One lap is not enough: on Monza's main straight the 21
+    fastest laps of the 2026 race read anywhere from 0.821 to 1.000. The median
+    of them moves by a hundredth between seasons where a single lap moves by
+    six, which is what makes it publishable next to a name.
+    """
+    values = []
+    for car in (cars or [reference]):
+        ratio = _straightness(car, to_car_metres(float(start), car, reference),
+                              to_car_metres(float(end), car, reference))
+        if ratio is not None:
+            values.append(ratio)
+    return (float(np.median(values)), len(values)) if values else (None, 0)
+
+
+def _segment(**kw) -> dict:
+    """One catalogue entry. Every segment, of every type, is shaped like this.
+
+    Metres AND fraction of lap: the metres are what this session ranks on, the
+    fraction is what carries the same piece of track onto another lap.
+    """
+    lap = float(kw.pop("lap_distance"))
+    start, end = float(kw.pop("start")), float(kw.pop("end"))
+    entry = {
+        "id": kw.pop("id"),
+        "type": kw.pop("type"),
+        # `name` is what the chart writes; `label` is the short form a dense
+        # selector shows once the type has already been chosen.
+        "name": kw.pop("name"),
+        "label": kw.pop("label"),
+        "start": _metre(start), "end": _metre(end), "length": _metre(end - start),
+        "startFraction": num(start / lap, 5) if lap > 0 else None,
+        "endFraction": num(end / lap, 5) if lap > 0 else None,
+        "provenance": kw.pop("provenance"),
+        "timeSource": kw.pop("timeSource", "telemetry"),
+        # Below the minimum length the boundaries are placed with more error
+        # than the reading is worth. It stays in the catalogue — the partition
+        # has to cover the lap — but it is not offered as a ranking.
+        "rankable": (end - start) >= SECTION_RANKING["min_length_m"],
+    }
+    entry.update({key: value for key, value in kw.items() if value is not None})
+    return entry
+
+
+def segment_catalogue(reference: dict, corners: list, event_key: str | None = None,
+                      *, cars: list | None = None) -> dict:
+    """Every predefined segment of this circuit, on the reference lap's metres.
+
+    THE canonical catalogue: official sectors, one entry per corner, one per
+    piece between corners, and named sections that came with a source. The
+    client filters this list; it never builds a segment of its own.
+
+    Corners and straights come out of ONE partition — ``metrics.lap_segments``,
+    the same pieces the lap-time breakdown adds up — so they cannot overlap and
+    cannot leave a hole between them. A second partition built here would be a
+    second chance to disagree with the first.
+    """
+    lap_distance = float(reference["lapDistance"])
+    windows = corner_windows(corners or [], lap_distance)
+    pieces = lap_segments(windows, lap_distance)
+    segments = []
+
     if reference["knots"]:
-        k = reference["knots"]
-        sectors = [{"id": f"s{i}", "number": i, "label": f"Sector {i}",
-                    "start": _metre(k[i - 1]), "end": _metre(k[i])} for i in (1, 2, 3)]
-    labels = [str(w["label"]) for w in windows]
-    named = []
+        knots = reference["knots"]
+        for number in (1, 2, 3):
+            segments.append(_segment(
+                id=f"sector:{number}", type="sector", name=f"Sector {number}",
+                label=f"Sector {number}", number=number,
+                start=knots[number - 1], end=knots[number], lap_distance=lap_distance,
+                timeSource="timing",
+                provenance="líneas oficiales de sector situadas sobre la vuelta de referencia; "
+                           "el tiempo publicado es el del timing oficial, no el de la telemetría",
+            ))
+
+    # Each piece of the partition paired with the corner window it came from,
+    # if any. `lap_segments` emits exactly one corner piece per window, in
+    # order, so the pairing is positional and cannot slip. With no corner
+    # geometry at all it emits the whole lap as one piece, which is a lap and
+    # not a segment, so there is nothing to catalogue.
+    paired, cursor = [], 0
+    for piece in (pieces if windows else []):
+        if piece["kind"] == "corner":
+            paired.append((windows[cursor], piece))
+            cursor += 1
+        else:
+            paired.append((None, piece))
+
+    for index, (window, piece) in enumerate(paired):
+        start, end = float(piece["start"]), float(piece["end"])
+        if window is not None:
+            label = str(window["label"])
+            segments.append(_segment(
+                id=f"corner:{label}", type="corner", name=f"Curva T{label}", label=f"T{label}",
+                corner=label, number=window["number"], apex=window["distance"],
+                start=start, end=end, lap_distance=lap_distance,
+                provenance="ventana de curva de la geometría publicada del circuito: la misma que usan "
+                           "la tabla de curvas y el reparto del tiempo por vuelta, cortada a mitad de "
+                           "camino con las curvas vecinas para que ninguna cuente metros de otra",
+            ))
+            continue
+        before = next((str(w["label"]) for w, _ in reversed(paired[:index]) if w is not None), None)
+        after = next((str(w["label"]) for w, _ in paired[index + 1:] if w is not None), None)
+        head = f"T{before}" if before else "meta"
+        tail = f"T{after}" if after else "meta"
+        # A piece is named for the corners either side of it and for nothing
+        # else, so its name is as stable as their numbers. How straight it runs
+        # is a measured number published beside the name, never inside it: see
+        # the module note for what happens when one lap is asked to decide.
+        ratio, laps = _field_straightness(reference, cars, start, end)
+        crosses_line = before is None or after is None
+        provenance = (
+            f"desde {'la línea de meta' if before is None else 'el final de la ventana de T' + before}"
+            f" hasta {'la línea de meta' if after is None else 'el principio de la ventana de T' + after}")
+        if ratio is not None:
+            provenance += (f"; rectitud (cuerda entre extremos / metros recorridos) {ratio:.3f}, "
+                           f"mediana de {laps} vuelta{'s' if laps != 1 else ''}")
+        if crosses_line:
+            provenance += ("; el tramo de meta se publica en sus dos mitades porque la vuelta empieza "
+                           "y acaba en la línea, y ningún tramo puede cruzarla")
+        segments.append(_segment(
+            id=f"straight:{before or 'meta'}-{after or 'meta'}", type="straight",
+            name=f"Tramo {head} → {tail}", label=f"{head} → {tail}",
+            fromCorner=before, toCorner=after, startFinish=crosses_line or None,
+            straightness=num(ratio, 3) if ratio is not None else None,
+            straightnessLaps=laps or None,
+            start=start, end=end, lap_distance=lap_distance, provenance=provenance,
+        ))
+
+    by_label = {str(w["label"]): w for w in windows}
+    order = list(by_label)
     for entry in NAMED_SECTIONS.get(str(event_key or "").strip().lower(), []):
-        if (entry.get("source") and str(entry.get("from")) in labels
-                and str(entry.get("to")) in labels):
-            named.append({"id": str(entry["id"]), "name": str(entry["name"]),
-                          "from": str(entry["from"]), "to": str(entry["to"]),
-                          "source": str(entry["source"])})
+        first, last = str(entry.get("from")), str(entry.get("to"))
+        if not entry.get("source") or first not in by_label or last not in by_label:
+            continue
+        i, j = order.index(first), order.index(last)
+        if i > j:
+            continue
+        span = f"T{first}" if i == j else f"T{first}–T{last}"
+        segments.append(_segment(
+            id=f"named:{entry['id']}", type="named", name=str(entry["name"]),
+            label=str(entry["name"]), cornerLabel=span, fromCorner=first, toCorner=last,
+            start=float(by_label[first]["start"]), end=float(by_label[last]["end"]),
+            lap_distance=lap_distance, nameSource=str(entry["source"]),
+            provenance=f"nombre publicado en {entry['source']}, sobre las ventanas de {span}",
+        ))
+
+    offered = [s for s in segments if s["rankable"]]
+    types = [{"type": key, "label": label,
+              "count": sum(1 for s in offered if s["type"] == key)}
+             for key, label in SEGMENT_TYPES if any(s["type"] == key for s in offered)]
+    if len(windows) > 1:
+        types.append({"type": "group", "label": "Combinaciones", "count": None})
+    # Sector 1 by default, because it is the one segment every reader already
+    # has a number for; failing that a corner, which is a place rather than a
+    # piece of tarmac; failing that whatever can be ranked.
+    default = next((s["id"] for s in offered if s["type"] == "sector"),
+                   next((s["id"] for s in offered if s["type"] == "corner"),
+                        next((s["id"] for s in offered), None)))
     return {
-        "sectors": sectors,
+        "lapDistance": num(lap_distance, 1),
+        "segments": segments,
+        "types": types,
+        # The corner windows on their own, because a combination is chosen as a
+        # pair of corners rather than picked off the list of segments.
         "corners": [{"label": str(w["label"]), "number": w["number"], "distance": w["distance"],
                      "start": w["start"], "end": w["end"]} for w in windows],
-        "named": named,
+        "default": default,
     }
 
 
+# Kept under its old name too: `catalogue` is what the payload calls it.
+section_catalogue = segment_catalogue
+
+
 def parse_section_request(args) -> dict | None:
-    """What the query string asks for, or None for the default section."""
+    """What the query string asks for, or None for the default segment."""
     def text(name):
         value = args.get(name)
         return str(value).strip() if value not in (None, "") else None
 
+    if text("segment"):
+        return {"type": "segment", "id": text("segment")}
+    # A segment can also be addressed by its kind, which is how the older links
+    # and the validation scripts write it. Both end up at the same id.
     if text("sector"):
         try:
             number = int(text("sector"))
@@ -271,66 +530,73 @@ def parse_section_request(args) -> dict | None:
         if number not in (1, 2, 3):
             raise section_error("El sector tiene que ser 1, 2 o 3.", "invalid_section", 400,
                                 sector=text("sector"))
-        return {"kind": "sector", "number": number}
+        return {"type": "segment", "id": f"sector:{number}"}
+    if text("corner"):
+        return {"type": "segment", "id": f"corner:{text('corner')}"}
+    if text("straight"):
+        return {"type": "segment", "id": f"straight:{text('straight')}"}
     if text("named"):
-        return {"kind": "named", "id": text("named")}
+        return {"type": "segment", "id": f"named:{text('named')}"}
     if text("from") or text("to"):
         first = text("from") or text("to")
-        return {"kind": "corners", "from": first, "to": text("to") or first}
+        return {"type": "group", "from": first, "to": text("to") or first}
     if text("start") is not None or text("end") is not None:
         try:
             start, end = float(text("start")), float(text("end"))
             domain = float(text("domain")) if text("domain") is not None else None
         except (TypeError, ValueError):
             raise section_error("Un rango necesita start y end numéricos.", "invalid_section", 400)
-        return {"kind": "range", "start": start, "end": end, "domain": domain}
+        return {"type": "range", "start": start, "end": end, "domain": domain}
     return None
 
 
+def _unknown_segment(wanted: str, catalogue: dict, reference: dict) -> ComparisonValidationError:
+    """Why a requested id is not in the catalogue, in the reader's language."""
+    if wanted.startswith("sector:") and not any(s["type"] == "sector" for s in catalogue["segments"]):
+        return section_error(
+            f"La vuelta de referencia no permite situar las líneas de sector "
+            f"({reference.get('anchorNote') or 'sin tiempos de sector'}).", "section_unavailable")
+    if wanted.startswith("corner:"):
+        label = wanted.split(":", 1)[1]
+        return section_error(f"La curva {label} no existe en la geometría de este circuito.",
+                             "unknown_corner", corner=label,
+                             valid=[c["label"] for c in catalogue["corners"]])
+    return section_error("Ese tramo no existe en este circuito.", "unknown_section",
+                         segment=wanted, valid=[s["id"] for s in catalogue["segments"]])
+
+
 def resolve_section(request: dict | None, catalogue: dict, reference: dict, corners: list) -> dict:
-    """The section, on the reference axis, with its true name — or a refusal.
+    """The requested segment, with its true name — or a refusal.
 
     Nothing is repaired: a range backwards, a corner that does not exist or a
-    section shorter than its own boundary error comes back as an error with the
-    reason, never as a different section that happens to be valid.
+    segment shorter than its own boundary error comes back as an error with the
+    reason, never as a different segment that happens to be valid.
     """
     lap_distance = reference["lapDistance"]
     default = request is None
     if default:
-        if catalogue["sectors"]:
-            request = {"kind": "sector", "number": 1}
-        elif catalogue["corners"]:
-            first = catalogue["corners"][0]["label"]
-            request = {"kind": "corners", "from": first, "to": first}
-        else:
-            raise section_error("Esta sesión no publica ni sectores situables ni geometría de "
-                                "curvas: no hay secciones predefinidas.", "no_sections")
+        if not catalogue["default"]:
+            raise section_error("Esta sesión no publica ni sectores situables ni geometría de curvas: "
+                                "no hay tramos predefinidos.", "no_sections")
+        request = {"type": "segment", "id": catalogue["default"]}
 
-    kind = request["kind"]
-    if kind == "sector":
-        match = next((s for s in catalogue["sectors"] if s["number"] == request["number"]), None)
-        if match is None:
-            raise section_error(
-                f"La vuelta de referencia no permite situar las líneas de sector "
-                f"({reference.get('anchorNote') or 'sin tiempos de sector'}).", "section_unavailable")
-        section = {
-            "id": match["id"], "kind": "sector", "number": match["number"],
-            "label": match["label"], "title": match["label"],
-            "start": float(match["start"]), "end": float(match["end"]),
-            "timeSource": "timing",
-            "source": "líneas oficiales de sector situadas sobre la vuelta de referencia",
-        }
-    elif kind in ("corners", "named"):
-        entry = None
-        if kind == "named":
-            entry = next((n for n in catalogue["named"] if n["id"] == request["id"]), None)
-            if entry is None:
-                raise section_error("Esa sección con nombre no existe en este circuito.",
-                                    "unknown_section", section=request["id"])
-            first, last = entry["from"], entry["to"]
-        else:
-            first, last = str(request["from"]), str(request["to"])
+    # One corner is a corner, not a combination of itself: it already has a name
+    # and an id, and answering with a second one would make the same tarmac two
+    # different segments depending on how it was asked for.
+    if request["type"] == "group" and str(request["from"]) == str(request["to"]):
+        request = {"type": "segment", "id": f"corner:{request['from']}"}
+
+    kind = request["type"]
+    if kind == "segment":
+        wanted = str(request["id"])
+        entry = next((s for s in catalogue["segments"] if s["id"] == wanted), None)
+        if entry is None:
+            raise _unknown_segment(wanted, catalogue, reference)
+        section = {key: value for key, value in entry.items() if key != "rankable"}
+        section["title"] = entry["name"]
+    elif kind == "group":
         labels = [c["label"] for c in catalogue["corners"]]
+        first, last = str(request["from"]), str(request["to"])
         for label in (first, last):
             if label not in labels:
                 raise section_error(f"La curva {label} no existe en la geometría de este circuito.",
@@ -340,21 +606,16 @@ def resolve_section(request: dict | None, catalogue: dict, reference: dict, corn
             raise section_error(f"La curva inicial (T{first}) va después de la final (T{last}).",
                                 "invalid_section", 400)
         # Written the way the telemetry range bar already writes it: T6–T9.
-        span = f"T{first}" if i == j else f"T{first}–T{last}"
+        span = f"T{first}–T{last}"
         section = {
-            "id": f"c:{first}-{last}", "kind": "corners", "from": first, "to": last,
-            "label": span, "title": f"Sección {span}",
+            "id": f"group:{first}-{last}", "type": "group", "from": first, "to": last,
+            "label": span, "name": f"Sección {span}", "title": f"Sección {span}",
             "start": float(catalogue["corners"][i]["start"]),
             "end": float(catalogue["corners"][j]["end"]),
             "timeSource": "telemetry",
-            "source": "ventanas de curva de la geometría publicada, las mismas de la tabla de curvas",
+            "provenance": "desde el principio de la ventana de la primera curva hasta el final de la "
+                          "de la última, sobre la misma geometría de curvas que el resto del catálogo",
         }
-        if entry is not None:
-            section.update({
-                "id": f"n:{entry['id']}", "kind": "named", "label": entry["name"],
-                "title": f"Sección {entry['name']}", "cornerLabel": span,
-                "nameSource": entry["source"],
-            })
     elif kind == "range":
         domain = request.get("domain") or lap_distance
         start, end = float(request["start"]), float(request["end"])
@@ -370,22 +631,21 @@ def resolve_section(request: dict | None, catalogue: dict, reference: dict, corn
         a = _metre(start * scale)
         b = _metre(min(end * scale, lap_distance))
         low, high = _round_metre(a), _round_metre(b)
-        label = f"{low}–{high} m"
         section = {
-            "id": f"r:{low}-{high}", "kind": "range", "label": label,
-            "title": f"Sección {low} m – {high} m",
+            "id": f"range:{low}-{high}", "type": "range", "label": f"{low}–{high} m",
+            "name": f"Sección {low} m – {high} m", "title": f"Sección {low} m – {high} m",
             "start": a, "end": b, "timeSource": "telemetry",
-            "source": "rango elegido en Telemetría, llevado a la vuelta de referencia "
-                      "como fracción de vuelta",
+            "provenance": "rango elegido en Telemetría, llevado a la vuelta de referencia "
+                          "como fracción de vuelta",
             "requested": {"start": num(start, 1), "end": num(end, 1), "domain": num(domain, 1)},
         }
     else:
-        raise section_error("Tipo de sección desconocido.", "invalid_section", 400)
+        raise section_error("Tipo de tramo desconocido.", "invalid_section", 400)
 
-    length = section["end"] - section["start"]
+    length = float(section["end"]) - float(section["start"])
     if length < SECTION_RANKING["min_length_m"]:
         raise section_error(
-            f"Una sección de {length:.0f} m es más corta que el mínimo de "
+            f"Un tramo de {length:.0f} m es más corto que el mínimo de "
             f"{SECTION_RANKING['min_length_m']:.0f} m: sus bordes se sitúan con más error que eso.",
             "section_too_short", length=num(length, 1))
     inside = [str(c.get("label")) for c in (corners or [])
@@ -394,6 +654,10 @@ def resolve_section(request: dict | None, catalogue: dict, reference: dict, corn
     section.update({
         "start": _metre(section["start"]), "end": _metre(section["end"]),
         "length": _metre(length), "cornersInside": inside, "default": default,
+        # Which speeds this kind of segment is read for, decided here so the
+        # chart, the table and the CSV cannot each decide something else.
+        "metrics": METRIC_SETS.get(section["type"], _MIXED),
+        "highlight": HIGHLIGHT.get(section["type"]),
     })
     return section
 
@@ -442,7 +706,7 @@ def rank_section(cars: list, reference: dict, section: dict) -> tuple[list, list
                                         f"sección: la interpolación podría mover su tiempo {error:.2f} s")})
             continue
         seconds, source = reading["seconds"], "telemetry"
-        if section["kind"] == "sector":
+        if section.get("type") == "sector":
             official = car["sectors"][section["number"] - 1]
             if official is None:
                 excluded.append({**base, "code": "no_official_sector",
@@ -459,6 +723,13 @@ def rank_section(cars: list, reference: dict, section: dict) -> tuple[list, list
             "timeSource": source,
             "entrySpeed": num(reading["entrySpeed"], 1),
             "minSpeed": num(reading["minSpeed"], 1),
+            "maxSpeed": num(reading["maxSpeed"], 1),
+            # What a straight is really about: how much speed was gained across
+            # it, and — since a straight ends where the next corner's window
+            # begins — the speed carried into the braking zone is its exit.
+            "speedGain": (num(reading["maxSpeed"] - reading["entrySpeed"], 1)
+                          if reading["maxSpeed"] is not None and reading["entrySpeed"] is not None
+                          else None),
             "exitSpeed": num(reading["exitSpeed"], 1),
             "alignment": alignment(car, reference),
             "onLap": [num(start, 1), num(end, 1)],
@@ -504,8 +775,14 @@ def section_ranking_payload(cars: list, excluded: list, corners: list, request: 
         raise section_error("Ningún piloto tiene una vuelta con telemetría utilizable en esta sesión.",
                             "insufficient_telemetry", 404, excluded=excluded)
     reference = choose_reference(cars)
-    catalogue = section_catalogue(reference, corners, event_key)
+    catalogue = segment_catalogue(reference, corners, event_key, cars=cars)
     section = resolve_section(request, catalogue, reference, corners)
+    if section["type"] == "range":
+        # A hand-drawn range is not in the catalogue — it is drawn in Telemetría
+        # — so the selector only learns about that type when one is on screen.
+        catalogue = {**catalogue, "types": [*catalogue["types"],
+                                            {"type": "range", "label": "Rango de Telemetría",
+                                             "count": 1}]}
     rows, dropped = rank_section(cars, reference, section)
     everyone_out = sorted(list(excluded) + dropped, key=lambda item: item["driver"])
     return {
@@ -541,38 +818,62 @@ def section_ranking_payload(cars: list, excluded: list, corners: list, request: 
 def methodology(section: dict, rule: str) -> dict:
     res = SECTION_RANKING["resolution_s"]
     timing = section.get("timeSource") == "timing"
+    kind = section.get("type")
+    reads = {
+        "corner": "Se publican la velocidad de entrada, la mínima dentro de la curva y la de salida.",
+        "straight": ("Se publican la velocidad de entrada, la máxima del tramo, la del último metro "
+                     "—que es la que se lleva a la zona de frenada de la curva siguiente, porque el "
+                     "tramo acaba donde empieza su ventana— y la ganancia (máxima menos entrada). "
+                     "No se publica una aceleración media: repartir la ganancia sobre el tramo daría "
+                     "un número más preciso de lo que la señal permite."),
+    }.get(kind, "Se publican la velocidad de entrada, la mínima, la máxima y la de salida.")
     return {
         "source": ("Telemetría FastF1 de la vuelta de cada piloto: distancia, tiempo, velocidad y "
                    "posición. Para los sectores oficiales, el tiempo de sector del timing oficial."),
         "filtering": (f"Una vuelta por piloto: {RULE_LABELS.get(rule, rule)}. La vuelta rápida es la de "
                       "FastF1 (sólo vueltas marcadas como mejor personal, lo que excluye las borradas); "
                       "la representativa pasa además el filtro canónico de vueltas limpias. Se excluye, "
-                      "con el motivo, a quien no tenga vuelta, cuya telemetría no cubra la sección o tenga "
+                      "con el motivo, a quien no tenga vuelta, cuya telemetría no cubra el tramo o tenga "
                       "un hueco de muestras en un borde capaz de mover su tiempo."),
         "calculation": (
-            "Tiempo de sección = reloj de la vuelta en el borde final menos el reloj en el borde "
+            "Tiempo del tramo = reloj de la vuelta en el borde final menos el reloj en el borde "
             "inicial, interpolado en cada traza igual que el análisis «dónde se gana el tiempo». "
             + ("En un sector oficial se publica directamente el tiempo de sector del timing. "
                if timing else "")
-            + "La sección se define en metros de la vuelta de referencia (la más rápida del ranking) y "
-            "se lleva a la traza de cada piloto anclándola en la línea de salida, las dos líneas de "
-            "sector y la meta; si una vuelta no permite anclar, como fracción de vuelta. Entrada y "
-            "salida son la velocidad en cada borde; la mínima, la más baja entre ambos."),
-        "assumptions": ("La geometría de curvas es la publicada para el circuito, sobre la vuelta de "
-                        "referencia. Todas las vueltas son de esta sesión: no se mezclan sesiones."),
+            + "El tramo se define en metros de la vuelta de referencia (la más rápida del ranking) y "
+            "se lleva a la traza de cada piloto anclándolo en la línea de salida, las dos líneas de "
+            "sector y la meta; si una vuelta no permite anclar, como fracción de vuelta. " + reads),
+        "assumptions": (
+            "El catálogo de tramos es uno solo y sale de la geometría publicada del circuito: cada "
+            "curva es su ventana de análisis (centrada en la curva y cortada a mitad de camino con "
+            "las vecinas, sin solaparse), y cada tramo es lo que queda entre dos ventanas, de modo "
+            "que curvas y tramos cubren la vuelta entera sin huecos ni repeticiones. Un tramo se "
+            "nombra por las curvas que tiene a cada lado y por nada más; lo recto que sea se "
+            "publica como número (rectitud = cuerda entre sus extremos dividida por los metros "
+            "recorridos, mediana de todas las vueltas del ranking) y no como parte del nombre: en "
+            "una sola vuelta esa medida varía tanto que la recta principal de Monza da entre 0,82 "
+            "y 1,00 según de quién sea la vuelta. El tramo de meta se publica en sus dos mitades, "
+            "cortadas por la línea, porque una vuelta empieza y acaba en ella. Los sectores "
+            "oficiales se superponen a esa partición a propósito: son otra forma de mirar la misma "
+            "vuelta. Todas las vueltas son de esta sesión: no se mezclan sesiones."),
         "limitations": (
             f"Resolución ≈ {res:.1f} s. Validado contra el sector 2 oficial en 12 sesiones: dos pilotos "
             "separados por menos de 0,05 s salen en el orden correcto sólo entre el 43 y el 85 % de las "
             "veces; entre 0,05 y 0,1 s, el 87 %; por encima de 0,1 s, del 95 al 99,7 %. Por eso las "
             "diferencias menores que la resolución se marcan como indistinguibles y no como victorias. "
-            "La distancia de la telemetría pública se integra a partir de la velocidad y deriva unos "
-            "metros por vuelta; el anclaje en las líneas de sector lo corrige en parte, no del todo."),
+            "Un tramo corto se decide por diferencias más pequeñas que uno largo, así que en curvas "
+            "sueltas es normal que media parrilla quede dentro de la resolución. La distancia de la "
+            "telemetría pública se integra a partir de la velocidad y deriva unos metros por vuelta; "
+            "el anclaje en las líneas de sector lo corrige en parte, no del todo."),
     }
+
 
 
 __all__ = [
     "SECTION_RANKING", "RULES", "RULE_LABELS", "NAMED_SECTIONS",
+    "SEGMENT_TYPES", "METRIC_SETS", "HIGHLIGHT",
     "car_from_lap", "choose_reference", "alignment", "to_car_metres",
-    "section_catalogue", "parse_section_request", "resolve_section",
-    "rank_section", "map_outline", "section_ranking_payload", "methodology",
+    "segment_catalogue", "section_catalogue", "parse_section_request",
+    "resolve_section", "rank_section", "map_outline", "section_ranking_payload",
+    "methodology",
 ]
