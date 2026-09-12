@@ -15,6 +15,10 @@ REPO_ID = "redlightsoff5/rlotelemetry"
 IGNORE = [
     ".venv/*", "cache/*", ".git/*", ".claude/*",
     "**/__pycache__/*", "*.pyc", "*.log",
+    # pytest writes these wherever it is run from. They are gitignored, and the
+    # upload reads the folder rather than the repo, so they need naming here
+    # too — a public Space has no business carrying a list of test node ids.
+    "**/.pytest_cache/*",
     # Local-only working artifacts. These are gitignored, so keeping them out
     # of git alone was never enough: this upload reads the FOLDER, not the
     # repo, and would publish ~10 MB of generated evidence renders to a public
