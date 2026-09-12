@@ -66,7 +66,7 @@ function sessionBase(ref) {
 }
 
 export async function buildTelemetryController({
-  catalogue, trackChart, lapExplorerCard, sync,
+  catalogue, trackChart, lapExplorerCard, sync, onRankRange,
 }) {
   sync.listeners.clear();
   sync.index = null;
@@ -270,7 +270,7 @@ export async function buildTelemetryController({
       lastCompare = next.data;
       clearRequestStatus();
       sync.listeners.clear();
-      mount(workspaceSlot, telemetryWorkspace(next.data, next.dominance, next.lift, sel, trackChart, { sync }));
+      mount(workspaceSlot, telemetryWorkspace(next.data, next.dominance, next.lift, sel, trackChart, { sync, onRankRange }));
       renderTab();
     } catch (error) {
       if (!gate.isCurrent(token)) return;

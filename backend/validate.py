@@ -208,6 +208,73 @@ def validate(client, year: int, rnd: int, code: str):
             check("lap compare final delta", b["delta"][-1], expected, tol=0.02)
             print(f"  lap compare        final Δ {b['delta'][-1]:+.3f}s vs real gap {expected:+.3f}s")
 
+    # ---------------- section ranking --------------------------------------- #
+    # The sector sections are the one place where a telemetry section time can
+    # be checked against something timing-grade: they ARE the timing feed's own
+    # sectors, and the anchored telemetry reading of the same metres has to land
+    # on the same number. Everything else here is an identity the payload must
+    # satisfy on its own: sorted, gaps that are gaps, and nobody both ranked and
+    # excluded.
+    sr2 = client.get(f"/api/v2/sectionranking?{base}&sector=2").get_json()
+    if "error" not in sr2 and sr2.get("rows"):
+        for row in sr2["rows"][:8]:
+            try:
+                lap = laps.pick_drivers(row["driver"]).pick_fastest()
+            except Exception:  # noqa: BLE001
+                lap = None
+            if lap is None or pd.isna(lap.get("Sector2Time")):
+                continue
+            official = round(lap["Sector2Time"].total_seconds(), 3)
+            check(f"{row['driver']} section lap", row["lap"], int(lap["LapNumber"]))
+            check(f"{row['driver']} S2 published", row["seconds"], official, tol=0.0011)
+            if row["alignment"] != "fraction":
+                # The knots ARE the sector lines, so reading the metres between
+                # them off the trace has to reproduce the sector time.
+                check(f"{row['driver']} S2 from telemetry", row["telemetrySeconds"], official, tol=0.005)
+        seconds = [r["seconds"] for r in sr2["rows"]]
+        check("section ranking sorted", seconds == sorted(seconds), True)
+        best = seconds[0]
+        for row in sr2["rows"][:8]:
+            check(f"{row['driver']} section delta", row["delta"], round(row["seconds"] - best, 3), tol=0.0011)
+            check(f"{row['driver']} within resolution flag", row["withinResolution"],
+                  row["rank"] > 1 and row["delta"] < sr2["resolution"])
+        ranked = {r["driver"] for r in sr2["rows"]}
+        for item in sr2["excluded"]:
+            check(f"{item['driver']} excluded once", item["driver"] not in ranked, True)
+            check(f"{item['driver']} exclusion has a reason", bool(item.get("reason")), True)
+
+        # One lap, three sections: they add up to that lap and to nothing else.
+        sr1 = client.get(f"/api/v2/sectionranking?{base}&sector=1").get_json()
+        sr3 = client.get(f"/api/v2/sectionranking?{base}&sector=3").get_json()
+        rows_by = lambda payload: {r["driver"]: r for r in payload.get("rows", [])}  # noqa: E731
+        one, two, three = rows_by(sr1), rows_by(sr2), rows_by(sr3)
+        for abbr in sorted(set(one) & set(two) & set(three))[:8]:
+            try:
+                lap = laps.pick_drivers(abbr).pick_fastest()
+            except Exception:  # noqa: BLE001
+                continue
+            if lap is None or pd.isna(lap.get("LapTime")):
+                continue
+            check(f"{abbr} S1+S2+S3 = lap", round(one[abbr]["seconds"] + two[abbr]["seconds"]
+                                                  + three[abbr]["seconds"], 3),
+                  round(lap["LapTime"].total_seconds(), 3), tol=0.0021)
+
+        # A corner section: named after its corner, inside the lap, and actually
+        # drawn on the map the payload ships.
+        corners = sr2["catalogue"]["corners"]
+        if corners:
+            label = corners[0]["label"]
+            cs = client.get(f"/api/v2/sectionranking?{base}&from={label}").get_json()
+            if "error" not in cs:
+                section, reference = cs["section"], cs["reference"]
+                check("corner section title", section["title"], f"Sección T{label}")
+                check("corner section inside the lap",
+                      0 <= section["start"] < section["end"] <= reference["lapDistance"] + 1, True)
+                on_map = [d for d in (cs.get("map") or {}).get("distance", [])
+                          if section["start"] <= d <= section["end"]]
+                check("corner section is on the map", len(on_map) > 0, True)
+        print(f"  section ranking    {len(sr2['rows'])} drivers; sector sections match the timing feed")
+
 
 def _parse_time(text):
     if not text:

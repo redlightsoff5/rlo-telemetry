@@ -1015,3 +1015,16 @@ table.data td.pos { color: var(--text-3); text-align: left; width: 2.4em; }
 .plan-issue.is-blocked { border-color: var(--border-strong); }
 .plan-issue.is-warn { border-style: dashed; }
 .stint-row.is-invalid { border-color: rgba(226, 84, 74, 0.55); }
+
+/* ---------- Ranking por sección ------------------------------------------ */
+/* The chart carries the answer; the table under it is the same ranking to be
+   read line by line, and the list below that says who is missing and why. */
+.section-ranking-table { margin-top: var(--s-3); }
+.section-ranking-table td.within-resolution { color: var(--text-3); }
+.section-status:empty { display: none; }
+.section-status { margin-bottom: var(--s-3); }
+.section-excluded { margin-top: var(--s-3); font-size: var(--fs-xs); color: var(--text-3); }
+.section-excluded b { color: var(--text-2); font-weight: 600; }
+.section-excluded ul { margin: var(--s-1) 0 0; padding-left: var(--s-4); }
+.section-excluded li + li { margin-top: 2px; }
+.section-excluded .abbr { font-family: var(--font-mono); font-weight: 700; color: var(--text-2); }

@@ -194,6 +194,11 @@ export const api = {
     get(`/api/v2/energyrace?${base}${drivers ? `&drivers=${encodeURIComponent(drivers)}` : ""}${laps ? `&laps=${laps}` : ""}`),
   dominance: (base, drivers, threshold) =>
     get(`/api/v2/dominance?${base}&drivers=${encodeURIComponent(drivers)}${threshold != null ? `&threshold=${threshold}` : ""}`),
+  /* One lap per driver through one section. `section` is the query the section
+     model builds (sector / from-to / start-end-domain); memoised per section, so
+     going back to one already seen is instant. */
+  sectionRanking: (base, section = {}, rule = "fastest") =>
+    get(`/api/v2/sectionranking?${base}&${qs({ rule, ...section })}`),
 
   // Session extras that already existed and stay in service
   results: (base) => get(`/api/session?${base}`),

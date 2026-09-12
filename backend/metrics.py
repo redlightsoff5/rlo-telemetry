@@ -1221,6 +1221,75 @@ def segment_transit_times(ch: dict, segments: list) -> list:
     return out
 
 
+def section_reading(ch: dict, start: float, end: float) -> dict | None:
+    """One arbitrary section read off one trace, on the trace's OWN axis.
+
+    The time is the reading ``segment_transit_times`` takes — the elapsed clock
+    interpolated at both bounds, through that very function — so a section and a
+    time-gain segment over the same metres cannot disagree. The speeds follow the
+    corner table: entry and exit AT the bounds, the minimum anywhere between.
+
+    ``boundaryGapM`` is the widest sampling interval that brackets either bound.
+    Only the samples either side of a bound enter the time — everything in
+    between telescopes away — so a hole INSIDE a section does not move its time,
+    while a hole AT a bound does.
+
+    ``boundaryErrorS`` says by how much, from the samples themselves. Time is
+    linear-interpolated against distance, and the error of a linear
+    interpolation over an interval h is at most h²·|t''|/8, where t'' = -a/v³
+    (dt/dd is 1/v; differentiate again). A 15 m interval on a straight costs
+    nothing; 60 m across a braking zone at 60 m/s costs a tenth of a second.
+    It is reported so the caller can refuse a reading, never silently used.
+
+    None when the trace does not cover the section.
+    """
+    dist = ch.get("dist")
+    if dist is None or len(dist) < 2 or not float(end) > float(start):
+        return None
+    transit = segment_transit_times(ch, [{"start": float(start), "end": float(end)}])[0]
+    if transit is None:
+        return None
+    inside = (dist > start) & (dist < end)
+    elapsed = ch.get("t")
+    speed = ch.get("speed")
+
+    def bracket(target):
+        """(interval length, interpolation error bound) around one bound."""
+        j = int(np.searchsorted(dist, target, side="right"))
+        if not 0 < j < len(dist):
+            return None, None
+        h = float(dist[j] - dist[j - 1])
+        if speed is None or elapsed is None:
+            return h, None
+        v0, v1 = float(speed[j - 1]) / 3.6, float(speed[j]) / 3.6
+        dt = float(elapsed[j] - elapsed[j - 1])
+        v = (v0 + v1) / 2.0
+        if not (np.isfinite(v) and v > 1.0 and np.isfinite(dt) and dt > 0):
+            return h, None
+        accel = (v1 - v0) / dt
+        return h, h * h * abs(accel) / (8.0 * v ** 3)
+
+    brackets = [bracket(float(start)), bracket(float(end))]
+    gaps = [g for g, _ in brackets if g is not None]
+    errors = [e for _, e in brackets if e is not None]
+    entry = exit_ = minimum = None
+    if speed is not None:
+        entry = _interp_at(dist, speed, float(start))
+        exit_ = _interp_at(dist, speed, float(end))
+        values = [v for v in (entry, exit_) if v is not None and np.isfinite(v)]
+        values += [float(v) for v in np.asarray(speed)[inside] if np.isfinite(v)]
+        minimum = min(values) if values else None
+    return {
+        "seconds": float(transit),
+        "samples": int(np.count_nonzero(inside)),
+        "boundaryGapM": max(gaps) if gaps else None,
+        "boundaryErrorS": max(errors) if errors else None,
+        "entrySpeed": entry,
+        "minSpeed": minimum,
+        "exitSpeed": exit_,
+    }
+
+
 def time_gain_regions(segments: list, transit_by_series: list, series_ids: list,
                       *, limit: int = 5) -> list:
     """Where the lap was actually won, as non-overlapping regions.
@@ -1621,7 +1690,7 @@ __all__ = [
     "ideal_lap", "detect_stints", "fuel_coefficient", "fuel_correct_stint",
     "full_throttle_share", "resample_by_distance", "adaptive_mini_sector_count", "mini_sector_dominance",
     "CORNER_TABLE", "corner_windows", "lap_segments", "corner_window_metrics",
-    "segment_transit_times", "time_gain_regions",
+    "segment_transit_times", "section_reading", "time_gain_regions",
     "smooth", "derived_accelerations", "peak_sustained_deceleration",
     "SUSTAINED_WINDOW_S",
     "DRIVING_STATE", "LIFT_AND_COAST", "race_context", "TRACK_STATUS_CODES",

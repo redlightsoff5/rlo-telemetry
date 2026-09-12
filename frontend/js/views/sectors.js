@@ -13,12 +13,17 @@ import { api } from "../api.js";
 import { state, exportContext } from "../state.js";
 import { withState, emptyState } from "../ui/states.js";
 import { chartCard } from "../ui/card.js";
-import { tableCard, driverCell } from "../ui/table.js";
+import { tableCard, dataTable, driverCell } from "../ui/table.js";
 import { segmented, legend } from "../ui/controls.js";
 import { createChart } from "../charts/engine.js";
 import { spreadSpec } from "../charts/spread.js";
 import { rankingSpec } from "../charts/ranking.js";
 import { scatterSpec } from "../charts/scatter.js";
+import { sectionBarsSpec } from "../charts/sectionBars.js";
+import {
+  FALLBACK_RESOLUTION_S, choiceFromSection, cornerTargets, csvRows,
+  sectionCaption, sectionChoices, sectionQuery, sectionTitle,
+} from "../sectionRanking.js";
 import { tipHtml, compoundPill, spreadLegend } from "./pace.js";
 import {
   DASH, lapTime, delta, num, pct, isNum, readable,
@@ -45,6 +50,11 @@ function build(data, speed, trackChart) {
     el("div.rule")));
 
   root.append(sectorMatrixCard(data));
+  // Needs one lap of telemetry per driver, which is the slow part of a cold
+  // session, so it loads into its own slot instead of holding up the view.
+  const sectionSlot = el("div");
+  root.append(sectionSlot);
+  loadSectionRanking(sectionSlot, trackChart);
   root.append(sectorDistributionCard(data, trackChart).node);
   root.append(timingTableCard(data));
 
@@ -179,6 +189,248 @@ function sectorCell(row, index, maxDelta, mode) {
     }),
     el("span.txt", { class: isBest ? "best" : "" },
       mode === "delta" ? (isBest ? "0.000" : delta(d)) : num(value, 3)));
+}
+
+/* ========================================================================== */
+/* Ranking por sección — who is quickest through one piece of the circuit      */
+/* ========================================================================== */
+const RULE_OPTIONS = [
+  { value: "fastest", label: "Vuelta rápida", title: "La vuelta rápida válida de cada piloto" },
+  { value: "representative", label: "Representativa",
+    title: "La mejor vuelta que pasa el filtro canónico de vueltas limpias" },
+];
+
+const ALIGNMENT_TEXT = {
+  reference: "vuelta de referencia",
+  anchored: "anclada en las líneas de sector",
+  fraction: "como fracción de vuelta (sin anclaje)",
+};
+
+/**
+ * One section, the whole field, one lap each. Every number comes from
+ * /api/v2/sectionranking; this card chooses the question and draws the answer.
+ */
+async function loadSectionRanking(slot, trackChart) {
+  const ui = { rule: "fastest", choice: null, payload: null };
+  let token = 0;
+  let chart = null;
+
+  /* A stretch handed over from the telemetry range bar wins over the default,
+     once — but only for the session it was drawn on. */
+  const handoff = state.sectionRange;
+  if (handoff) {
+    state.sectionRange = null;
+    const same = handoff.session
+      && handoff.session.year === state.year && handoff.session.round === state.round
+      && handoff.session.session === state.session;
+    if (same) ui.choice = { kind: "range", start: handoff.start, end: handoff.end, domain: handoff.domain };
+  }
+
+  const card = chartCard({
+    id: "section-ranking",
+    title: "Ranking por sección",
+    filename: "ranking-seccion",
+    context: () => exportContext(),
+    methodology: {
+      source: "Telemetría FastF1 de una vuelta por piloto.",
+      calculation: "Se carga con los datos de la sección elegida.",
+    },
+    csv: () => (ui.payload ? csvRows(ui.payload) : []),
+  });
+  const status = el("div.section-status");
+  const box = el("div.chart");
+  const tableSlot = el("div.section-ranking-table");
+  const excludedSlot = el("div");
+  card.setBody(el("div.skeleton", { style: { height: "360px" } }));
+  mount(slot, card.node);
+  await load({ scroll: !!ui.choice });
+
+  async function load({ scroll = false } = {}) {
+    const mine = ++token;
+    if (ui.payload) card.setMeta([...(card.meta || []).filter((m) => m !== "cargando…"), "cargando…"]);
+    let payload;
+    try {
+      payload = await api.sectionRanking(state.base, sectionQuery(ui.choice) || {}, ui.rule);
+    } catch (error) {
+      if (mine !== token) return;
+      // A refused section (a range shorter than its own boundary error, say)
+      // keeps the controls, so the reader can pick another one.
+      if (ui.payload) {
+        mount(status, emptyState("Esa sección no se puede medir", error.message));
+        card.setMeta((card.meta || []).filter((m) => m !== "cargando…"));
+      } else {
+        card.setBody(emptyState("Ranking por sección no disponible", error.message));
+      }
+      return;
+    }
+    if (mine !== token) return;
+    ui.payload = payload;
+    ui.choice = choiceFromSection(payload.section);
+    mount(status);
+    render();
+    if (scroll) slot.scrollIntoView({ block: "start" });
+  }
+
+  function render() {
+    const data = ui.payload;
+    const section = data.section;
+    const title = sectionTitle(section);
+    const resolution = Number.isFinite(data.resolution) ? data.resolution : FALLBACK_RESOLUTION_S;
+    card.setTitle(`Ranking por sección · ${title}`);
+    // The image carries the section's own name, the way the brief writes it.
+    card.opts.exportTitle = title.toUpperCase();
+    card.opts.methodology = data.methodology;
+    card.setControls([
+      ...sectionPicker(data, ui.choice, (next) => { ui.choice = next; load(); }),
+      segmented({
+        label: "Vuelta", options: RULE_OPTIONS, value: ui.rule,
+        onChange: (value) => { ui.rule = value; load(); },
+      }),
+    ]);
+    card.setMeta([
+      `${data.counts.ranked} de ${data.counts.drivers} pilotos`,
+      sectionCaption(section),
+      section.timeSource === "timing" ? "tiempo oficial de sector" : "tiempo de telemetría",
+      `resolución ±${resolution.toFixed(1)} s`,
+    ]);
+    const anchored = data.alignment?.anchored ?? 0;
+    const others = (data.rows || []).filter((row) => row.alignment !== "reference").length;
+    card.setNote(`Referencia: ${data.reference.driver} V${data.reference.lap} (${data.reference.lapTime}); `
+      + `sus metros definen la sección. ${anchored} de ${others} vueltas ancladas en las líneas de sector. `
+      + `Una diferencia menor que ±${resolution.toFixed(1)} s no distingue a dos pilotos con telemetría pública.`);
+
+    if (!chart) {
+      card.setBody(status, box, tableSlot, excludedSlot);
+      chart = trackChart(createChart(box, spec()));
+      card.setChart(chart, spec);
+    } else {
+      chart.update(spec());
+    }
+    mount(tableSlot, rankingTable(data));
+    mount(excludedSlot, excludedList(data));
+  }
+
+  function spec() {
+    const data = ui.payload;
+    const resolution = Number.isFinite(data.resolution) ? data.resolution : FALLBACK_RESOLUTION_S;
+    const ruleShort = ui.rule === "fastest" ? "vuelta rápida" : "vuelta representativa";
+    return sectionBarsSpec({
+      rows: (data.rows || []).map((row) => ({
+        id: row.driver, label: row.driver, color: row.color, styleIndex: row.styleIndex,
+        value: row.seconds, delta: row.delta, withinResolution: row.withinResolution, payload: row,
+      })),
+      section: data.section,
+      map: data.map,
+      corners: data.corners,
+      resolution,
+      title: sectionTitle(data.section),
+      caption: `${sectionCaption(data.section)} · ${ruleShort}`,
+      bandNote: `Banda gris: resolución ±${resolution.toFixed(1)} s. Dentro, indistinguible de P1.`,
+      format: (value) => value.toFixed(3),
+      tooltip: (row) => {
+        const r = row.payload;
+        const speed = (v) => (isNum(v) ? String(Math.round(v)) : DASH);
+        return tipHtml(`${r.name || r.driver}`, r.color, [
+          ["Posición", `P${r.rank}`],
+          ["Tiempo en la sección", `${r.seconds.toFixed(3)} s`],
+          ["Δ al más rápido", r.rank === 1 ? DASH
+            : `+${r.delta.toFixed(3)} s${r.withinResolution ? " · ≈ P1" : ""}`],
+          ["Entrada / mín. / salida", `${speed(r.entrySpeed)} / ${speed(r.minSpeed)} / ${speed(r.exitSpeed)} km/h`],
+          ["Vuelta", `V${r.lap ?? DASH} · ${r.lapTime || DASH}`],
+        ], [r.team, ALIGNMENT_TEXT[r.alignment]].filter(Boolean).join(" · "));
+      },
+    });
+  }
+}
+
+/* Section and, for corners, how far it runs. The "hasta" list starts at the
+   chosen corner, so a backwards pair cannot be built in the first place. */
+function sectionPicker(data, choice, onPick) {
+  const { sectors, corners, named } = sectionChoices(data.catalogue);
+  const current = choice || {};
+  const main = el("select", { "aria-label": "Sección" });
+  const group = (label, items) => (items.length
+    ? main.append(el("optgroup", { label }, items.map((o) => el("option", { value: o.value }, o.label))))
+    : null);
+  if (current.kind === "range") {
+    group("Telemetría", [{
+      value: "range",
+      label: `${Math.round(data.section.start)}–${Math.round(data.section.end)} m · rango de Telemetría`,
+    }]);
+  }
+  group("Sectores oficiales", sectors);
+  group("Curvas", corners);
+  group("Con nombre", named);
+  main.value = current.kind === "sector" ? `sector:${current.number}`
+    : current.kind === "corners" ? String(current.from)
+      : current.kind === "named" ? `named:${current.id}` : "range";
+
+  const to = el("select", { "aria-label": "Hasta la curva" });
+  const toGroup = el("div.control-group", el("span.micro", {}, "hasta"), to);
+  const isCorner = (value) => corners.some((o) => o.value === value);
+  const fillTo = () => {
+    const keep = current.kind === "corners" && String(current.from) === main.value
+      ? String(current.to) : main.value;
+    mount(to, cornerTargets(corners, main.value).map((o) => el("option", { value: o.value }, o.label)));
+    to.value = keep;
+  };
+  const refresh = () => {
+    toGroup.classList.toggle("hidden", !isCorner(main.value));
+    if (isCorner(main.value)) fillTo();
+  };
+  const pick = () => {
+    const value = main.value;
+    if (value.startsWith("sector:")) onPick({ kind: "sector", number: Number(value.slice(7)) });
+    else if (value.startsWith("named:")) onPick({ kind: "named", id: value.slice(6) });
+    else if (value === "range") onPick(current);
+    else onPick({ kind: "corners", from: value, to: to.value || value });
+  };
+  main.addEventListener("change", () => { refresh(); pick(); });
+  to.addEventListener("change", pick);
+  refresh();
+  return [el("div.control-group", el("span.micro", {}, "Sección"), main), toGroup];
+}
+
+function rankingTable(data) {
+  const speed = (v) => (isNum(v) ? String(Math.round(v)) : el("td.none", {}, DASH));
+  return dataTable({
+    head: [
+      { label: "Pos.", align: "right", sticky: false },
+      { label: "Piloto", sticky: true, align: "left" },
+      { label: "Sección (s)", title: "Tiempo en la sección" },
+      { label: "Δ (s)", title: "Diferencia con el más rápido. ≈ = dentro de la resolución de la medida" },
+      { label: "Entrada", title: "km/h en el primer metro de la sección" },
+      { label: "Mín.", title: "km/h, la más baja dentro de la sección" },
+      { label: "Salida", title: "km/h en el último metro de la sección" },
+      { label: "Vuelta" },
+    ],
+    rows: (data.rows || []).map((row) => [
+      el("td", {}, `P${row.rank}`),
+      driverCell(row.driver, { color: row.color, team: row.team }),
+      el("td", { class: row.rank === 1 ? "best" : "" }, row.seconds.toFixed(3)),
+      row.rank === 1
+        ? el("td.none", {}, DASH)
+        : el("td", {
+          class: row.withinResolution ? "within-resolution" : "",
+          title: row.withinResolution
+            ? "Dentro de la resolución de la medida: no se distingue de P1 con telemetría pública"
+            : "",
+        }, `${row.withinResolution ? "≈ " : ""}+${row.delta.toFixed(3)}`),
+      speed(row.entrySpeed), speed(row.minSpeed), speed(row.exitSpeed),
+      el("td", { title: row.lapTime || "" }, row.lap != null ? `V${row.lap}` : DASH),
+    ]),
+  });
+}
+
+/* Everyone left out, with the reason in words. An absent driver without a
+   reason reads as a driver who was slow. */
+function excludedList(data) {
+  const out = data.excluded || [];
+  if (!out.length) return null;
+  return el("div.section-excluded",
+    el("b", {}, `Fuera del ranking (${out.length})`),
+    el("ul", {}, out.map((item) => el("li", {},
+      el("span.abbr", {}, item.driver), ` — ${item.reason}`))));
 }
 
 /* ========================================================================== */

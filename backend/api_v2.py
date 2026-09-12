@@ -27,8 +27,18 @@ from comparison import (
     ComparisonRequest,
     ComparisonService,
     ComparisonValidationError,
+    LapRef,
+    SessionRef,
+    _driver_details,
+    _resolve_lap,
     canonical_event_key,
     comparison_cache_key,
+)
+from section_ranking import (
+    RULES as SECTION_RULES,
+    car_from_lap,
+    parse_section_request,
+    section_ranking_payload,
 )
 
 from core import (
@@ -1485,6 +1495,89 @@ def dominance():
         return (payload, session), None
 
     return _cached("dominance", build)
+
+
+# --------------------------------------------------------------------------- #
+# 8b. Ranking by section — who is quickest through one piece of the circuit
+# --------------------------------------------------------------------------- #
+@bp.route("/sectionranking")
+def section_ranking():
+    """One lap per driver, the whole field, one section, quickest first.
+
+    Laps are resolved and their telemetry loaded through the SAME cache the
+    dominance map and the comparison use, so a session whose map has been drawn
+    answers this from memory. The arithmetic lives in ``section_ranking``.
+    """
+    def build():
+        rule = (request.args.get("rule") or "fastest").strip().lower()
+        if rule not in SECTION_RULES:
+            return None, api_error(f"Regla de vuelta no válida: {rule!r}.", 400)
+        wanted = parse_section_request(request.args)
+        ctx, err = _prepare(telemetry=True)
+        if err:
+            return None, err
+        session, df = ctx["session"], ctx["df"]
+        key = (ctx["year"], ctx["round"], ctx["code"])
+        event_key = None
+        try:
+            event_key = canonical_event_key(ctx["meta"].get("location") or ctx["meta"].get("event"))
+        except ComparisonValidationError:
+            pass
+
+        cars, excluded = [], []
+        for abbr in sorted(df["Driver"].dropna().astype(str).str.upper().unique()):
+            info = dict(ctx["colors"].get(abbr, {}))
+            lap, tel, reason = _section_lap(session, abbr, rule, key, ctx, event_key)
+            if lap is not None:
+                details = _driver_details(session, abbr, lap)
+                info.update({"name": details.get("name"), "team": details.get("team")})
+            car = car_from_lap(abbr, lap, tel, info=info) if reason is None else None
+            if car is None:
+                excluded.append({
+                    "driver": abbr, "name": info.get("name") or abbr, "team": info.get("team"),
+                    "color": info.get("color"), "styleIndex": info.get("styleIndex", 0),
+                    "lap": clean(lap.get("LapNumber")) if lap is not None else None,
+                    "code": "no_lap" if lap is None else "telemetry_unusable",
+                    "reason": reason or "La telemetría de su vuelta no es utilizable",
+                })
+                continue
+            cars.append(car)
+
+        payload = section_ranking_payload(cars, excluded, _corners(session), wanted,
+                                          rule=rule, event_key=event_key)
+        return ({**ctx["meta"], **payload}, session), None
+
+    return _cached("sectionranking", build)
+
+
+def _section_lap(session, abbr, rule, key, ctx, event_key):
+    """``(lap, telemetry, reason)`` for one driver under one rule.
+
+    The lap is chosen by the app's own rules — ``pick_fastest`` for the fastest,
+    the canonical LapRef resolver for the representative one — and the trace
+    comes from the shared telemetry cache. ``reason`` is set, in the reader's
+    language, whenever there is nothing to rank.
+    """
+    driver_laps = session.laps.pick_drivers(abbr)
+    if driver_laps is None or driver_laps.empty:
+        return None, None, "Sin vueltas en esta sesión"
+    lap_no = None
+    if rule == "representative":
+        ref = LapRef(SessionRef(ctx["year"], event_key or "session", ctx["round"], ctx["code"]),
+                     abbr, None, "representative")
+        try:
+            lap_no = int(_resolve_lap(session, ref).get("LapNumber"))
+        except (ComparisonValidationError, TypeError, ValueError):
+            return None, None, "Sin vuelta representativa: ninguna pasa el filtro de vueltas limpias"
+    try:
+        lap, tel = _lap_telemetry(session, abbr, lap_no, key)
+    except ComparisonValidationError:
+        return None, None, "Su vuelta no existe en esta sesión"
+    if lap is None:
+        timed = "LapTime" in driver_laps and driver_laps["LapTime"].notna().any()
+        return (None, None, "Sin vuelta válida con telemetría utilizable" if timed
+                else "Sin vuelta cronometrada en esta sesión")
+    return lap, tel, None
 
 
 def _mini_sector_count(lap_distance: float) -> int:

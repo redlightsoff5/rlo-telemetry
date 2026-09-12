@@ -66,7 +66,7 @@ function setCursor(sync, index) {
   for (const listener of sync.listeners) listener(index);
 }
 
-export function telemetryWorkspace(data, dominance, lift, sel, trackChart, { sync }) {
+export function telemetryWorkspace(data, dominance, lift, sel, trackChart, { sync, onRankRange }) {
   const savedMapMode = storedValue(MAP_MODE_STORAGE);
   const savedMapSubject = storedValue(MAP_SUBJECT_STORAGE);
   const channels = readChannels();
@@ -208,6 +208,18 @@ export function telemetryWorkspace(data, dominance, lift, sel, trackChart, { syn
     "aria-label": "Restablecer zoom a la vuelta completa",
     onclick: () => setRange(fullRange(lapDistance)),
   }, "⟲");
+  /* The window on screen is a section of the circuit, and "who is quickest
+     here" is a question about the whole field rather than about the laps
+     selected in this workspace. So it is handed to the ranking in Sectores
+     rather than answered here with the two or three cars that happen to be
+     loaded. Only the metres travel; nothing about this comparison changes. */
+  const rankRangeButton = el("button.tool-btn", {
+    type: "button", title: "Ver quién es el más rápido en este tramo",
+    onclick: () => {
+      const [start, end] = currentRange();
+      onRankRange?.({ start, end, domain: lapDistance });
+    },
+  }, "Ranking del tramo");
 
   const tracesBox = el("div.chart");
   const focusBar = el("div.focus-legend");
@@ -714,6 +726,7 @@ export function telemetryWorkspace(data, dominance, lift, sel, trackChart, { syn
       button("−", "Alejar el rango visible", () => zoomBy(ZOOM_STEP)),
       button("+", "Acercar el rango visible", () => zoomBy(1 / ZOOM_STEP)),
       resetRangeButton,
+      rankRangeButton,
       rangeLabelNode);
   }
 
@@ -721,6 +734,8 @@ export function telemetryWorkspace(data, dominance, lift, sel, trackChart, { syn
     const range = currentRange();
     const full = atFullRange();
     resetRangeButton.classList.toggle("hidden", full);
+    // A whole lap is not a section; there is nothing to rank but the lap.
+    rankRangeButton.classList.toggle("hidden", full || !onRankRange);
     const corners = cornersInRange(data.corners, range, lapDistance);
     mount(rangeLabelNode,
       el("span.range-span", {}, full ? "vuelta completa" : rangeLabel(range, lapDistance)),

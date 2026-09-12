@@ -32,6 +32,10 @@ export const state = {
   // and dynamics are tabs of that workspace, not sections of their own, so
   // "open in Frenada" is a telemetry navigation with a tab attached.
   telemetryTab: null,
+  // A distance window handed from the telemetry range bar to the section
+  // ranking: {start, end, domain, session}. Consumed once by Sectores, like
+  // energyLapRef, so it answers "rank THIS stretch" and then gets out of the way.
+  sectionRange: null,
 };
 
 export const SESSION_LABELS = {

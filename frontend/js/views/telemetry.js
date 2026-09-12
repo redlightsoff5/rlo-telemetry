@@ -54,11 +54,22 @@ const LAP_MODES = [
   { value: "manual", label: "Manual" },
 ];
 
-export async function renderTelemetry(target, { trackChart }) {
+export async function renderTelemetry(target, { trackChart, navigate }) {
   return withState(target, async () => {
     const catalogue = await api.lapsCatalogue(state.base);
     return buildTelemetryController({
       catalogue, trackChart, workspace, lapExplorerCard, sync,
+      // The visible window, handed to the section ranking in Sectores. It
+      // carries the session it was drawn on, so it can only be applied there.
+      onRankRange: navigate
+        ? (range) => {
+          state.sectionRange = {
+            ...range,
+            session: { year: state.year, round: state.round, session: state.session },
+          };
+          return navigate("sectors");
+        }
+        : null,
     });
   }, { steps: ["Descargando el catálogo de vueltas", "Preparando el workspace"] });
 }
