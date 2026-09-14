@@ -377,6 +377,63 @@ def validate(client, year: int, rnd: int, code: str):
                       (gs["section"]["start"], gs["section"]["end"]),
                       (corner_list[0]["start"], corner_list[1]["end"]))
 
+        # ---- dominance: who owns the lap, and how much of it nobody does --- #
+        # The map is drawn on the SAME partition, so the three states have to
+        # tile it exactly: won + tied + unmeasured is the lap, to the metre. And
+        # a winner may only be called where the margin cleared the band — the
+        # one thing a coloured map can still get wrong after the maths is right.
+        pair = [s["driver"] for s in sr2["rows"][:2]]
+        dom = client.get(f"/api/v2/segmentdominance?{base}&drivers={','.join(pair)}").get_json()
+        if "error" not in dom:
+            rows = dom["segments"]
+            m = dom["metres"]
+            check("dominance covers the partition",
+                  round(m["won"] + m["tie"] + m["unavailable"], 1), round(m["lap"], 1), tol=0.3)
+            check("dominance uses the canonical partition",
+                  sorted(r["id"] for r in rows),
+                  sorted(s["id"] for s in catalogue["segments"]
+                         if s["type"] in ("corner", "straight")))
+            won_m = 0.0
+            for row in rows:
+                check(f"{row['id']} has one state",
+                      row["status"] in ("resolved", "tie", "unavailable"), True)
+                if row["status"] == "resolved":
+                    won_m += row["length"]
+                    check(f"{row['id']} winner cleared its own band",
+                          row["margin"] >= row["threshold"], True)
+                    check(f"{row['id']} winner is the nominal fastest",
+                          row["winner"], row["nominal"])
+                elif row["status"] == "tie":
+                    # The whole point: a nominal fastest exists and is NOT a winner.
+                    check(f"{row['id']} tie names nobody", row["winner"], None)
+                    check(f"{row['id']} tie is inside its band",
+                          row["threshold"] is None or row["margin"] < row["threshold"], True)
+                if row.get("contested") is not None:
+                    check(f"{row['id']} contestedness is a fraction",
+                          0.0 <= row["contested"] < 1.0, True)
+                    check(f"{row['id']} contestedness matches its count",
+                          row["contested"],
+                          round(row["indistinguishable"] / row["comparable"], 3), tol=0.0011)
+            check("dominance won metres agree with the segments",
+                  round(won_m, 1), round(m["won"], 1), tol=0.3)
+            check("per-driver metres add up to the won metres",
+                  round(sum(item["metres"] for item in dom["summary"]), 1),
+                  round(m["won"], 1), tol=0.3)
+            for item in dom["summary"]:
+                check(f"{item['driver']} corners+tramos = segments",
+                      item["corners"] + item["straights"], item["segments"])
+            # Two and three are offered; one and four are not.
+            check("one driver is refused",
+                  client.get(f"/api/v2/segmentdominance?{base}&drivers={pair[0]}").status_code, 400)
+            four = [s["driver"] for s in sr2["rows"][:4]]
+            if len(four) == 4:
+                check("four drivers are refused",
+                      client.get(f"/api/v2/segmentdominance?{base}"
+                                 f"&drivers={','.join(four)}").status_code, 400)
+            resolved = sum(1 for r in rows if r["status"] == "resolved")
+            print(f"  dominance {'/'.join(pair):<11}{resolved} de {len(rows)} tramos con ganador; "
+                  f"{m['won']:.0f} + {m['tie']:.0f} + {m['unavailable']:.0f} = {m['lap']:.0f} m")
+
         offered = [s for s in catalogue["segments"] if s["rankable"]]
         print(f"  section ranking    {len(sr2['rows'])} drivers; sector sections match the timing feed")
         print(f"  segment catalogue  {len(catalogue['segments'])} segments "

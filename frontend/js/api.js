@@ -199,6 +199,10 @@ export const api = {
      going back to one already seen is instant. */
   sectionRanking: (base, section = {}, rule = "fastest") =>
     get(`/api/v2/sectionranking?${base}&${qs({ rule, ...section })}`),
+  // No drivers means the whole field, which is a different question and a
+  // slower one — the caller asks for it only when that pane is opened.
+  segmentDominance: (base, drivers = []) =>
+    get(`/api/v2/segmentdominance?${base}&${qs({ drivers: drivers.join(",") || undefined })}`),
 
   // Session extras that already existed and stay in service
   results: (base) => get(`/api/session?${base}`),

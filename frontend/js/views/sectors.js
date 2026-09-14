@@ -20,11 +20,16 @@ import { spreadSpec } from "../charts/spread.js";
 import { rankingSpec } from "../charts/ranking.js";
 import { scatterSpec } from "../charts/scatter.js";
 import { sectionBarsSpec } from "../charts/sectionBars.js";
+import { dominanceMapSpec } from "../charts/dominanceMap.js";
 import {
   FALLBACK_RESOLUTION_S, choiceFromSection, cornerChoices, cornerTargets, csvRows,
   highlightReadout, metricsFor, sectionCaption, sectionQuery, sectionTitle,
   segmentTypes, segmentsOfType, typeOfChoice,
 } from "../sectionRanking.js";
+import {
+  FILTERS, WHY_THREE, contestedLabel, csvRows as dominanceCsvRows, driverTotals,
+  filterSegments, methodNote, rankingChoice, tableRow, totals,
+} from "../dominance.js";
 import { tipHtml, compoundPill, spreadLegend } from "./pace.js";
 import {
   DASH, lapTime, delta, num, pct, isNum, readable,
@@ -55,7 +60,7 @@ function build(data, speed, trackChart) {
   // session, so it loads into its own slot instead of holding up the view.
   const sectionSlot = el("div");
   root.append(sectionSlot);
-  loadSectionRanking(sectionSlot, trackChart);
+  loadSegmentTools(sectionSlot, trackChart, data);
   root.append(sectorDistributionCard(data, trackChart).node);
   root.append(timingTableCard(data));
 
@@ -349,6 +354,332 @@ async function loadSectionRanking(slot, trackChart) {
       },
     });
   }
+
+  /* The dominance map opens a segment here, by the SAME id the catalogue
+     published, so the two features cannot end up on different metres. */
+  return {
+    open(choice) {
+      if (!choice) return;
+      ui.choice = choice;
+      load({ scroll: true });
+    },
+  };
+}
+
+/* ==========================================================================
+   Three ways of asking the same question about the same partition. One slot,
+   one at a time, each loaded the first time it is opened — the full field
+   costs a telemetry pass for twenty-two cars and must not be paid for by
+   someone who only wanted the ranking.
+   ========================================================================== */
+function loadSegmentTools(root, trackChart, data) {
+  const panes = { ranking: el("div"), selected: el("div"), field: el("div") };
+  const started = {};
+  let ranking = null;
+
+  /* The grid in pace order, with its colours, straight off the timing table
+     that is already on screen. It seeds the picker and picks the opening pair,
+     so the dominance card never has to ask the server who is in the session —
+     and never has to ask for "everybody" just to find out. */
+  const seed = (data?.timing?.fastestLap || []).map((row) => ({
+    driver: row.driver, color: row.color, team: row.team, styleIndex: row.styleIndex,
+  }));
+
+  const bar = segmented({
+    label: "Vista",
+    options: [
+      { value: "ranking", label: "Ranking de tramo" },
+      { value: "selected", label: "Dominio 2–3 pilotos", title: WHY_THREE },
+      { value: "field", label: "Parrilla completa",
+        title: "Dónde se separa la parrilla y dónde va todo el mundo igual" },
+    ],
+    value: "ranking",
+    onChange: (mode) => show(mode),
+  });
+  root.append(el("div.segment-modes", bar), panes.ranking, panes.selected, panes.field);
+  show("ranking");
+
+  function show(mode) {
+    for (const [key, pane] of Object.entries(panes)) {
+      pane.classList.toggle("hidden", key !== mode);
+    }
+    // A chart that was display:none while the window changed size kept the
+    // width it last saw, so a phone that switched panes got a desktop-sized
+    // map. Nudging the size the charts already listen for re-measures the one
+    // that just appeared, and costs nothing for the ones that did not move.
+    setTimeout(() => window.dispatchEvent(new Event("resize")), 0);
+    if (started[mode]) return;
+    started[mode] = true;
+    if (mode === "ranking") ranking = loadSectionRanking(panes.ranking, trackChart);
+    else loadDominance(panes[mode], trackChart, mode, openRanking, seed);
+  }
+
+  /* A segment on the dominance map and a segment in the ranking are the same
+     id, so opening one from the other cannot land on different metres. */
+  async function openRanking(choice) {
+    if (!choice) return;
+    show("ranking");
+    bar.setValue?.("ranking");
+    if (!ranking) return;
+    const controller = await ranking;
+    controller?.open?.(choice);
+  }
+}
+
+/**
+ * The circuit painted by who owns it (two or three drivers) or by how tied the
+ * field is (everyone). One request draws the whole map.
+ */
+async function loadDominance(slot, trackChart, mode, openRanking, seed = []) {
+  const field = mode === "field";
+  // Two drivers, chosen before the first request: asking with none would ask
+  // the whole grid, which is the other card's question and forty seconds of
+  // telemetry nobody asked for.
+  const ui = {
+    drivers: field ? [] : seed.slice(0, 2).map((item) => item.driver),
+    filter: "all",
+    payload: null,
+  };
+  let token = 0;
+  let chart = null;
+
+  const card = chartCard({
+    id: field ? "field-contested" : "segment-dominance",
+    title: field ? "Parrilla completa · dónde se separa" : "Dominio del circuito",
+    filename: field ? "parrilla-disputa" : "dominio-circuito",
+    context: () => exportContext(),
+    methodology: {
+      source: "Telemetría FastF1 de varias vueltas limpias por piloto.",
+      calculation: "Se carga con los tramos del circuito.",
+    },
+    csv: () => (ui.payload ? dominanceCsvRows(ui.payload, visible()) : []),
+  });
+  const status = el("div.section-status");
+  const box = el("div.chart");
+  const summarySlot = el("div");
+  const tableSlot = el("div.section-ranking-table");
+  const excludedSlot = el("div");
+  card.setBody(el("div.skeleton", { style: { height: "420px" } }));
+  mount(slot, card.node);
+  await load();
+
+  function visible() {
+    return filterSegments(ui.payload?.segments, ui.filter);
+  }
+
+  async function load() {
+    const mine = ++token;
+    if (ui.payload) card.setMeta([...(card.meta || []).filter((m) => m !== "cargando…"), "cargando…"]);
+    let payload;
+    try {
+      payload = await api.segmentDominance(state.base, field ? [] : ui.drivers);
+    } catch (error) {
+      if (mine !== token) return;
+      if (ui.payload) {
+        mount(status, emptyState("No se pudo calcular", error.message));
+        card.setMeta((card.meta || []).filter((m) => m !== "cargando…"));
+      } else {
+        card.setBody(emptyState(field ? "Parrilla completa no disponible"
+          : "Dominio del circuito no disponible", error.message));
+      }
+      return;
+    }
+    if (mine !== token) return;
+    ui.payload = payload;
+    // The server decides who was actually compared; the picker shows that and
+    // not what was asked for. In field mode the summary is only the winners,
+    // so the asked-for list is left alone.
+    if (!field) ui.drivers = (payload.summary || []).map((item) => item.driver);
+    mount(status);
+    render();
+  }
+
+  function render() {
+    const data = ui.payload;
+    const rows = visible();
+    const sums = totals(rows, { lapDistance: data.metres.lap });
+    card.opts.methodology = data.methodology;
+    card.opts.exportTitle = (field ? "PARRILLA COMPLETA" : "DOMINIO DEL CIRCUITO");
+    card.setControls([
+      ...(field ? []
+        : [driverPicker(seed.length ? seed : data.roster, ui.drivers,
+          (next) => { ui.drivers = next; load(); })]),
+      segmented({
+        label: "Tramos", options: FILTERS, value: ui.filter,
+        onChange: (value) => { ui.filter = value; render(); },
+      }),
+    ]);
+    card.setMeta([
+      field ? `${data.counts.drivers} pilotos` : ui.drivers.join(" vs "),
+      `${sums.resolved} de ${sums.segments} tramos con ganador`,
+      `${Math.round(sums.wonMetres)} m de ${Math.round(sums.metres)} adjudicados`,
+      data.trend.applied ? "evolución de pista corregida" : null,
+    ].filter(Boolean));
+    card.setNote(field
+      ? `${methodNote(data)} Con la parrilla completa casi ningún tramo tiene un ganador `
+        + `distinguible, así que el mapa no pinta ganadores: pinta cuánta gente cabe dentro de la `
+        + `incertidumbre del más rápido. Referencia: ${data.reference.driver} `
+        + `V${data.reference.lap} (${data.reference.lapTime}); sus metros definen los tramos.`
+      : `${methodNote(data)} ${WHY_THREE} Un empate técnico no dice que vayan igual de rápido: `
+        + `dice que esta medida no puede distinguirlos.`);
+
+    if (!chart) {
+      card.setBody(status, box, summarySlot, tableSlot, excludedSlot);
+      chart = trackChart(createChart(box, spec()));
+      card.setChart(chart, spec);
+    } else {
+      chart.update(spec());
+    }
+    mount(summarySlot, summaryBlock(data, rows, sums));
+    mount(tableSlot, segmentTable(rows, openRanking));
+    mount(excludedSlot, excludedList(data));
+  }
+
+  function spec() {
+    const data = ui.payload;
+    const rows = visible();
+    const sums = totals(rows, { lapDistance: data.metres.lap });
+    const colors = Object.fromEntries((data.summary || []).map((item) => [item.driver, item.color]));
+    return dominanceMapSpec({
+      segments: rows,
+      mode,
+      colors,
+      map: data.map,
+      legend: field ? [] : driverTotals(rows, data.summary, { lapDistance: sums.metres }),
+      title: field ? "Parrilla completa" : `Dominio · ${ui.drivers.join(" vs ")}`,
+      caption: field
+        ? `${data.counts.drivers} pilotos · ${sums.segments} tramos · `
+          + `${sums.resolved} con ganador distinguible`
+        : `${sums.resolved} de ${sums.segments} tramos adjudicados · `
+          + `${Math.round(sums.tieMetres)} m en empate técnico`,
+      onSelect: (row) => openRanking?.(rankingChoice(row)),
+      tooltip: (row) => {
+        const line = tableRow(row);
+        return tipHtml(row.name, row.status === "resolved"
+          ? (colors[row.winner] || null) : null, [
+          ["Estado", line.statusLabel],
+          ["Más rápido (nominal)", `${line.nominal || DASH} ${line.nominalSeconds} s`],
+          ["Segundo", row.runnerUp ? `${row.runnerUp} ${line.margin} s` : DASH],
+          ["Incertidumbre (1σ)", `${line.uncertainty} s`],
+          field ? ["Indistinguibles de P1", contestedLabel(row)] : null,
+          ["Longitud", `${Math.round(row.length)} m`],
+        ].filter(Boolean), row.reason || "Pulsa para ver el ranking completo del tramo");
+      },
+    });
+  }
+}
+
+/* Two or three, never four: past three the map is mostly grey and the number
+   on the card would be a promise the measurement cannot keep. */
+function driverPicker(roster, chosen, onPick) {
+  const picked = new Set(chosen);
+  const box = el("div.driver-chips");
+  const render = () => {
+    mount(box, roster.map((item) => {
+      const on = picked.has(item.driver);
+      const chip = el("button.chip", {
+        type: "button",
+        class: on ? "chip on" : "chip",
+        style: on ? { borderColor: item.color, color: readable(item.color) } : {},
+        title: on ? "Quitar del mapa" : "Añadir al mapa",
+        "aria-pressed": on ? "true" : "false",
+      }, item.driver);
+      chip.addEventListener("click", () => {
+        if (on) picked.delete(item.driver);
+        else if (picked.size >= 3) return;
+        else picked.add(item.driver);
+        render();
+        if (picked.size >= 2) onPick([...picked]);
+      });
+      return chip;
+    }));
+    box.classList.toggle("at-limit", picked.size >= 3);
+  };
+  render();
+  return el("div.control-group",
+    el("span.micro", { title: WHY_THREE }, "Pilotos"), box);
+}
+
+function summaryBlock(data, rows, sums) {
+  const perDriver = driverTotals(rows, data.summary, { lapDistance: sums.metres });
+  const pill = (label, value, hint) => el("div.dom-stat", { title: hint || "" },
+    el("b", {}, value), el("span", {}, label));
+  const head = el("div.dom-stats",
+    pill("tramos con ganador", String(sums.resolved)),
+    pill("empates técnicos", String(sums.tie)),
+    pill("sin datos", String(sums.unavailable)),
+    pill("adjudicado", `${sums.resolvedShare.toFixed(0)} %`,
+      "Metros con ganador sobre los metros que muestra el filtro"),
+    pill("metros en empate", `${Math.round(sums.tieMetres)} m`));
+  if (data.mode === "field") {
+    return el("div", head, el("p.micro.dom-note", {},
+      `${data.counts.withoutSegments ?? 0} pilotos no ganan ningún tramo de forma distinguible. `
+      + "El mapa colorea cuánta parrilla cabe dentro de la incertidumbre del más rápido, "
+      + "no quién gana."));
+  }
+  return el("div", head, dataTable({
+    head: [
+      { label: "Piloto", sticky: true, align: "left" },
+      { label: "Tramos" }, { label: "Curvas" }, { label: "Tramos rectos" },
+      { label: "Metros" }, { label: "% vuelta" }, { label: "Gana (s)" },
+    ],
+    rows: perDriver.map((item) => [
+      driverCell(item.driver, { color: item.color, team: item.team }),
+      el("td", { class: item.segments ? "best" : "" }, String(item.segments)),
+      String(item.corners), String(item.straights),
+      `${Math.round(item.metres)}`,
+      `${item.share.toFixed(1)} %`,
+      item.gain ? item.gain.toFixed(3) : el("td.none", {}, DASH),
+    ]),
+  }));
+}
+
+function segmentTable(rows, onOpen) {
+  const node = dataTable({
+    head: [
+      { label: "Tramo", sticky: true, align: "left" },
+      { label: "Ganador", title: "Sólo si el margen supera la incertidumbre" },
+      { label: "Más rápido", title: "El número más bajo, que no es lo mismo que un ganador" },
+      { label: "Margen (s)" },
+      { label: "Incert. (s)", title: "1σ de esta comparación en este tramo" },
+      { label: "Estado" },
+    ],
+    rows: rows.map((row) => {
+      const line = tableRow(row);
+      return [
+        el("td", { title: `${Math.round(row.start)}–${Math.round(row.end)} m` }, line.name),
+        line.winner
+          ? el("td", { class: "best" }, line.winner)
+          : el("td.none", {}, DASH),
+        el("td", { title: line.nominal ? `${line.nominalSeconds} s` : "" },
+          line.nominal ? `${line.nominal} ${line.nominalSeconds}` : DASH),
+        line.margin,
+        line.uncertainty,
+        el("td", { class: `dom-${row.status}`, title: line.reason || "" }, line.statusLabel),
+      ];
+    }),
+  });
+  // A row opens THAT segment in the ranking, by the id the catalogue gave it.
+  // A segment the ranking cannot show does not pretend to be clickable.
+  const bodyRows = [...node.querySelectorAll("tbody tr")];
+  rows.forEach((row, index) => {
+    const target = bodyRows[index];
+    const choice = rankingChoice(row);
+    if (!target || !choice) return;
+    target.classList.add("dom-row");
+    target.tabIndex = 0;
+    target.setAttribute("role", "button");
+    target.title = `Ver el ranking completo de ${row.name}`;
+    const go = () => onOpen?.(choice);
+    target.addEventListener("click", go);
+    target.addEventListener("keydown", (event) => {
+      if (event.key === "Enter" || event.key === " ") {
+        event.preventDefault();
+        go();
+      }
+    });
+  });
+  return node;
 }
 
 /* Type first, then the segment. The lists come from the server's catalogue, so

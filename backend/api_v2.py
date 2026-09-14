@@ -37,9 +37,12 @@ from comparison import (
 from section_ranking import (
     RULES as SECTION_RULES,
     car_from_lap,
+    choose_reference,
     parse_section_request,
     section_ranking_payload,
+    segment_catalogue,
 )
+from dominance import DOMINANCE, dominance_payload
 
 from core import (
     COMPOUND_SHORT,
@@ -1578,6 +1581,88 @@ def _section_lap(session, abbr, rule, key, ctx, event_key):
         return (None, None, "Sin vuelta válida con telemetría utilizable" if timed
                 else "Sin vuelta cronometrada en esta sesión")
     return lap, tel, None
+
+
+@bp.route("/segmentdominance")
+def circuit_dominance():
+    """Who owns each piece of the circuit — the whole partition in one call.
+
+    Every driver's laps are loaded once and read for every segment, so a
+    twenty-segment map costs one telemetry pass and not twenty requests. With
+    ``drivers`` it compares those two or three; without it, the whole field,
+    which the evidence says is an ambiguity report rather than a map of winners.
+    """
+    def build():
+        wanted = [d.strip().upper() for d in (request.args.get("drivers") or "").split(",")
+                  if d.strip()]
+        # A driver asked for twice is one driver, and the order the map legend
+        # uses is the order they were asked for.
+        wanted = list(dict.fromkeys(wanted))
+        mode = "selected" if wanted else "field"
+        if wanted and not DOMINANCE["min_drivers"] <= len(wanted) <= DOMINANCE["max_drivers"]:
+            return None, api_error(
+                f"Elige entre {DOMINANCE['min_drivers']} y {DOMINANCE['max_drivers']} pilotos: "
+                f"con más, casi ningún tramo tiene un ganador distinguible.", 400)
+        ctx, err = _prepare(telemetry=True)
+        if err:
+            return None, err
+        session, df, kind = ctx["session"], ctx["df"], ctx["kind"]
+        key = (ctx["year"], ctx["round"], ctx["code"])
+        available = sorted(df["Driver"].dropna().astype(str).str.upper().unique())
+        missing = [d for d in wanted if d not in available]
+        if missing:
+            return None, api_error(
+                f"No están en esta sesión: {', '.join(missing)}.", 404)
+
+        frame = lap_frame(session)
+        kept, exclusions = clean_laps(frame, kind)
+        fleet, excluded = {}, []
+        for abbr in (wanted or available):
+            info = dict(ctx["colors"].get(abbr, {}))
+            group = kept[kept["Driver"].astype(str).str.upper() == abbr]
+            group = group[group["secs"].notna()].nsmallest(DOMINANCE["max_laps"], "secs")
+            cars = []
+            for number in [int(v) for v in group["LapNumber"].tolist()]:
+                try:
+                    lap, tel = _lap_telemetry(session, abbr, number, key)
+                except ComparisonValidationError:
+                    continue
+                if lap is None:
+                    continue
+                if not info.get("name"):
+                    details = _driver_details(session, abbr, lap)
+                    info.update({"name": details.get("name"), "team": details.get("team")})
+                car = car_from_lap(abbr, lap, tel, info=info)
+                if car is not None:
+                    cars.append(car)
+            if cars:
+                fleet[abbr] = {"info": info, "cars": cars}
+            else:
+                excluded.append({
+                    "driver": abbr, "name": info.get("name") or abbr, "team": info.get("team"),
+                    "color": info.get("color"), "styleIndex": info.get("styleIndex", 0),
+                    "code": "no_clean_laps",
+                    "reason": "Sin vueltas limpias con telemetría utilizable en esta sesión",
+                })
+        if len(fleet) < DOMINANCE["min_drivers"]:
+            return None, api_error(
+                "Hacen falta al menos dos pilotos con vueltas limpias utilizables.", 404)
+
+        every = [car for entry in fleet.values() for car in entry["cars"]]
+        corners = _corners(session)
+        catalogue = segment_catalogue(choose_reference(every), corners, None, cars=every)
+        payload = dominance_payload(fleet, catalogue, corners, mode=mode,
+                                    rule="clean", excluded=excluded)
+        # The picker needs every driver in the session with their colour, not
+        # only the ones that were asked for, or it cannot draw the choice it is
+        # offering.
+        roster = [{"driver": abbr, **{k: v for k, v in ctx["colors"].get(abbr, {}).items()
+                                      if k in ("color", "styleIndex")}}
+                  for abbr in available]
+        return ({**ctx["meta"], **payload, "available": available, "roster": roster,
+                 "cleanLapExclusions": exclusions}, session), None
+
+    return _cached("dominance", build)
 
 
 def _mini_sector_count(lap_distance: float) -> int:

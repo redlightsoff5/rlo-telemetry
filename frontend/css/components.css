@@ -1025,6 +1025,31 @@ table.data td.pos { color: var(--text-3); text-align: left; width: 2.4em; }
   font-size: var(--fs-xs); color: var(--text-2); white-space: nowrap;
   padding: 0 var(--s-2);
 }
+/* Dominio del circuito ---------------------------------------------------- */
+/* The three questions share one slot, so the switch between them sits above
+   the card rather than inside it. */
+.segment-modes { margin-bottom: var(--s-3); }
+.driver-chips { display: flex; flex-wrap: wrap; gap: var(--s-1); min-width: 0; }
+.driver-chips .chip { font-family: var(--font-mono); font-weight: 700; }
+/* At three the map stops resolving, so the fourth chip is visibly spent
+   rather than silently ignored. */
+.driver-chips.at-limit .chip[aria-pressed="false"] { opacity: 0.4; cursor: not-allowed; }
+.dom-stats {
+  display: flex; flex-wrap: wrap; gap: var(--s-2) var(--s-4);
+  margin: var(--s-3) 0 var(--s-2);
+}
+.dom-stat { display: flex; flex-direction: column; gap: 2px; }
+.dom-stat b { font-family: var(--font-mono); font-size: var(--fs-md); color: var(--text); }
+.dom-stat span { font-size: var(--fs-xs); color: var(--text-3); }
+.dom-note { color: var(--text-3); margin: var(--s-2) 0 0; }
+/* A tie and an unmeasured piece read differently in the table for the same
+   reason they are drawn differently on the map. */
+.dom-row { cursor: pointer; }
+.dom-row:hover, .dom-row:focus-visible { background: var(--surface-2); outline: none; }
+.dom-row:focus-visible { box-shadow: inset 0 0 0 1px var(--text-3); }
+td.dom-resolved { color: var(--text); }
+td.dom-tie { color: var(--text-3); }
+td.dom-unavailable { color: var(--text-3); font-style: italic; }
 .section-ranking-table { margin-top: var(--s-3); }
 .section-ranking-table td.within-resolution { color: var(--text-3); }
 .section-status:empty { display: none; }
