@@ -30,6 +30,10 @@ import pandas as pd
 from app import app
 from core import load_session
 
+import api_v2
+import section_ranking
+import track_geometry
+
 FAILURES: list[str] = []
 CHECKS = 0
 
@@ -434,8 +438,59 @@ def validate(client, year: int, rnd: int, code: str):
             print(f"  dominance {'/'.join(pair):<11}{resolved} de {len(rows)} tramos con ganador; "
                   f"{m['won']:.0f} + {m['tie']:.0f} + {m['unavailable']:.0f} = {m['lap']:.0f} m")
 
+        # ---- the geometry behind the partition ----------------------------- #
+        # A circuit FastF1 publishes no corner table for used to produce no
+        # partition at all, and a dominance map that answered 200 with zero
+        # segments. The fallback reads the corners off the reference lap. It is
+        # checked BLIND here — the published table is hidden and the derived one
+        # compared back against it — because a fallback nobody measures is a
+        # fallback that quietly puts corners where the circuit has none.
+        geometry = catalogue.get("geometry") or {}
+        check("catalogue says where its geometry came from", geometry.get("source"), "official")
+        blind_corners, derived_rows, matched = [], [], 0
+        try:
+            best = laps.pick_fastest()
+            ref_lap, ref_tel = api_v2._lap_telemetry(session, str(best["Driver"]),
+                                                     int(best["LapNumber"]), (year, rnd, code))
+            reference_car = section_ranking.car_from_lap(str(best["Driver"]), ref_lap, ref_tel)
+        except Exception:  # noqa: BLE001
+            reference_car = None
+        if reference_car is not None:
+            blind_corners = track_geometry.derived_corners(reference_car)
+            blind = section_ranking.segment_catalogue(reference_car, blind_corners, None,
+                                                      cars=[reference_car])
+            derived_rows = [s for s in blind["segments"] if s["type"] == "corner"]
+            check("geometry can be derived without the corner table", len(derived_rows) > 0, True)
+            check("derived geometry is labelled as derived", blind["geometry"]["source"], "derived")
+            official_d = sorted(float(c["distance"]) for c in catalogue["corners"]
+                                if c.get("distance") is not None)
+            derived_d = [float(c["distance"]) for c in blind_corners]
+            for distance in official_d:
+                if derived_d and min(abs(distance - d) for d in derived_d) <= 120.0:
+                    matched += 1
+            check("derived geometry recovers most published corners",
+                  matched >= 0.6 * max(1, len(official_d)), True)
+            for row in derived_rows:
+                check(f"{row['id']} claims no official corner number",
+                      row["name"].startswith("Curva derivada ") and row["label"].startswith("D"),
+                      True)
+                check(f"{row['id']} says derived_geometry",
+                      "derived_geometry" in row["provenance"], True)
+            blind_pieces = sorted([s for s in blind["segments"]
+                                   if s["type"] in ("corner", "straight")],
+                                  key=lambda s: s["start"])
+            blind_worst = max((abs(b["start"] - a["end"])
+                               for a, b in zip(blind_pieces, blind_pieces[1:])), default=0.0)
+            check("derived partition has no gaps or overlaps", blind_worst < 0.05, True)
+            check("derived partition covers the lap",
+                  round(sum(p["length"] for p in blind_pieces), 1),
+                  round(lap_metres, 1), tol=0.4)
+
         offered = [s for s in catalogue["segments"] if s["rankable"]]
         print(f"  section ranking    {len(sr2['rows'])} drivers; sector sections match the timing feed")
+        if derived_rows:
+            print(f"  geometría derivada {len(blind_corners)} curvas deducidas de la traza frente "
+                  f"a {len(catalogue['corners'])} publicadas; {matched} recuperadas en 120 m")
         print(f"  segment catalogue  {len(catalogue['segments'])} segments "
               f"({len(offered)} rankable) in {len(catalogue['types'])} types; "
               f"curvas + tramos cubren {sum(p['length'] for p in pieces):.0f} "

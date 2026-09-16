@@ -68,7 +68,7 @@ def stadium_xy(dist, lap_distance=4000.0, radius=400.0):
 
 def trace(*, lap_distance=4000.0, samples=801, kmh=216.0, start=0.0, speed_at=None,
           drop=None, sector_fractions=(0.35, 0.70), lap_start=100.0, sectors_sum_off=0.0,
-          shape="ellipse"):
+          shape="ellipse", shape_radius=400.0):
     """A lap and its telemetry, with every landmark placed on purpose.
 
     ``speed_at(d)`` overrides the constant speed; ``drop`` removes samples in
@@ -83,7 +83,7 @@ def trace(*, lap_distance=4000.0, samples=801, kmh=216.0, start=0.0, speed_at=No
     if drop is not None:
         keep &= ~((dist > drop[0]) & (dist < drop[1]))
     if shape == "stadium":
-        xy = stadium_xy(dist, lap_distance)
+        xy = stadium_xy(dist, lap_distance, radius=shape_radius)
         px, py = xy[:, 0], xy[:, 1]
     else:
         angle = (dist - start) / (lap_distance - start) * 2 * np.pi

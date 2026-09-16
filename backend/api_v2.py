@@ -38,6 +38,7 @@ from section_ranking import (
     RULES as SECTION_RULES,
     car_from_lap,
     choose_reference,
+    effective_corners,
     parse_section_request,
     section_ranking_payload,
     segment_catalogue,
@@ -1608,6 +1609,19 @@ def circuit_dominance():
             return None, err
         session, df, kind = ctx["session"], ctx["df"], ctx["kind"]
         key = (ctx["year"], ctx["round"], ctx["code"])
+        # The driver map needs the published corner table (see dominance.py for
+        # why a derived one is refused). Checked before a single lap of
+        # telemetry is loaded, so the refusal costs nothing.
+        if mode == "selected" and not _corners(session):
+            return None, (jsonify({
+                "error": "Este circuito no publica tabla de curvas y la segmentación deducida de la "
+                         "vuelta no basta para adjudicar el circuito a un piloto: en pruebas a "
+                         "ciegas, quién domina cambia en 2 a 4 de cada 16 sesiones y no hay forma "
+                         "de saber de antemano en cuáles. El ranking por tramo y la vista de "
+                         "parrilla completa sí están disponibles.",
+                "code": "derived_geometry_low_confidence",
+                "details": {"geometry": {"source": "derived", "status": "derived_low_confidence"}},
+            }), 422)
         available = sorted(df["Driver"].dropna().astype(str).str.upper().unique())
         missing = [d for d in wanted if d not in available]
         if missing:
@@ -1649,8 +1663,11 @@ def circuit_dominance():
                 "Hacen falta al menos dos pilotos con vueltas limpias utilizables.", 404)
 
         every = [car for entry in fleet.values() for car in entry["cars"]]
-        corners = _corners(session)
-        catalogue = segment_catalogue(choose_reference(every), corners, None, cars=every)
+        reference = choose_reference(every)
+        # No published corner table for this circuit means reading the corners
+        # off the reference lap rather than having no map at all.
+        corners = effective_corners(reference, _corners(session))
+        catalogue = segment_catalogue(reference, corners, None, cars=every)
         payload = dominance_payload(fleet, catalogue, corners, mode=mode,
                                     rule="clean", excluded=excluded)
         # The picker needs every driver in the session with their colour, not

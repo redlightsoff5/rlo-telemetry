@@ -252,6 +252,8 @@ export function csvRows(payload, segments) {
     vuelta_m: payload?.metres?.lap ?? "",
     sigmas: payload?.sigmas ?? "",
     tendencia_quitada: payload?.trend?.applied ? "si" : "no",
+    geometria: payload?.segmentGeometry?.source === "derived"
+      ? "derived_geometry" : (payload?.segmentGeometry?.source || ""),
   };
   return list.map((row) => ({
     ...common,
@@ -277,6 +279,19 @@ export function csvRows(payload, segments) {
     vueltas_p1: row.laps ?? "",
     motivo: row.reason || "",
   }));
+}
+
+/** Where the corners on this map came from, when they are not the circuit's
+    own. A derived partition is usable — it is measured off the reference lap —
+    but it is not the published one and the page has to say so. */
+export function geometryNotice(payload) {
+  const geometry = payload?.segmentGeometry;
+  if (!geometry || geometry.source !== "derived") return null;
+  return `Geometría derivada · confianza baja. Este circuito no publica tabla de curvas, así `
+    + `que las ${geometry.corners} curvas están deducidas de la curvatura de la vuelta de `
+    + "referencia. Se llaman «curva derivada N» y no llevan número oficial: son los giros de "
+    + "esta vuelta, no las curvas del trazado, y sus límites no coinciden con los de una tabla "
+    + "oficial. Por eso el dominio por pilotos no se ofrece aquí.";
 }
 
 /** The one-line explanation of why the comparison stops at three. */

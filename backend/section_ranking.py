@@ -78,6 +78,7 @@ import pandas as pd
 from comparison import ComparisonValidationError, _sector_bounds
 from core import num, secs_to_str, td_to_seconds
 from metrics import CORNER_TABLE, corner_windows, lap_segments, section_reading
+from track_geometry import corner_source, derived_corners, geometry_status
 
 SECTION_RANKING = {
     # The gap below which two drivers are not told apart. See the module note.
@@ -382,6 +383,30 @@ def _segment(**kw) -> dict:
     return entry
 
 
+def effective_corners(reference: dict, corners: list | None) -> list:
+    """The published corner table, or the corners this lap's own path reveals.
+
+    FastF1 has no corner metadata for every circuit it has timing for, and
+    without corners there is no partition, no dominance map and — before this —
+    a page reporting "0 of 0 segments" as though that were an answer. When the
+    table is missing the geometry is read off the reference trace instead, and
+    everything downstream is told which of the two it got.
+    """
+    return list(corners) if corners else derived_corners(reference)
+
+
+def _corner_name(label: str, derived: bool) -> tuple:
+    """``(name, label, id)`` for a corner, official or found in the trace.
+
+    A corner derived from curvature is the Nth bend of THIS lap, not corner N of
+    this circuit. It is never given a T-number, because a T-number is a claim
+    about the circuit and this is a reading of one lap.
+    """
+    if derived:
+        return f"Curva derivada {label}", f"D{label}", f"corner:d{label}"
+    return f"Curva T{label}", f"T{label}", f"corner:{label}"
+
+
 def segment_catalogue(reference: dict, corners: list, event_key: str | None = None,
                       *, cars: list | None = None) -> dict:
     """Every predefined segment of this circuit, on the reference lap's metres.
@@ -396,6 +421,8 @@ def segment_catalogue(reference: dict, corners: list, event_key: str | None = No
     second chance to disagree with the first.
     """
     lap_distance = float(reference["lapDistance"])
+    source = corner_source(corners)
+    derived = source == "derived"
     windows = corner_windows(corners or [], lap_distance)
     pieces = lap_segments(windows, lap_distance)
     segments = []
@@ -429,19 +456,27 @@ def segment_catalogue(reference: dict, corners: list, event_key: str | None = No
         start, end = float(piece["start"]), float(piece["end"])
         if window is not None:
             label = str(window["label"])
+            name, short, segment_id = _corner_name(label, derived)
             segments.append(_segment(
-                id=f"corner:{label}", type="corner", name=f"Curva T{label}", label=f"T{label}",
+                id=segment_id, type="corner", name=name, label=short,
                 corner=label, number=window["number"], apex=window["distance"],
+                derived=derived or None, geometry=source,
                 start=start, end=end, lap_distance=lap_distance,
-                provenance="ventana de curva de la geometría publicada del circuito: la misma que usan "
-                           "la tabla de curvas y el reparto del tiempo por vuelta, cortada a mitad de "
-                           "camino con las curvas vecinas para que ninguna cuente metros de otra",
+                provenance=("curvatura de la traza de posición de la vuelta de referencia "
+                            "(derived_geometry): este circuito no publica tabla de curvas, así que "
+                            "la curva es un tramo sostenido de giro encontrado en la propia vuelta, "
+                            "no la curva N del trazado"
+                            if derived else
+                            "ventana de curva de la geometría publicada del circuito: la misma que usan "
+                            "la tabla de curvas y el reparto del tiempo por vuelta, cortada a mitad de "
+                            "camino con las curvas vecinas para que ninguna cuente metros de otra"),
             ))
             continue
         before = next((str(w["label"]) for w, _ in reversed(paired[:index]) if w is not None), None)
         after = next((str(w["label"]) for w, _ in paired[index + 1:] if w is not None), None)
-        head = f"T{before}" if before else "meta"
-        tail = f"T{after}" if after else "meta"
+        mark = "D" if derived else "T"
+        head = f"{mark}{before}" if before else "meta"
+        tail = f"{mark}{after}" if after else "meta"
         # A piece is named for the corners either side of it and for nothing
         # else, so its name is as stable as their numbers. How straight it runs
         # is a measured number published beside the name, never inside it: see
@@ -449,18 +484,24 @@ def segment_catalogue(reference: dict, corners: list, event_key: str | None = No
         ratio, laps = _field_straightness(reference, cars, start, end)
         crosses_line = before is None or after is None
         provenance = (
-            f"desde {'la línea de meta' if before is None else 'el final de la ventana de T' + before}"
-            f" hasta {'la línea de meta' if after is None else 'el principio de la ventana de T' + after}")
+            f"desde {'la línea de meta' if before is None else 'el final de la ventana de ' + mark + before}"
+            f" hasta {'la línea de meta' if after is None else 'el principio de la ventana de ' + mark + after}")
         if ratio is not None:
             provenance += (f"; rectitud (cuerda entre extremos / metros recorridos) {ratio:.3f}, "
                            f"mediana de {laps} vuelta{'s' if laps != 1 else ''}")
         if crosses_line:
             provenance += ("; el tramo de meta se publica en sus dos mitades porque la vuelta empieza "
                            "y acaba en la línea, y ningún tramo puede cruzarla")
+        if derived:
+            # A tramo between two derived corners inherits their provenance: its
+            # ends are only as real as the corners that bound it.
+            provenance += ("; sus extremos son curvas deducidas de la traza de la vuelta de "
+                           "referencia (derived_geometry), no de la tabla del circuito")
         segments.append(_segment(
             id=f"straight:{before or 'meta'}-{after or 'meta'}", type="straight",
             name=f"Tramo {head} → {tail}", label=f"{head} → {tail}",
             fromCorner=before, toCorner=after, startFinish=crosses_line or None,
+            derived=derived or None, geometry=source,
             straightness=num(ratio, 3) if ratio is not None else None,
             straightnessLaps=laps or None,
             start=start, end=end, lap_distance=lap_distance, provenance=provenance,
@@ -498,6 +539,18 @@ def segment_catalogue(reference: dict, corners: list, event_key: str | None = No
                         next((s["id"] for s in offered), None)))
     return {
         "lapDistance": num(lap_distance, 1),
+        # Where the corners came from, so nothing downstream has to guess and
+        # nothing can present a derived partition as the published one.
+        "geometry": {
+            "source": source,
+            # What the partition can be trusted for: official, derived at low
+            # confidence (ranking and contestedness only), or not at all.
+            "status": geometry_status(corners),
+            "corners": len(windows),
+            "label": {"official": "geometría publicada del circuito",
+                      "derived": "curvatura de la vuelta de referencia (derived_geometry)",
+                      "none": "sin geometría de curvas"}[source],
+        },
         "segments": segments,
         "types": types,
         # The corner windows on their own, because a combination is chosen as a
@@ -775,6 +828,7 @@ def section_ranking_payload(cars: list, excluded: list, corners: list, request: 
         raise section_error("Ningún piloto tiene una vuelta con telemetría utilizable en esta sesión.",
                             "insufficient_telemetry", 404, excluded=excluded)
     reference = choose_reference(cars)
+    corners = effective_corners(reference, corners)
     catalogue = segment_catalogue(reference, corners, event_key, cars=cars)
     section = resolve_section(request, catalogue, reference, corners)
     if section["type"] == "range":
@@ -810,13 +864,21 @@ def section_ranking_payload(cars: list, excluded: list, corners: list, request: 
                      "distance": c.get("distance"), "x": c.get("x"), "y": c.get("y")}
                     for c in (corners or [])],
         "catalogue": catalogue,
+        # Said out loud at the top level too: a caller that only reads the
+        # summary still has to know whether these corners are the circuit's or
+        # this lap's.
+        "segmentGeometry": catalogue["geometry"],
         "thresholds": dict(SECTION_RANKING),
-        "methodology": methodology(section, rule),
+        "methodology": methodology(section, rule, catalogue["geometry"]),
     }
 
 
-def methodology(section: dict, rule: str) -> dict:
+DERIVED_GEOMETRY_NOTE = 'GEOMETRÍA DERIVADA (derived_geometry): FastF1 no publica tabla de curvas para este circuito, así que curvas y tramos se han deducido de la curvatura de la vuelta de referencia. «Curva derivada N» es el N-ésimo giro de esa vuelta, no la curva N del trazado, y sus límites no coinciden con los de una tabla oficial. '
+
+
+def methodology(section: dict, rule: str, geometry: dict | None = None) -> dict:
     res = SECTION_RANKING["resolution_s"]
+    derived = (geometry or {}).get("source") == "derived"
     timing = section.get("timeSource") == "timing"
     kind = section.get("type")
     reads = {
@@ -844,7 +906,8 @@ def methodology(section: dict, rule: str) -> dict:
             "se lleva a la traza de cada piloto anclándolo en la línea de salida, las dos líneas de "
             "sector y la meta; si una vuelta no permite anclar, como fracción de vuelta. " + reads),
         "assumptions": (
-            "El catálogo de tramos es uno solo y sale de la geometría publicada del circuito: cada "
+            (DERIVED_GEOMETRY_NOTE if derived else "")
+            + "El catálogo de tramos es uno solo y sale de la geometría del circuito: cada "
             "curva es su ventana de análisis (centrada en la curva y cortada a mitad de camino con "
             "las vecinas, sin solaparse), y cada tramo es lo que queda entre dos ventanas, de modo "
             "que curvas y tramos cubren la vuelta entera sin huecos ni repeticiones. Un tramo se "
@@ -873,7 +936,7 @@ __all__ = [
     "SECTION_RANKING", "RULES", "RULE_LABELS", "NAMED_SECTIONS",
     "SEGMENT_TYPES", "METRIC_SETS", "HIGHLIGHT",
     "car_from_lap", "choose_reference", "alignment", "to_car_metres",
-    "segment_catalogue", "section_catalogue", "parse_section_request",
+    "segment_catalogue", "section_catalogue", "effective_corners", "parse_section_request",
     "resolve_section", "rank_section", "map_outline", "section_ranking_payload",
     "methodology",
 ]

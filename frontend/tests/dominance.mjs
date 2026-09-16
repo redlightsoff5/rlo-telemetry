@@ -26,6 +26,7 @@ const {
   STATUS, TIE_COLOR, UNAVAILABLE_COLOR, UNAVAILABLE_DASH, CONTESTED_SCALE,
   contestedColor, segmentStyle, FILTERS, filterSegments, totals, driverTotals,
   tableRow, contestedLabel, rankingChoice, csvRows, methodNote, WHY_THREE,
+  geometryNotice,
 } = await import("../js/dominance.js");
 
 /* A lap of 1000 m in five pieces: two won, one tied, one won by the other
@@ -202,6 +203,33 @@ assert.match(methodNote(PAYLOAD), /corregida la evolución de pista/);
 assert.match(methodNote({ ...PAYLOAD, trend: { applied: false } }), /sin corrección/);
 assert.match(WHY_THREE, /3 pilotos/);
 
+/* ---- 7b. a derived partition says so, every time ------------------------- */
+/* A circuit FastF1 has no corner table for still gets a map, read off the
+   reference lap's curvature. It is a usable partition and it is not the
+   published one, so the page says which it is looking at. */
+assert.equal(geometryNotice({ segmentGeometry: { source: "official", corners: 14 } }), null,
+  "the published geometry needs no disclaimer");
+assert.equal(geometryNotice({}), null);
+assert.equal(geometryNotice(null), null);
+const derivedNote = geometryNotice({ segmentGeometry: { source: "derived", corners: 12 } });
+assert.match(derivedNote, /12 curvas/, "it says how many were found");
+assert.match(derivedNote, /deducidas/, "and that they were deduced");
+assert.match(derivedNote, /no llevan número oficial/,
+  "and that they are not the circuit's numbered corners");
+assert.match(derivedNote, /confianza baja/, "it states the confidence, not just the source");
+assert.match(derivedNote, /dominio por pilotos no se ofrece/,
+  "and says why the driver map is missing, instead of leaving it to be discovered");
+
+/* The CSV carries the provenance: a file read away from the page must still say
+   whether its corners are the circuit's or were deduced from one lap. */
+const derivedCsv = csvRows({ ...PAYLOAD, segmentGeometry: { source: "derived", corners: 12 } }, all);
+assert.ok(derivedCsv.every((row) => row.geometria === "derived_geometry"),
+  "every row of a derived export says derived_geometry");
+const officialCsv = csvRows({ ...PAYLOAD, segmentGeometry: { source: "official", corners: 14 } }, all);
+assert.ok(officialCsv.every((row) => row.geometria === "official"));
+
+/* And so does the exported image: the provenance rides in the chart caption. */
+
 /* ---- 8. how the map and the card are wired ------------------------------- */
 const mapSrc = await read("../js/charts/dominanceMap.js");
 assert.match(mapSrc, /import \{[\s\S]*segmentStyle,?[\s\S]*\} from "\.\.\/dominance\.js";/,
@@ -223,6 +251,10 @@ assert.match(block, /openRanking\?\.\(rankingChoice\(row\)\)/,
   "a segment on the map opens that segment in the ranking");
 assert.match(block, /dominanceCsvRows\(ui\.payload, visible\(\)\)/,
   "the CSV is the rows on screen");
+assert.match(block, /geometryNotice\(data\)/,
+  "and a derived partition is flagged on the card, not silently drawn");
+assert.match(block, /data\.segmentGeometry\?\.source === "derived" \? " · geometría derivada"/,
+  "and in the map caption, which is what a saved PNG keeps");
 
 const tools0 = viewSrc.split("function loadSegmentTools")[1].split("async function loadDominance")[0];
 assert.match(tools0, /data\?\.timing\?\.fastestLap/,

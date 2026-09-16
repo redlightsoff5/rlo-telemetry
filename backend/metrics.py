@@ -1048,7 +1048,11 @@ def lap_segments(windows: list, lap_distance: float) -> list:
             "corner": window["number"], "after": None,
         })
         cursor = float(window["end"])
-    if span - cursor > 1e-6:
+    # Compared at the precision the edges are published at. A window's end is
+    # already rounded to a tenth, the lap length is not, and comparing the two
+    # raw emitted a 0.04 m "segment" whenever the last corner's window reached
+    # the line — found on Madrid 2026, where it surfaced as a 0 m tramo.
+    if num(span, 1) - cursor > 1e-6:
         previous = segments[-1]["corner"] if segments and segments[-1]["corner"] else None
         segments.append({
             "kind": "link",

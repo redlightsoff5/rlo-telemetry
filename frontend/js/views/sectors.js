@@ -28,7 +28,7 @@ import {
 } from "../sectionRanking.js";
 import {
   FILTERS, WHY_THREE, contestedLabel, csvRows as dominanceCsvRows, driverTotals,
-  filterSegments, methodNote, rankingChoice, tableRow, totals,
+  filterSegments, geometryNotice, methodNote, rankingChoice, tableRow, totals,
 } from "../dominance.js";
 import { tipHtml, compoundPill, spreadLegend } from "./pace.js";
 import {
@@ -304,7 +304,8 @@ async function loadSectionRanking(slot, trackChart) {
     const others = (data.rows || []).filter((row) => row.alignment !== "reference").length;
     // Where the segment comes from is part of the answer: a reader who cannot
     // see how its edges were placed cannot judge a two-hundredth of a second.
-    card.setNote(`${title}: ${section.provenance}. `
+    card.setNote((geometryNotice(data) ? `${geometryNotice(data)} ` : "")
+      + `${title}: ${section.provenance}. `
       + `Referencia: ${data.reference.driver} V${data.reference.lap} (${data.reference.lapTime}); `
       + `sus metros definen el tramo. ${anchored} de ${others} vueltas ancladas en las líneas de sector. `
       + `Una diferencia menor que ±${resolution.toFixed(1)} s no distingue a dos pilotos con telemetría pública.`);
@@ -455,6 +456,7 @@ async function loadDominance(slot, trackChart, mode, openRanking, seed = []) {
     csv: () => (ui.payload ? dominanceCsvRows(ui.payload, visible()) : []),
   });
   const status = el("div.section-status");
+  const noticeSlot = el("div");
   const box = el("div.chart");
   const summarySlot = el("div");
   const tableSlot = el("div.section-ranking-table");
@@ -522,9 +524,11 @@ async function loadDominance(slot, trackChart, mode, openRanking, seed = []) {
         + `V${data.reference.lap} (${data.reference.lapTime}); sus metros definen los tramos.`
       : `${methodNote(data)} ${WHY_THREE} Un empate técnico no dice que vayan igual de rápido: `
         + `dice que esta medida no puede distinguirlos.`);
+    mount(noticeSlot, geometryNotice(data)
+      ? el("div.geometry-notice", {}, geometryNotice(data)) : null);
 
     if (!chart) {
-      card.setBody(status, box, summarySlot, tableSlot, excludedSlot);
+      card.setBody(status, noticeSlot, box, summarySlot, tableSlot, excludedSlot);
       chart = trackChart(createChart(box, spec()));
       card.setChart(chart, spec);
     } else {
@@ -547,11 +551,13 @@ async function loadDominance(slot, trackChart, mode, openRanking, seed = []) {
       map: data.map,
       legend: field ? [] : driverTotals(rows, data.summary, { lapDistance: sums.metres }),
       title: field ? "Parrilla completa" : `Dominio · ${ui.drivers.join(" vs ")}`,
-      caption: field
+      // The provenance travels inside the chart so an exported PNG keeps it.
+      caption: (field
         ? `${data.counts.drivers} pilotos · ${sums.segments} tramos · `
           + `${sums.resolved} con ganador distinguible`
         : `${sums.resolved} de ${sums.segments} tramos adjudicados · `
-          + `${Math.round(sums.tieMetres)} m en empate técnico`,
+          + `${Math.round(sums.tieMetres)} m en empate técnico`)
+        + (data.segmentGeometry?.source === "derived" ? " · geometría derivada" : ""),
       onSelect: (row) => openRanking?.(rankingChoice(row)),
       tooltip: (row) => {
         const line = tableRow(row);

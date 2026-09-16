@@ -1042,6 +1042,13 @@ table.data td.pos { color: var(--text-3); text-align: left; width: 2.4em; }
 .dom-stat b { font-family: var(--font-mono); font-size: var(--fs-md); color: var(--text); }
 .dom-stat span { font-size: var(--fs-xs); color: var(--text-3); }
 .dom-note { color: var(--text-3); margin: var(--s-2) 0 0; }
+/* A partition read off the lap rather than published for the circuit. Usable,
+   but never presented as the circuit's own geometry. */
+.geometry-notice {
+  margin: 0 0 var(--s-3); padding: var(--s-2) var(--s-3);
+  border-left: 2px solid var(--text-3); background: var(--surface-2);
+  font-size: var(--fs-xs); color: var(--text-2);
+}
 /* A tie and an unmeasured piece read differently in the table for the same
    reason they are drawn differently on the map. */
 .dom-row { cursor: pointer; }

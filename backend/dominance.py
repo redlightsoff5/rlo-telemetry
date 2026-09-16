@@ -59,6 +59,7 @@ from comparison import ComparisonValidationError
 from core import num, secs_to_str
 from metrics import section_reading
 from section_ranking import (
+    DERIVED_GEOMETRY_NOTE,
     SECTION_RANKING, choose_reference, map_outline, section_error, to_car_metres,
 )
 
@@ -341,6 +342,30 @@ def dominance_payload(fleet: dict, catalogue: dict, corners: list, *,
             "insufficient_drivers", 404, excluded=excluded or [])
     reference = choose_reference(every)
     pieces = _partition(catalogue)
+    # Twenty-two drivers and nothing to compare them on is not a result. Before
+    # this the endpoint answered 200 with an empty list and the page read
+    # "0 de 0 tramos con ganador", which looks like a measurement and is the
+    # absence of one.
+    geometry = catalogue.get("geometry") or {}
+    # A derived partition is refused for the driver map, and only for it. Run
+    # blind on 16 sessions with a published table, the winner of each segment
+    # survived derivation (96-100 %) but the headline did not: who dominates
+    # the lap changed in 2 of 16 sessions with two drivers and 4 of 16 with
+    # three, and a driver's share swung by up to 34 points — with no signal
+    # available at request time that says which sessions those are. The full
+    # field is kept: it claims no dominator, and its contestedness survives.
+    if mode == "selected" and geometry.get("source") == "derived":
+        raise section_error(
+            "Este circuito no publica tabla de curvas y la segmentación deducida de la vuelta no "
+            "basta para adjudicar el circuito a un piloto: en pruebas a ciegas, quién domina "
+            "cambia en 2 a 4 de cada 16 sesiones y no hay forma de saber de antemano en cuáles. "
+            "El ranking por tramo y la vista de parrilla completa sí están disponibles.",
+            "derived_geometry_low_confidence", 422, geometry=geometry)
+    if not pieces:
+        raise section_error(
+            "No se puede construir la segmentación de curvas y tramos para esta sesión: "
+            "ni hay geometría de curvas publicada ni se puede deducir de la traza de posición.",
+            "no_segment_geometry", 422, geometry=geometry)
     total_m = float(lap_distance or reference["lapDistance"])
 
     # Every reading, once. The trend decision needs all of them before any
@@ -409,6 +434,7 @@ def dominance_payload(fleet: dict, catalogue: dict, corners: list, *,
     return {
         "mode": mode,
         "rule": rule,
+        "segmentGeometry": catalogue.get("geometry"),
         "segments": rows,
         "summary": ordered,
         "counts": {"segments": len(rows), "resolved": resolved, "tie": ties,
@@ -433,14 +459,17 @@ def dominance_payload(fleet: dict, catalogue: dict, corners: list, *,
                     for c in (corners or [])],
         "map": map_outline(reference),
         "thresholds": dict(DOMINANCE),
-        "methodology": methodology(mode, detrend, ratio, len(fleet)),
+        "methodology": methodology(mode, detrend, ratio, len(fleet), catalogue.get("geometry")),
     }
 
 
-def methodology(mode: str, detrend: bool, ratio: float | None, drivers: int) -> dict:
+def methodology(mode: str, detrend: bool, ratio: float | None, drivers: int,
+                geometry: dict | None = None) -> dict:
     resolvable = {2: "49 %", 3: "37 %", 4: "23 %", 5: "16 %"}.get(drivers, "12 %")
+    derived = (geometry or {}).get("source") == "derived"
     return {
-        "source": ("Telemetría FastF1 de varias vueltas limpias por piloto: distancia, tiempo, "
+        "source": ((DERIVED_GEOMETRY_NOTE if derived else "")
+                   + "Telemetría FastF1 de varias vueltas limpias por piloto: distancia, tiempo, "
                    "velocidad y posición. Los tramos son el catálogo canónico del circuito, los "
                    "mismos metros que usa el ranking por tramo."),
         "filtering": (f"Hasta {DOMINANCE['max_laps']} vueltas limpias por piloto, las más rápidas, "

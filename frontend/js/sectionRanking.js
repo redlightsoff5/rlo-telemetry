@@ -59,6 +59,8 @@ export function sectionCaption(section) {
   const corners = cornersLabel(section);
   if (section.type === "range" && corners) parts.push(`contiene ${corners}`);
   if (section.type === "named" && section.cornerLabel) parts.push(section.cornerLabel);
+  // Carried into the chart caption, so a PNG saved on its own still says it.
+  if (section.derived) parts.push("geometría derivada");
   // A piece between two corners is named for those corners, never for how
   // straight it is — the name has to be as stable as their numbers. The
   // measurement goes here instead, where a number belongs.
@@ -288,6 +290,10 @@ export function csvRows(payload) {
     fin_m: section.end ?? "",
     longitud_m: section.length ?? "",
     procedencia: section.provenance || "",
+    // "official" or "derived": a CSV read away from the page must still say
+    // whether its corners are the circuit's or were deduced from one lap.
+    geometria: payload?.segmentGeometry?.source === "derived"
+      ? "derived_geometry" : (payload?.segmentGeometry?.source || ""),
     regla_vuelta: payload?.rule || "",
     resolucion_s: payload?.resolution ?? "",
   };

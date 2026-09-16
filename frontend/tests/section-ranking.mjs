@@ -62,6 +62,13 @@ assert.doesNotMatch(sectionCaption({ ...straight, straightness: null }), /rectit
   "no position data, no number — and the name is unchanged either way");
 assert.equal(sectionTitle({ ...straight, straightness: null }), "Tramo T3 → T4");
 
+/* A derived corner says so in the caption the chart draws, so a PNG saved on
+   its own still carries its provenance. */
+assert.match(sectionCaption({ type: "corner", title: "Curva derivada 4", start: 900, end: 1100,
+  length: 200, derived: true }), /geometría derivada/);
+assert.doesNotMatch(sectionCaption({ type: "corner", title: "Curva T4", start: 900, end: 1100,
+  length: 200 }), /derivada/, "and an official one does not");
+
 /* ---- 2. the red on the map is the segment, read the same way ------------- */
 const section = { start: 1000, end: 1600 };
 assert.ok(inSection(1000, section) && inSection(1600, section), "inclusive at both ends");
@@ -270,6 +277,8 @@ assert.equal(csv[0].tramo, "Tramo T1 → T7");
 assert.equal(csv[0].tipo_tramo, "straight");
 assert.equal(csv[0].id_tramo, "straight:1-7");
 assert.match(csv[0].procedencia, /ventana de T1/, "the CSV says where the segment came from");
+assert.equal(csvRows({ ...payload, segmentGeometry: { source: "derived" } })[0].geometria,
+  "derived_geometry", "and whether the geometry was the circuit's or deduced");
 assert.equal(csv[0].maxima_kmh, 331.2);
 assert.equal(csv[0].minima_kmh, 209.4, "every speed is written, whatever the screen shows");
 assert.equal(csv[0].ganancia_kmh, 121.1);
