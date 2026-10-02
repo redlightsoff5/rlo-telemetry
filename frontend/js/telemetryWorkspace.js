@@ -29,7 +29,7 @@ const MAP_MODE_STORAGE = "rlo.telemetry.mapMode";
 const MAP_SUBJECT_STORAGE = "rlo.telemetry.mapSubject";
 const DEFAULT_CHANNELS = ["delta", "speed", "throttle", "brake"];
 const PHASE_VALUE = { braking: 0, coasting: 1, partial_throttle: 2, full_throttle: 3 };
-const PHASE_LABEL = ["Freno", "Coast", "Parcial", "Gas total"];
+const PHASE_LABEL = ["Brake", "Coast", "Partial", "Full throttle"];
 
 const CHANNELS = [
   { key: "delta", label: "Delta", required: true },
@@ -189,7 +189,7 @@ export function telemetryWorkspace(data, dominance, lift, sel, trackChart, { syn
   const clock = el("span.clock", {}, "0:00.0 / 0:00.0");
   const scrub = el("input.scrub", {
     type: "range", min: "0", max: "1000", value: "0", step: "1",
-    "aria-label": "Posición en la vuelta",
+    "aria-label": "Position in the lap",
     oninput: (event) => {
       stop();
       const [start, end] = playbackBounds();
@@ -199,13 +199,13 @@ export function telemetryWorkspace(data, dominance, lift, sel, trackChart, { syn
     },
   });
   const playButton = el("button.play", {
-    type: "button", title: "Reproducir la vuelta", onclick: togglePlayback,
+    type: "button", title: "Play the lap", onclick: togglePlayback,
   }, "▶");
   let speedControl = null;
   const rangeLabelNode = el("span.range-readout", { role: "status", "aria-live": "polite" });
   const resetRangeButton = el("button.tool-btn.range-reset", {
-    type: "button", title: "Restablecer zoom a la vuelta completa",
-    "aria-label": "Restablecer zoom a la vuelta completa",
+    type: "button", title: "Reset the zoom to the whole lap",
+    "aria-label": "Reset the zoom to the whole lap",
     onclick: () => setRange(fullRange(lapDistance)),
   }, "⟲");
   /* The window on screen is a section of the circuit, and "who is quickest
@@ -214,26 +214,26 @@ export function telemetryWorkspace(data, dominance, lift, sel, trackChart, { syn
      rather than answered here with the two or three cars that happen to be
      loaded. Only the metres travel; nothing about this comparison changes. */
   const rankRangeButton = el("button.tool-btn", {
-    type: "button", title: "Ver quién es el más rápido en este tramo",
+    type: "button", title: "See who is fastest over this stretch",
     onclick: () => {
       const [start, end] = currentRange();
       onRankRange?.({ start, end, domain: lapDistance });
     },
-  }, "Ranking del tramo");
+  }, "Rank this stretch");
 
   const tracesBox = el("div.chart");
   const focusBar = el("div.focus-legend");
   const tracesCard = chartCard({
     id: "lap-compare",
-    title: "Canales sincronizados",
-    filename: "comparacion-vueltas",
+    title: "Synchronised channels",
+    filename: "lap-comparison",
     methodology: data.methodology,
     context: () => exportContext(),
     csv: () => telemetryCsv(data),
   });
   tracesCard.node.querySelector(".card-controls")
     .insertAdjacentElement("beforebegin", transport());
-  speedControl?.setAttribute("aria-label", "Velocidad de reproducción");
+  speedControl?.setAttribute("aria-label", "Playback speed");
   tracesCard.setBody(
     compatibilityNotice(data.compatibility),
     comparisonSummary(data),
@@ -290,7 +290,7 @@ export function telemetryWorkspace(data, dominance, lift, sel, trackChart, { syn
   ]);
   // The long form: with two laps of one driver on screen, the short label
   // names both of them.
-  tracesCard.setNote(`El delta es tiempo transcurrido de cada serie menos ${reference()?.fullLabel || reference()?.label || "la referencia"}; la referencia termina exactamente en 0.000 s.`);
+  tracesCard.setNote(`The delta is each series’ elapsed time minus ${reference()?.fullLabel || reference()?.label || "the reference"}; the reference ends at exactly 0.000 s.`);
   renderFocusBar();
 
   const liftZones = (lift?.drivers || []).flatMap((driver) => {
@@ -324,19 +324,19 @@ export function telemetryWorkspace(data, dominance, lift, sel, trackChart, { syn
   const mapChart = trackChart(createChart(mapBox, mapSpecFor()));
   mapCard.setChart(mapChart, mapSpecFor);
   const mapModes = [
-    { value: "dominance", label: "Dominancia", title: "Quién tarda menos en cada mini-sector" },
+    { value: "dominance", label: "Dominance", title: "Who takes least time through each mini-sector" },
     { value: "delta", label: "Delta" },
     { value: "speed", label: "Velocidad" },
     { value: "throttle", label: "Acelerador" },
     { value: "brake", label: "Freno" },
     { value: "gear", label: "Marcha" },
-    { value: "liftcoast", label: "Lift & Coast", title: "Estimación de levantar antes de frenar" },
+    { value: "liftcoast", label: "Lift & Coast", title: "An estimate of lifting before braking" },
   ].filter((mode) => (mode.value !== "dominance" || dominance)
     // Colouring the circuit by delta needs a lap to take the delta against.
     && (mode.value !== "delta" || comparative())
     && (mode.value !== "liftcoast" || liftZones.length));
   const mapSubjectSelect = el("select", {
-    "aria-label": "Serie mostrada en el mapa",
+    "aria-label": "Series shown on the map",
     onchange: (event) => {
       ui.mapSubject = event.target.value;
       mapChart.update(mapSpecFor());
@@ -381,7 +381,7 @@ export function telemetryWorkspace(data, dominance, lift, sel, trackChart, { syn
   updateClock();
 
   const divider = el("div.workspace-divider", {
-    role: "separator", "aria-label": "Redimensionar gráfico y mapa",
+    role: "separator", "aria-label": "Resize chart and map",
     "aria-orientation": "vertical",
   }, el("button.workspace-reset", { type: "button", title: "Restablecer 65 / 35" }, "↺"));
   const node = el("div.telemetry-workspace",
@@ -428,7 +428,7 @@ export function telemetryWorkspace(data, dominance, lift, sel, trackChart, { syn
       el("span.spacer"),
       el("span.focus-actions",
         el("button.tool-btn", {
-          type: "button", title: "Ocultar todo lo que no esté en foco",
+          type: "button", title: "Hide everything that is not in focus",
           onclick: () => {
             if (!sel.focus.size) return;
             sel.hidden.clear();
@@ -440,7 +440,7 @@ export function telemetryWorkspace(data, dominance, lift, sel, trackChart, { syn
           },
         }, "Solo focus"),
         el("button.tool-btn", {
-          type: "button", title: "Quitar foco y volver a mostrar todas las series",
+          type: "button", title: "Drop the focus and show every series again",
           onclick: () => {
             sel.focus.clear();
             sel.hidden.clear();
@@ -458,7 +458,7 @@ export function telemetryWorkspace(data, dominance, lift, sel, trackChart, { syn
         const unavailable = data.drivers.filter((series) => series.channelAvailability?.[channel.key]?.available === false);
         const suffix = available.length === data.drivers.length ? "" : ` · ${available.length}/${data.drivers.length}`;
         const title = unavailable.length
-          ? `${channel.label} no disponible para ${unavailable.map((series) => series.label || series.driver).join(", ")}`
+          ? `${channel.label} not available for ${unavailable.map((series) => series.label || series.driver).join(", ")}`
           : channel.label;
         return el("button.channel-chip", {
           type: "button",
@@ -477,21 +477,21 @@ export function telemetryWorkspace(data, dominance, lift, sel, trackChart, { syn
       }));
     };
     render();
-    return el("div.control-group.channels-control", el("span.micro", {}, "Canales"), row);
+    return el("div.control-group.channels-control", el("span.micro", {}, "Channels"), row);
   }
 
   function tracesSpecFor() {
     const definitions = {
       delta: { key: "delta", label: `Δ vs ${reference()?.label || "REF"} (s)`, h: 145, type: "line", format: (value) => value.toFixed(2) },
-      speed: { key: "speed", label: "Velocidad (km/h)", h: 200, type: "line", format: (value) => String(Math.round(value)) },
-      throttle: { key: "throttle", label: "Acelerador (%)", h: 135, type: "line", domain: [0, 105], ticks: [0, 50, 100], format: (value) => String(Math.round(value)) },
-      brake: { key: "brake", label: "Freno", h: 95, type: "step", domain: [0, 1.15], ticks: [0, 1], format: (value) => (value >= 1 ? "ON" : "OFF") },
-      gear: { key: "gear", label: "Marcha", h: 105, type: "step", format: (value) => String(Math.round(value)) },
+      speed: { key: "speed", label: "Speed (km/h)", h: 200, type: "line", format: (value) => String(Math.round(value)) },
+      throttle: { key: "throttle", label: "Throttle (%)", h: 135, type: "line", domain: [0, 105], ticks: [0, 50, 100], format: (value) => String(Math.round(value)) },
+      brake: { key: "brake", label: "Brake", h: 95, type: "step", domain: [0, 1.15], ticks: [0, 1], format: (value) => (value >= 1 ? "ON" : "OFF") },
+      gear: { key: "gear", label: "Gear", h: 105, type: "step", format: (value) => String(Math.round(value)) },
       rpm: { key: "rpm", label: "RPM", h: 120, type: "line", format: (value) => `${Math.round(value / 1000)}k` },
       drs: { key: "drs", label: "DRS", h: 85, type: "step", domain: [0, 1.15], ticks: [0, 1], format: (value) => (value >= 1 ? "ON" : "OFF") },
-      aLong: { key: "aLong", label: "G longitudinal", note: "DERIVADO", h: 125, type: "line", format: (value) => value.toFixed(1) },
-      aLat: { key: "aLat", label: "G lateral", note: "DERIVADO", h: 125, type: "line", format: (value) => value.toFixed(1) },
-      phase: { key: "phase", label: "Fase de conducción", note: "CLASIFICACIÓN DERIVADA", h: 115, type: "step", domain: [-0.2, 3.2], ticks: [0, 1, 2, 3], format: (value) => PHASE_LABEL[Math.round(value)] || DASH },
+      aLong: { key: "aLong", label: "Longitudinal g", note: "DERIVED", h: 125, type: "line", format: (value) => value.toFixed(1) },
+      aLat: { key: "aLat", label: "Lateral g", note: "DERIVED", h: 125, type: "line", format: (value) => value.toFixed(1) },
+      phase: { key: "phase", label: "Driving phase", note: "DERIVED CLASSIFICATION", h: 115, type: "step", domain: [-0.2, 3.2], ticks: [0, 1, 2, 3], format: (value) => PHASE_LABEL[Math.round(value)] || DASH },
     };
     const panels = CHANNELS.filter((channel) => channels.has(channel.key))
       .filter((channel) => data.drivers.some((series) => series.channelAvailability?.[channel.key]?.available !== false))
@@ -567,16 +567,16 @@ export function telemetryWorkspace(data, dominance, lift, sel, trackChart, { syn
       }
     };
     mapCard.setMeta([
-      dominance && ui.mapMode === "dominance" ? `${dominance.miniSectorCount} mini-sectores` : null,
+      dominance && ui.mapMode === "dominance" ? `${dominance.miniSectorCount} mini-sectors` : null,
       `${Math.round(data.lapDistance)} m`,
-      ui.mapMode === "dominance" ? "colectivo · por tiempo" : `serie ${selected?.label || DASH}`,
+      ui.mapMode === "dominance" ? "collective · by time" : `series ${selected?.label || DASH}`,
     ]);
     mapCard.setNote(ui.mapMode === "dominance"
-      ? "Cada mini-sector pertenece a la serie que menos tiempo tarda en recorrerlo. El selector «Mapa» no altera este modo colectivo."
+      ? "Each mini-sector belongs to the series that takes least time through it. The \u201cMap\u201d selector does not affect this collective mode."
       : ui.mapMode === "delta"
-        ? "El color muestra la tasa local de ganancia o pérdida frente a la referencia; la escala numérica se expresa por muestra normalizada."
+        ? "The colour shows the local rate of gain or loss against the reference; the numeric scale is expressed per normalised sample."
         : ui.mapMode === "liftcoast"
-          ? "Estimación: sólo se pintan tramos donde se levanta viniendo de acelerador alto y se frena después."
+          ? "An estimate: only the stretches where the driver lifts off high throttle and brakes afterwards are painted."
           : null);
     return {
       ...trackMapSpec({
@@ -605,7 +605,7 @@ export function telemetryWorkspace(data, dominance, lift, sel, trackChart, { syn
     mapSubjectSelect.disabled = collective;
     mapSubjectControl.classList.toggle("is-disabled", collective);
     mapSubjectControl.title = collective
-      ? "Dominancia compara todas las series y no tiene un sujeto individual" : "Afecta sólo al mapa";
+      ? "Dominance compares every series and has no individual subject" : "Affects the map only";
   }
 
   function renderMapLegend() {
@@ -679,7 +679,7 @@ export function telemetryWorkspace(data, dominance, lift, sel, trackChart, { syn
       for (const series of list) rows.push([`${series.label} G long.`, isNum(series.aLong?.[index]) ? `${num(series.aLong[index], 1)} g` : DASH]);
     }
     const corner = nearestCorner(data.corners, data.distance[index]);
-    return tipHtml("Punto de la vuelta", "#46d5c8", rows, corner ? `Curva ${corner.label}` : null);
+    return tipHtml("Point of the lap", "#46d5c8", rows, corner ? `Turn ${corner.label}` : null);
   }
 
   function segmentAt(index) {
@@ -738,12 +738,12 @@ export function telemetryWorkspace(data, dominance, lift, sel, trackChart, { syn
     rankRangeButton.classList.toggle("hidden", full || !onRankRange);
     const corners = cornersInRange(data.corners, range, lapDistance);
     mount(rangeLabelNode,
-      el("span.range-span", {}, full ? "vuelta completa" : rangeLabel(range, lapDistance)),
+      el("span.range-span", {}, full ? "whole lap" : rangeLabel(range, lapDistance)),
       full ? null : el("span.range-width", {}, rangeWidthLabel(range, lapDistance)),
       full || !corners ? null : el("span.range-corners", {}, corners));
     rangeLabelNode.setAttribute("title", full
-      ? `Vuelta completa · ${Math.round(lapDistance)} m`
-      : `Rango visible ${rangeLabel(range, lapDistance)}${corners ? ` · ${corners}` : ""}`);
+      ? `Whole lap · ${Math.round(lapDistance)} m`
+      : `Visible range ${rangeLabel(range, lapDistance)}${corners ? ` · ${corners}` : ""}`);
   }
 
   /* Playback plays what is on screen. With the whole lap visible that is the
@@ -783,13 +783,13 @@ export function telemetryWorkspace(data, dominance, lift, sel, trackChart, { syn
       scrub.value = String(Math.round(((playback.t - start) / span) * 1000));
     }
     scrub.setAttribute("aria-valuetext",
-      `${formatClock(playback.t - start)} de ${formatClock(span)}${atFullRange() ? "" : " del rango visible"}`);
+      `${formatClock(playback.t - start)} of ${formatClock(span)}${atFullRange() ? "" : " of the visible range"}`);
   }
 
   function updateReadout() {
     const index = sync.index;
     if (!Number.isFinite(index)) {
-      mount(readout, el("span.micro", {}, "pasa el cursor por cualquier canal o por el circuito"));
+      mount(readout, el("span.micro", {}, "hover any channel or the circuit"));
       return;
     }
     const list = visibleSeries();
@@ -799,7 +799,7 @@ export function telemetryWorkspace(data, dominance, lift, sel, trackChart, { syn
         el("span.bar", { style: { background: readable(series.color) } }),
         `${series.label} ${isNum(series.speed?.[index]) ? `${Math.round(series.speed[index])} km/h` : DASH}`,
         series.id !== data.reference && isNum(series.delta?.[index]) ? ` (${delta(series.delta[index], 2)})` : "")),
-      list.length > 5 ? el("span.r", el("span.micro", {}, `+${list.length - 5} más`)) : null);
+      list.length > 5 ? el("span.r", el("span.micro", {}, `+${list.length - 5} more`)) : null);
   }
 
   function playbackStep(now) {
@@ -830,7 +830,7 @@ export function telemetryWorkspace(data, dominance, lift, sel, trackChart, { syn
     playback.playing = true;
     playback.last = 0;
     playButton.textContent = "⏸";
-    playButton.setAttribute("aria-label", "Pausar la reproducción");
+    playButton.setAttribute("aria-label", "Pause the playback");
     playback.stop = frameLoop(playbackStep);
   }
 
@@ -839,7 +839,7 @@ export function telemetryWorkspace(data, dominance, lift, sel, trackChart, { syn
     playback.stop?.();
     playback.stop = null;
     playButton.textContent = "▶";
-    playButton.setAttribute("aria-label", "Reproducir la vuelta");
+    playButton.setAttribute("aria-label", "Play the lap");
   }
 
   function togglePlayback() { if (playback.playing) stop(); else play(); }
@@ -856,13 +856,13 @@ function compatibilityNotice(compatibility) {
     .map((layout) => layout.distanceDifferenceRatio).filter(isNum));
   const detail = warnings.map((warning) => warning.message).filter(Boolean).join(" ");
   return el("div.compatibility-note.caution",
-    el("strong", {}, "Comparación normalizada"),
-    el("span", {}, `El trazado presenta diferencias entre temporadas${maximumDifference ? ` (hasta ${(maximumDifference * 100).toFixed(1)}% de longitud registrada)` : ""}. ${detail}`));
+    el("strong", {}, "Normalised comparison"),
+    el("span", {}, `The layout differs between seasons${maximumDifference ? ` (by up to ${(maximumDifference * 100).toFixed(1)}% of recorded length)` : ""}. ${detail}`));
 }
 
 function comparisonSummary(data) {
   const reference = data.drivers.find((series) => series.id === data.reference) || data.drivers[0];
-  const headers = ["Serie", "Vuelta", "Δ", "S1", "S2", "S3", "Vmax"];
+  const headers = ["Series", "Lap", "Δ", "S1", "S2", "S3", "Vmax"];
   const body = data.drivers.map((series) => {
     const finalDelta = series.delta?.[series.delta.length - 1];
     const sector = (key) => {
@@ -880,7 +880,7 @@ function comparisonSummary(data) {
         series.id === data.reference ? el("span.ref-tag", {}, "REF") : null,
         ...raceContextBadges(series).map((badge) => el("span.race-badge", {
           dataset: { kind: badge.kind },
-          title: `Vuelta ${series.lap} · ${badge.label} · dato por vuelta, sin posición exacta en la vuelta`,
+          title: `Lap ${series.lap} · ${badge.label} · a per-lap fact, with no exact position in the lap`,
         }, badge.label)))),
       el("td", {}, series.lapTime || DASH),
       el("td", {}, series.id === data.reference ? "REF" : (isNum(finalDelta) ? signed(finalDelta, 3) : DASH)),
@@ -943,8 +943,8 @@ function createHud(data, visible) {
     const list = Number.isFinite(index) ? visible().slice(0, 5) : [];
     if (!list.length) {
       mount(context,
-        el("div.hud-cell", el("span.k", {}, "Distancia"), el("span.v", {}, DASH)),
-        el("div.hud-cell", el("span.k", {}, "Curva"), el("span.v", {}, DASH)),
+        el("div.hud-cell", el("span.k", {}, "Distance"), el("span.v", {}, DASH)),
+        el("div.hud-cell", el("span.k", {}, "Turn"), el("span.v", {}, DASH)),
         el("div.hud-cell", el("span.k", {}, "Sector"), el("span.v", {}, DASH)));
       // The transport's readout, one row above, already says to hover. Two
       // copies of the same instruction ninety pixels apart is not twice as
@@ -954,8 +954,8 @@ function createHud(data, visible) {
     }
     const corner = nearestCorner(data.corners, data.distance[index]);
     mount(context,
-      el("div.hud-cell", el("span.k", {}, "Distancia"), el("span.v", {}, `${Math.round(data.distance[index])} m`)),
-      el("div.hud-cell", el("span.k", {}, "Curva"), el("span.v", {}, corner ? `T${corner.label}` : DASH)),
+      el("div.hud-cell", el("span.k", {}, "Distance"), el("span.v", {}, `${Math.round(data.distance[index])} m`)),
+      el("div.hud-cell", el("span.k", {}, "Turn"), el("span.v", {}, corner ? `T${corner.label}` : DASH)),
       el("div.hud-cell", el("span.k", {}, "Sector"), el("span.v", {}, sectorAt(data, data.distance[index]))));
     grid.style.gridTemplateColumns = `minmax(70px, auto) repeat(${list.length}, minmax(88px, 1fr))`;
     const cells = [el("span.hud-corner", {}, "")];

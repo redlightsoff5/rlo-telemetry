@@ -34,8 +34,8 @@ import {
 } from "./format.js";
 
 const LAP_MODES = [
-  { value: "fastest", label: "Vuelta rápida" },
-  { value: "representative", label: "Mejor representativa" },
+  { value: "fastest", label: "Fastest lap" },
+  { value: "representative", label: "Best representative" },
   { value: "manual", label: "Manual" },
 ];
 
@@ -77,7 +77,7 @@ export async function buildTelemetryController({
 
   // One driver with a usable lap is enough to analyse a session.
   if (!(catalogue.drivers || []).length) {
-    root.append(emptyState("Telemetría no disponible", "Esta sesión no tiene vueltas con telemetría utilizable."));
+    root.append(emptyState("Telemetry not available", "This session has no laps with usable telemetry."));
     return root;
   }
 
@@ -122,15 +122,15 @@ export async function buildTelemetryController({
   /* Which analytical tab is open. It survives leaving the section and coming
      back, and it survives a reload, because it is part of where the user is —
      the same reason the selected laps are. It is also what "Abrir en
-     Frenada/Curvas/Dinámica" sets before navigating here. */
+     Braking/Corners/Dynamics" sets before navigating here. */
   const requestedTab = state.telemetryTab;
   let activeTab = ["compare", "driving", "dynamics"].includes(requestedTab)
     ? requestedTab : "compare";
   state.telemetryTab = activeTab;
   const tabs = [
-    { id: "compare", label: "Comparación" },
-    { id: "driving", label: "Conducción & energía" },
-    { id: "dynamics", label: "Dinámica" },
+    { id: "compare", label: "Comparison" },
+    { id: "driving", label: "Driving & energy" },
+    { id: "dynamics", label: "Dynamics" },
   ];
   const tabsNav = el("div.subtabs", { role: "tablist" }, tabs.map((tab) => el("button", {
     type: "button", role: "tab", dataset: { tab: tab.id },
@@ -159,8 +159,8 @@ export async function buildTelemetryController({
     el("div.telemetry-head",
       el("div.telemetry-title",
         el("h2", {
-          title: "Un workspace sincronizado: vueltas, canales y circuito comparten el mismo punto de la vuelta.",
-        }, "Telemetría"),
+          title: "One synchronised workspace: laps, channels and circuit all share the same point of the lap.",
+        }, "Telemetry"),
         subjectLine),
       tabsNav),
     selectorSlot, comparePane, tabPane);
@@ -215,13 +215,13 @@ export async function buildTelemetryController({
     const selection = resolvedSelections();
     if (!selection.length) {
       mount(workspaceSlot, el("section.card", el("div.card-body",
-        emptyState("Elige una vuelta", "Selecciona un piloto y una vuelta para analizarla."))));
+        emptyState("Pick a lap", "Select a driver and a lap to analyse it."))));
       return;
     }
     const unresolved = selection.find((item) => !item.lap);
     if (unresolved) {
       mount(workspaceSlot, el("section.card", el("div.card-body",
-        emptyState("Vuelta no válida", `${labelForSource(unresolved.source)} no tiene una vuelta válida para la regla seleccionada.`))));
+        emptyState("Invalid lap", `${labelForSource(unresolved.source)} has no valid lap for the selected rule.`))));
       return;
     }
 
@@ -276,7 +276,7 @@ export async function buildTelemetryController({
       if (!gate.isCurrent(token)) return;
       clearRequestStatus();
       mount(workspaceSlot, el("section.card", el("div.card-body",
-        emptyState("No disponible", error.message))));
+        emptyState("Not available", error.message))));
     } finally {
       if (gate.isCurrent(token)) setBusy(false);
     }
@@ -287,8 +287,8 @@ export async function buildTelemetryController({
     const paint = () => {
       const sessions = [...new Set(selection.map((item) => `${item.source.sessionRef.year} ${item.source.sessionRef.session}`))];
       const message = historical
-        ? `Cargando telemetría histórica · ${sessions.join(" / ")}`
-        : `Cargando telemetría · ${selection.length} vueltas`;
+        ? `Loading historical telemetry · ${sessions.join(" / ")}`
+        : `Loading telemetry · ${selection.length} laps`;
       mount(requestStatus, el("div.request-banner", el("span.spinner", { "aria-hidden": "true" }), message));
       if (empty) mount(workspaceSlot, el("section.card", el("div.card-body", el("div.skeleton", { style: { height: "460px" } }))));
     };
@@ -352,16 +352,16 @@ export async function buildTelemetryController({
     } catch (error) {
       if (!analysisGate.isCurrent(token)) return;
       mount(tabPane, el("section.card", el("div.card-body",
-        emptyState("Análisis no disponible", error.message))));
+        emptyState("Analysis not available", error.message))));
       return;
     }
     if (!analysisGate.isCurrent(token)) return;
 
     const warning = cross && model.compatibility?.status === "warning"
       ? el("div.compatibility-note.caution",
-        el("strong", {}, "Comparación normalizada"),
-        el("span", {}, "El trazado presenta diferencias entre temporadas; la geometría mostrada "
-          + "es la de la serie de referencia."))
+        el("strong", {}, "Normalised comparison"),
+        el("span", {}, "The layout differs between seasons; the geometry shown is the "
+          + "reference series’."))
       : null;
     if (activeTab === "driving") {
       mount(tabPane, warning, drivingBlock({ trackChart, compare: lastCompare, analysis: model }));
@@ -568,10 +568,10 @@ export async function buildTelemetryController({
       items: group.items.map((item) => ({ ...item, value: currentKeys.get(item.value) })),
     }));
     const comparePicker = searchableMulti({
-      label: "Pilotos de la sesión actual",
+      label: "Drivers from the current session",
       groups,
       selected: sel.compareKeys.filter((key) => sources.get(key)?.origin === "current"),
-      addLabel: "Añadir piloto",
+      addLabel: "Add driver",
       onChange: (keys) => {
         const historical = sel.compareKeys.filter((key) => sources.get(key)?.origin === "historical");
         const current = keys.filter((key) => key !== sel.referenceKey);
@@ -580,24 +580,24 @@ export async function buildTelemetryController({
       },
     });
     const referenceSelect = el("select.telemetry-reference-select", {
-      "aria-label": "Vuelta de referencia",
+      "aria-label": "Reference lap",
       onchange: (event) => setReference(event.target.value),
     });
-    const referenceControl = el("div.control-group", el("span.micro", {}, "Referencia"), referenceSelect);
+    const referenceControl = el("div.control-group", el("span.micro", {}, "Reference"), referenceSelect);
     const historyButton = el("button.token-add.history-add", {
       type: "button", onclick: () => toggleHistoryForm(),
-    }, "+ Añadir vuelta histórica");
+    }, "+ Add a historical lap");
     const card = chartCard({
       id: "telemetry-selection",
-      title: "Vueltas comparadas",
-      filename: "seleccion-telemetria",
+      title: "Laps compared",
+      filename: "telemetry-selection",
       context: () => exportContext(),
       methodology: {
-        source: "Catálogos de vueltas de las sesiones seleccionadas y telemetría FastF1.",
-        filtering: "Se conservan las reglas rápida, representativa y manual. Una vuelta manual inválida nunca se sustituye.",
-        calculation: "La referencia es explícita. Las temporadas históricas se envían juntas al servicio canónico de comparación.",
-        assumptions: "El evento histórico queda ligado al circuito del workspace actual. Cambiar «Referencia» recalcula delta y dominancia sin reordenar las series por ritmo.",
-        limitations: "Una primera carga histórica puede tardar mientras se preparan las sesiones no almacenadas en caché.",
+        source: "Lap catalogues from the selected sessions plus FastF1 telemetry.",
+        filtering: "The fastest, representative and manual rules are preserved. An invalid manual lap is never silently replaced.",
+        calculation: "The reference is explicit. Historical seasons are sent together to the canonical comparison service.",
+        assumptions: "A historical event stays tied to the current workspace’s circuit. Changing \u201cReference\u201d recalculates delta and dominance without reordering the series by pace.",
+        limitations: "A first historical load can take a while while the uncached sessions are prepared.",
       },
       csv: () => resolvedSelections().map((item, index) => ({
         series_id: item.seriesId || "", year: item.source.sessionRef.year,
@@ -620,7 +620,7 @@ export async function buildTelemetryController({
         ...frame,
         drivers: list.map((item, index) => ({
           driver: labelForSource(item.source), team: item.driver.team, color: item.driver.color,
-          role: index === 0 ? "Referencia" : "Comparación", lap: item.lap?.lap,
+          role: index === 0 ? "Reference" : "Comparison", lap: item.lap?.lap,
           lapTime: lapTime(item.lap?.seconds), compound: item.lap?.compound ? compoundLabel(item.lap.compound) : null,
           rule: LAP_MODES.find((mode) => mode.value === item.rule)?.label,
         })),
@@ -634,9 +634,9 @@ export async function buildTelemetryController({
       }, `${labelForSource(item.source, item.lap)}${index === 0 ? " · REF" : ""}`)));
       referenceSelect.value = sel.referenceKey;
       comparePicker.setSelected(sel.compareKeys.filter((key) => sources.get(key)?.origin === "current"));
-      card.setMeta([`${selections.length} de ${MAX_TELEMETRY_SERIES} vueltas`, `${new Set(selections.map((item) => item.source.sessionRef.year)).size} temporadas`]);
+      card.setMeta([`${selections.length} of ${MAX_TELEMETRY_SERIES} laps`, `${new Set(selections.map((item) => item.source.sessionRef.year)).size} seasons`]);
       card.setNote(notice || (excluded.length
-        ? `${excluded.length} vuelta(s) sin telemetría utilizable. La referencia conserva el cero del delta.`
+        ? `${excluded.length} lap(s) with no usable telemetry. The reference keeps the zero of the delta.`
         : null));
       notice = null;
       mount(picks, selections.map((item, index) => lapPick(item, index === 0)));
@@ -647,7 +647,7 @@ export async function buildTelemetryController({
       const mode = item.rule;
       const source = item.source;
       const select = el("select", {
-        "aria-label": `Regla de vuelta de ${labelForSource(source)}`,
+        "aria-label": `Lap rule for ${labelForSource(source)}`,
         onchange: (event) => {
           const next = event.target.value;
           const lap = next === "manual"
@@ -657,43 +657,43 @@ export async function buildTelemetryController({
           try { nextRef = lapRefFor(source, next, lap); } catch { nextRef = null; }
           if (!nextRef || !rekeySource(item.key, nextRef)) {
             event.target.value = item.rule;
-            selector.setNote("Esa vuelta exacta ya está en la comparación.");
+            selector.setNote("That exact lap is already in the comparison.");
             return;
           }
           rebuild();
         },
       }, LAP_MODES.map((rule) => el("option", { value: rule.value, selected: rule.value === mode }, rule.label)));
       const manual = mode === "manual" ? el("select", {
-        "aria-label": `Vuelta manual de ${labelForSource(source)}`,
+        "aria-label": `Manual lap for ${labelForSource(source)}`,
         onchange: (event) => {
           const lap = Number(event.target.value);
           let nextRef = null;
           try { nextRef = lapRefFor(source, "manual", lap); } catch { nextRef = null; }
           if (!nextRef || !rekeySource(item.key, nextRef)) {
             event.target.value = item.lap?.lap ?? "";
-            selector.setNote("Esa vuelta exacta ya está en la comparación.");
+            selector.setNote("That exact lap is already in the comparison.");
             return;
           }
           rebuild();
         },
       }, source.driverData.laps.filter((lap) => isNum(lap.seconds)).map((lap) => el("option", {
         value: lap.lap, selected: lap.lap === item.lap?.lap,
-      }, `V${lap.lap} · ${lapTime(lap.seconds)}${lap.compound ? ` · ${compoundShort(lap.compound)}` : ""}${lap.clean ? "" : " · excluida"}`))) : null;
+      }, `L${lap.lap} · ${lapTime(lap.seconds)}${lap.compound ? ` · ${compoundShort(lap.compound)}` : ""}${lap.clean ? "" : " · excluded"}`))) : null;
       return el("div.lap-pick.series-pick", { class: isReference ? "is-reference" : "", dataset: { series: item.seriesId || item.key } },
         el("span.bar", { style: { background: readable(source.driverData.color) } }),
         // With two laps of one driver on screen, "ALO · 2026" names both. The
         // lap is part of the identity here, so it is part of the label.
         el("span.who", {}, labelForSource(source, item.lap)),
         isReference ? el("span.ref-tag", {}, "REF") : el("button.tool-btn.make-ref", {
-          type: "button", onclick: () => setReference(item.key), title: "Usar como referencia",
-        }, "Hacer ref"),
+          type: "button", onclick: () => setReference(item.key), title: "Use as the reference",
+        }, "Make ref"),
         select, manual,
-        el("span.lap-value", {}, item.lap ? `V${item.lap.lap} · ${lapTime(item.lap.seconds)}` : "sin vuelta válida"),
+        el("span.lap-value", {}, item.lap ? `L${item.lap.lap} · ${lapTime(item.lap.seconds)}` : "no valid lap"),
         // Every comparison can be removed, not just historical ones. Now that
         // comparison is optional rather than the price of entry, getting back
         // to a single lap has to be one click from the lap that added it.
         isReference ? null : el("button.token-x", {
-          type: "button", "aria-label": `Quitar ${labelForSource(source)}`, onclick: () => removeKey(item.key),
+          type: "button", "aria-label": `Remove ${labelForSource(source)}`, onclick: () => removeKey(item.key),
         }, "×"));
     }
 
@@ -722,28 +722,28 @@ export async function buildTelemetryController({
   function historicalForm({ onAdded }) {
     const years = [...new Set([...(state.seasons || []), state.year])]
       .map(Number).filter(Number.isFinite).sort((a, b) => b - a);
-    const season = el("select", { "aria-label": "Temporada histórica" }, years.map((year) => el("option", {
+    const season = el("select", { "aria-label": "Historical season" }, years.map((year) => el("option", {
       value: year, selected: year === state.year - 1,
     }, String(year))));
-    const session = el("select", { "aria-label": "Sesión histórica", disabled: true });
-    const driver = el("select", { "aria-label": "Piloto histórico", disabled: true });
-    const rule = el("select", { "aria-label": "Regla de vuelta histórica", disabled: true },
+    const session = el("select", { "aria-label": "Historical session", disabled: true });
+    const driver = el("select", { "aria-label": "Historical driver", disabled: true });
+    const rule = el("select", { "aria-label": "Historical lap rule", disabled: true },
       LAP_MODES.map((mode) => el("option", { value: mode.value }, mode.label)));
-    const manual = el("select", { "aria-label": "Vuelta manual histórica", class: "hidden" });
+    const manual = el("select", { "aria-label": "Historical manual lap", class: "hidden" });
     const status = el("span.history-status", { role: "status" });
-    const add = el("button.btn.btn-primary", { type: "button", disabled: true }, "Añadir a la comparación");
+    const add = el("button.btn.btn-primary", { type: "button", disabled: true }, "Add to the comparison");
     let prepared = null;
     let token = 0;
 
     const field = (label, control) => el("label.history-field", el("span.micro", {}, label), control);
     const form = el("div.historical-form",
       el("div.historical-form-head",
-        el("div", el("strong", {}, "Añadir vuelta histórica"),
-          el("span", {}, `Evento fijado: ${state.meta?.event || state.event?.name || currentRef.eventKey}`)),
-        el("button.token-x", { type: "button", "aria-label": "Cerrar", onclick: () => clear(form.parentElement) }, "×")),
+        el("div", el("strong", {}, "Add a historical lap"),
+          el("span", {}, `Event fixed: ${state.meta?.event || state.event?.name || currentRef.eventKey}`)),
+        el("button.token-x", { type: "button", "aria-label": "Close", onclick: () => clear(form.parentElement) }, "×")),
       el("div.history-fields",
-        field("Temporada", season), field("Sesión", session), field("Piloto", driver),
-        field("Vuelta", rule), field("Número", manual)),
+        field("Season", season), field("Session", session), field("Driver", driver),
+        field("Lap", rule), field("Number", manual)),
       el("div.history-actions", status, add));
 
     season.addEventListener("change", prepareSeason);
@@ -761,7 +761,7 @@ export async function buildTelemetryController({
         rule.value === "manual" ? Number(manual.value) : null);
       const key = sourceKey(lapRef);
       if (sources.has(key) && activeKeys().includes(key)) {
-        status.textContent = "Esa sesión y piloto ya están en la comparación.";
+        status.textContent = "That session and driver are already in the comparison.";
         return;
       }
       onAdded({
@@ -780,12 +780,12 @@ export async function buildTelemetryController({
       session.disabled = true;
       driver.disabled = true;
       rule.disabled = true;
-      status.textContent = `Preparando calendario ${season.value}…`;
+      status.textContent = `Preparing the ${season.value} calendar\u2026`;
       try {
         const schedule = await api.schedule(Number(season.value));
         if (own !== token) return;
         const event = schedule.events.find((item) => canonicalEventKey(item.location || item.name) === currentRef.eventKey);
-        if (!event) throw new Error("El evento actual no existe en esa temporada.");
+        if (!event) throw new Error("The current event does not exist in that season.");
         const options = event.sessions.map((name) => ({ name, code: SESSION_LABELS[name] || name }))
           .filter((item) => SESSION_ES[item.code]);
         mount(session, options.map((item) => el("option", {
@@ -806,7 +806,7 @@ export async function buildTelemetryController({
       add.disabled = true;
       driver.disabled = true;
       rule.disabled = true;
-      status.textContent = `Cargando vueltas · ${season.value} ${session.value}…`;
+      status.textContent = `Loading laps · ${season.value} ${session.value}\u2026`;
       try {
         const ref = {
           year: Number(season.value), eventKey: currentRef.eventKey,
@@ -820,7 +820,7 @@ export async function buildTelemetryController({
         driver.disabled = false;
         rule.disabled = false;
         add.disabled = false;
-        status.textContent = `${sourceCatalogue.drivers.length} pilotos disponibles`;
+        status.textContent = `${sourceCatalogue.drivers.length} drivers available`;
         renderManual();
       } catch (error) {
         if (own === token) status.textContent = error.message;
@@ -832,7 +832,7 @@ export async function buildTelemetryController({
       const data = prepared.catalogue.drivers.find((item) => item.driver === driver.value);
       mount(manual, (data?.laps || []).filter((lap) => isNum(lap.seconds)).map((lap) => el("option", {
         value: lap.lap,
-      }, `V${lap.lap} · ${lapTime(lap.seconds)}${lap.compound ? ` · ${compoundShort(lap.compound)}` : ""}${lap.clean ? "" : " · excluida"}`)));
+      }, `L${lap.lap} · ${lapTime(lap.seconds)}${lap.compound ? ` · ${compoundShort(lap.compound)}` : ""}${lap.clean ? "" : " · excluded"}`)));
     }
   }
 

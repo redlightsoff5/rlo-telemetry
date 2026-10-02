@@ -30,7 +30,7 @@ export async function renderLaps(target, { navigate }) {
        where they belong, and the grid is usable immediately. */
     const catalogue = await api.lapsCatalogue(state.base);
     return build(catalogue, navigate);
-  }, { steps: ["Cargando el catálogo de vueltas"] });
+  }, { steps: ["Loading the lap catalogue"] });
 }
 
 function currentSessionRef() {
@@ -42,7 +42,7 @@ function build(catalogue, navigate) {
   const root = el("div.laps-view");
   const drivers = catalogue.drivers || [];
   if (!drivers.length) {
-    root.append(emptyState("Sin vueltas", "Esta sesión no publicó vueltas cronometradas."));
+    root.append(emptyState("No laps", "This session published no timed laps."));
     return root;
   }
 
@@ -76,9 +76,9 @@ function build(catalogue, navigate) {
   root.append(
     el("div.section-head",
       el("div",
-        el("h2", {}, "Vueltas"),
-        el("p.lede", {}, "Cada vuelta de la sesión, con su estado. Elige una y ábrela "
-          + "en la herramienta que pueda analizarla — la vuelta exacta viaja contigo.")),
+        el("h2", {}, "Laps"),
+        el("p.lede", {}, "Every lap of the session, with its status. Pick one and open it "
+          + "in the tool that can analyse it \u2014 the exact lap travels with you.")),
       el("div.rule")),
     detailSlot, gridSlot);
   /* The ideal lap is part of this view, so it keeps its place in the order —
@@ -105,7 +105,7 @@ function build(catalogue, navigate) {
   function renderDetail() {
     if (!ui.selected) {
       mount(detailSlot, el("div.lap-detail.empty",
-        el("span.micro", {}, "Selecciona una vuelta de la parrilla para analizarla.")));
+        el("span.micro", {}, "Select a lap from the grid to analyse it.")));
       return;
     }
     const { driver, lap, lapRef } = ui.selected;
@@ -114,7 +114,7 @@ function build(catalogue, navigate) {
       el("div.lap-detail-head",
         el("span.bar", { style: { background: readable(driver.color) } }),
         el("strong", {}, driver.name || driver.driver),
-        el("span.mono.lap-no", {}, `V${lap.lap}`),
+        el("span.mono.lap-no", {}, `L${lap.lap}`),
         el("span.mono.lap-time", {}, lapTime(lap.seconds)),
         lap.compound ? el("span.compound", {
           style: { borderColor: lap.compoundColor || "var(--border)" },
@@ -129,14 +129,14 @@ function build(catalogue, navigate) {
           type: "button",
           // The primary action opens ONE series. Comparison stays optional.
           onclick: () => openInTelemetry(lapRef, navigate),
-        }, "Analizar telemetría"),
+        }, "Analyse telemetry"),
         el("button.btn", {
           type: "button",
           title: state.telemetryComparison
-            ? "Añadir esta vuelta a la comparación activa, sin cambiar la referencia"
-            : "Aún no hay una comparación activa: se abrirá esta vuelta sola",
+            ? "Add this lap to the active comparison, without changing the reference"
+            : "There is no active comparison yet: this lap will open on its own",
           onclick: () => addToComparison(lapRef, navigate),
-        }, "+ Añadir a comparación")),
+        }, "+ Add to the comparison")),
       openInControl(lapRef, {
         navigate, currentSession: currentSessionRef(), energyAvailable,
       })));
@@ -152,15 +152,15 @@ function build(catalogue, navigate) {
 
     const card = chartCard({
       id: "lap-heatmap",
-      title: "Parrilla de vueltas",
-      filename: "vueltas-sesion",
+      title: "Lap grid",
+      filename: "session-laps",
       context: () => exportContext(),
       methodology: {
-        source: "Catálogo canónico de vueltas de la sesión (FastF1).",
-        filtering: "El filtro «solo válidas» oculta vueltas borradas, de entrada a boxes y sin tiempo.",
-        calculation: "El color compara cada vuelta con la más rápida de la sesión.",
-        assumptions: "Cada celda es una vuelta cronometrada de un piloto.",
-        limitations: "El estado SC/VSC es un dato POR VUELTA; no indica en qué punto de la vuelta ocurrió.",
+        source: "The session's canonical lap catalogue (FastF1).",
+        filtering: "The \u201cvalid only\u201d filter hides deleted laps, pit laps and laps with no time.",
+        calculation: "The colour compares each lap with the fastest of the session.",
+        assumptions: "Each cell is one timed lap by one driver.",
+        limitations: "The SC/VSC status is a PER-LAP fact; it does not say where in the lap it happened.",
       },
       csv: () => shown.flatMap((d) => (d.laps || []).map((l) => ({
         year: state.year, round: state.round, session: state.session,
@@ -171,16 +171,16 @@ function build(catalogue, navigate) {
     });
     card.setControls([
       segmented({
-        label: "Mostrar",
-        options: [{ value: "all", label: "Todas" }, { value: "valid", label: "Solo válidas" }],
+        label: "Show",
+        options: [{ value: "all", label: "All" }, { value: "valid", label: "Valid only" }],
         value: ui.validOnly ? "valid" : "all",
         onChange: (value) => { ui.validOnly = value === "valid"; renderGrid(); },
       }),
     ]);
-    card.setMeta([`${shown.length} pilotos`, `${maxLap} vueltas`]);
-    card.setNote("Clic en una celda para seleccionar esa vuelta exacta.");
+    card.setMeta([`${shown.length} drivers`, `${maxLap} laps`]);
+    card.setNote("Click a cell to select that exact lap.");
 
-    const header = el("tr", el("th.corner", {}, "V"),
+    const header = el("tr", el("th.corner", {}, "L"),
       ...shown.map((d) => el("th", { title: d.name || d.driver },
         el("span.bar", { style: { background: readable(d.color) } }), d.driver)));
 
@@ -231,29 +231,29 @@ function cellStatus(lap) {
 }
 
 function statusShort(status) {
-  return { deleted: "ANUL", pit: "BOX", notime: "—" }[status] || "—";
+  return { deleted: "DEL", pit: "PIT", notime: "—" }[status] || "—";
 }
 
 function statusTags(lap) {
   const tags = [];
-  if (lap.deleted) tags.push(["deleted", "ANULADA"]);
-  if (lap.pit) tags.push(["pit", "BOXES"]);
-  if (lap.personalBest) tags.push(["pb", "MEJOR PERSONAL"]);
-  if (lap.clean) tags.push(["clean", "REPRESENTATIVA"]);
+  if (lap.deleted) tags.push(["deleted", "DELETED"]);
+  if (lap.pit) tags.push(["pit", "PIT"]);
+  if (lap.personalBest) tags.push(["pb", "PERSONAL BEST"]);
+  if (lap.clean) tags.push(["clean", "REPRESENTATIVE"]);
   // Lap-level race control. Deliberately not placed anywhere within the lap.
   if (lap.neutral) tags.push(["neutral", "SC/VSC"]);
-  if (lap.yellow) tags.push(["yellow", "AMARILLA"]);
+  if (lap.yellow) tags.push(["yellow", "YELLOW"]);
   return tags.map(([kind, label]) => el("span.lap-tag", { dataset: { kind } }, label));
 }
 
 function cellTitle(driver, lap) {
-  const parts = [`${driver.name || driver.driver} · V${lap.lap}`];
-  parts.push(Number.isFinite(lap.seconds) ? lapTime(lap.seconds) : "sin tiempo");
+  const parts = [`${driver.name || driver.driver} · L${lap.lap}`];
+  parts.push(Number.isFinite(lap.seconds) ? lapTime(lap.seconds) : "no time");
   if (lap.compound) parts.push(lap.compound);
-  if (lap.deleted) parts.push("anulada");
-  if (lap.pit) parts.push("entrada/salida de boxes");
-  if (lap.neutral) parts.push("SC/VSC en esta vuelta");
-  if (lap.clean) parts.push("elegible como representativa");
+  if (lap.deleted) parts.push("deleted");
+  if (lap.pit) parts.push("pit in/out lap");
+  if (lap.neutral) parts.push("SC/VSC on this lap");
+  if (lap.clean) parts.push("eligible as representative");
   return parts.join(" · ");
 }
 
@@ -275,8 +275,8 @@ function idealLapCard(ideal, navigate, energyAvailable, select, drivers) {
   const rows = ideal.drivers || [];
   const card = chartCard({
     id: "ideal-lap",
-    title: "Vuelta ideal",
-    filename: "vuelta-ideal",
+    title: "Ideal lap",
+    filename: "ideal-lap",
     context: () => exportContext(),
     methodology: ideal.methodology,
     csv: () => rows.map((r) => ({
@@ -287,21 +287,21 @@ function idealLapCard(ideal, navigate, energyAvailable, select, drivers) {
       s1_lap: r.sectors[0].lap ?? "", s2_lap: r.sectors[1].lap ?? "", s3_lap: r.sectors[2].lap ?? "",
     })),
   });
-  card.setMeta([`${rows.length} pilotos`,
-    ideal.deletedLapsExcluded ? `${ideal.deletedLapsExcluded} vuelta(s) anulada(s) excluida(s)` : "sin vueltas anuladas"]);
+  card.setMeta([`${rows.length} drivers`,
+    ideal.deletedLapsExcluded ? `${ideal.deletedLapsExcluded} deleted lap(s) excluded` : "no deleted laps"]);
   // The backend returns ideal - best, which is <= 0. The table shows the time
-  // available as a positive magnitude, because "puedes ganar 0.056 s" is what
+  // available as a positive magnitude, because "0.056 s there for the taking" is what
   // the number means to a reader. The sign convention is stated, and the CSV
   // keeps the backend's signed value untouched.
-  card.setNote("Potencial = tiempo disponible si los tres mejores sectores se juntaran en una vuelta. "
-    + "Es aritmética de sectores: no existe telemetría de la vuelta ideal y no se sintetiza ninguna. "
-    + "Clic en un sector para seleccionar la vuelta de la que salió.");
+  card.setNote("Potential = the time available if the three best sectors came together on one lap. "
+    + "It is sector arithmetic: no ideal lap exists on the wire and none is synthesised. "
+    + "Click a sector to select the lap it came from.");
 
   const body = el("div.ideal-wrap",
     el("table.data.compact.ideal-table",
       el("thead", el("tr",
-        el("th", {}, "Piloto"), el("th", {}, "Mejor"), el("th", {}, "Ideal"),
-        el("th", {}, "Potencial"), el("th", {}, "S1"), el("th", {}, "S2"), el("th", {}, "S3"))),
+        el("th", {}, "Driver"), el("th", {}, "Best"), el("th", {}, "Ideal"),
+        el("th", {}, "Potential"), el("th", {}, "S1"), el("th", {}, "S2"), el("th", {}, "S3"))),
       el("tbody", rows.map((row) => {
         const driver = (drivers || []).find((d) => d.driver === row.driver);
         const sectorCell = (index) => {
@@ -313,9 +313,9 @@ function idealLapCard(ideal, navigate, energyAvailable, select, drivers) {
           });
           return el("td", {}, el("button.sector-source", {
             type: "button",
-            title: `${row.driver} · V${sector.lap} — la vuelta de la que salió este ${sector.sector}. `
-              + "Se añade a la comparación, así que se puede poner al lado de su mejor vuelta.",
-            "aria-label": `Añadir ${lapLabel(lapRef)} a la comparación`,
+            title: `${row.driver} · L${sector.lap} \u2014 the lap this ${sector.sector} came from. `
+              + "It is added to the comparison, so it can sit beside their best lap.",
+            "aria-label": `Add ${lapLabel(lapRef)} to the comparison`,
             onclick: () => {
               // Selecting first keeps the page coherent if the user stays.
               const lap = driver && (driver.laps || []).find((l) => l.lap === sector.lap);
@@ -326,7 +326,7 @@ function idealLapCard(ideal, navigate, energyAvailable, select, drivers) {
                  to be impossible because they were the same driver. */
               addToComparison(lapRef, navigate);
             },
-          }, `V${sector.lap}`));
+          }, `L${sector.lap}`));
         };
         return el("tr",
           el("th", {}, el("span.summary-series",

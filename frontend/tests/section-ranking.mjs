@@ -333,7 +333,7 @@ assert.match(workspaceSrc, /onRankRange\?\.\(\{ start, end, domain: lapDistance 
   "the window travels as metres plus the lap they were measured on");
 assert.match(workspaceSrc, /rankRangeButton\.classList\.toggle\("hidden", full \|\| !onRankRange\)/,
   "a whole lap is not a segment, so the button is not offered for one");
-assert.doesNotMatch(workspaceSrc.split("rankRangeButton")[1].split("}, \"Ranking del tramo\")")[0],
+assert.doesNotMatch(workspaceSrc.split("rankRangeButton")[1].split("}, \"Rank this stretch\")")[0],
   /setRange|sel\.|reference/, "handing the range over changes nothing about this comparison");
 const telemetrySrc = await read("../js/views/telemetry.js");
 assert.match(telemetrySrc, /state\.sectionRange = \{/, "the view parks it in state");
