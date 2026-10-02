@@ -50,11 +50,11 @@ assert.match(components, /minmax\(min\(560px, 100%\)/,
   "and still fits a 320px viewport");
 
 /* ---- 2. the lift & coast heading ----------------------------------------- */
-assert.match(driving, /el\("h2", \{\}, "Lift & coast estimado"\)/,
+assert.match(driving, /el\("h2", \{\}, "Estimated lift & coast"\)/,
   "the title is the title");
 assert.doesNotMatch(driving, /badge-derived/,
-  "the Derivado chip is gone from it");
-assert.match(driving, /se infiere del pedal, no se mide/,
+  "the Derived chip is gone from it");
+assert.match(driving, /inferred from the pedal, not measured/,
   "and the caveat it was duplicating is still there, in the lede");
 
 /* ---- 3. a rotated axis title is bounded by the axis, not by its band ------ */
@@ -102,12 +102,12 @@ assert.match(race, /const isPractice = !isQuali/,
   "practice is detected from the data, not from a session code");
 assert.match(race, /rows\.some\(\(r\) => r\.best\)/);
 assert.match(race, /!rows\.some\(\(r\) => r\.time \|\| r\.points \|\| r\.grid\)/);
-assert.match(race, /\["Pos", "Piloto", "Equipo", "Mejor vuelta", "Gap", "Vueltas"\]/,
+assert.match(race, /\["Pos", "Driver", "Team", "Best lap", "Gap", "Laps"\]/,
   "and gets best lap and gap");
-assert.match(race, /\["Pos", "Piloto", "Equipo", "Q1", "Q2", "Q3"\]/, "qualifying keeps its segments");
-assert.match(race, /\["Pos", "Piloto", "Equipo", "Parrilla", "Tiempo", "Puntos", "Estado"\]/,
+assert.match(race, /\["Pos", "Driver", "Team", "Q1", "Q2", "Q3"\]/, "qualifying keeps its segments");
+assert.match(race, /\["Pos", "Driver", "Team", "Grid", "Time", "Points", "Status"\]/,
   "and only a race gets grid, points and classification status");
-assert.match(race, /mejor_vuelta: r\.best, gap: r\.gap, vueltas: r\.laps/,
+assert.match(race, /best_lap: r\.best, gap: r\.gap, laps: r\.laps/,
   "the export carries them too");
 
 

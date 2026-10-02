@@ -1,5 +1,5 @@
 /* ==========================================================================
-   CONDUCCIÓN & ENERGÍA
+   DRIVING & ENERGY
    --------------------------------------------------------------------------
    How a lap was driven, rather than how fast it was. Four mutually exclusive
    states — full throttle, partial throttle, coast, brake — that add up to the
@@ -8,7 +8,7 @@
 
    The line between the two is the point of this section. Coast is a fact about
    the pedal. Lift & coast is a guess about an intention, and it is labelled
-   DERIVADO everywhere it appears, because the public feed carries no energy or
+   DERIVED everywhere it appears, because the public feed carries no energy or
    fuel-management flag at all.
    ========================================================================== */
 
@@ -26,10 +26,10 @@ import { tipHtml } from "./pace.js";
 import { availabilityFor, drivingShares } from "../analysisModel.js";
 import { DASH, num, pct, isNum, lapTime, readable } from "../format.js";
 
-const NO_THROTTLE = "Sin dato de acelerador";
+const NO_THROTTLE = "No throttle data";
 
 /**
- * The whole Conducción & energía tab.
+ * The whole Driving & energy tab.
  * @param {object} analysis  the normalized analysis model: one entry per
  *                            selected series, historical ones included
  */
@@ -54,7 +54,7 @@ export function drivingBlock({ trackChart, compare, analysis }) {
 /* ========================================================================== */
 function renderDrivingState(stateSlot, rankSlot, trackChart, analysis) {
   /* One control. Which lap each series is was decided by its LapRef long
-     before this card existed, so the "vuelta rápida / representativa" toggle
+     before this card existed, so the "fastest / representative lap" toggle
      that used to live here is gone: it asked the session a second question and
      answered it for laps nobody had selected. The basis is a genuine choice
      about how to read the same lap, and both weightings already travelled with
@@ -66,8 +66,8 @@ function renderDrivingState(stateSlot, rankSlot, trackChart, analysis) {
   mount(stateSlot,
     el("div.section-head",
       el("div",
-        el("h2", {}, "Conducción"),
-        el("p.lede", {}, "Cómo se reparte una vuelta entre acelerador, inercia y freno.")),
+        el("h2", {}, "Driving"),
+        el("p.lede", {}, "How a lap splits between throttle, coasting and brake.")),
       el("div.rule")),
     stateCard.node);
   mount(rankSlot, ranksCard.node);
@@ -81,24 +81,24 @@ function renderDrivingState(stateSlot, rankSlot, trackChart, analysis) {
   function buildStateCard() {
     const card = chartCard({
       id: "driving-state",
-      title: "Estado de conducción",
-      filename: "estado-conduccion",
+      title: "Driving state",
+      filename: "driving-state",
       methodology: analysis?.methodology || null,
       context: () => exportContext(),
       csv: () => rows().map((r) => ({
-        serie_id: r.id,
-        piloto: r.abbr,
-        temporada: r.year ?? "",
-        sesion: r.session || "",
-        equipo: r.team || "",
-        vuelta_usada: r.lap ?? "",
-        regla_de_vuelta: r.selectionRule || "",
-        base: ui.basis === "distance" ? "distancia" : "tiempo",
-        a_fondo_pct: r.available ? r.shares.full : "",
-        gas_parcial_pct: r.available ? r.shares.partial : "",
+        series_id: r.id,
+        driver: r.abbr,
+        season: r.year ?? "",
+        session: r.session || "",
+        team: r.team || "",
+        lap_used: r.lap ?? "",
+        lap_rule: r.selectionRule || "",
+        basis: ui.basis === "distance" ? "distance" : "time",
+        full_throttle_pct: r.available ? r.shares.full : "",
+        partial_throttle_pct: r.available ? r.shares.partial : "",
         coast_pct: r.available ? r.shares.coast : "",
-        freno_pct: r.available ? r.shares.brake : "",
-        acelerador_valido: r.available,
+        brake_pct: r.available ? r.shares.brake : "",
+        throttle_valid: r.available,
       })),
     });
     const box = el("div.chart");
@@ -110,8 +110,8 @@ function renderDrivingState(stateSlot, rankSlot, trackChart, analysis) {
       segmented({
         label: "Base",
         options: [
-          { value: "time", label: "Por tiempo", title: "Ponderado por el tiempo real entre muestras" },
-          { value: "distance", label: "Por distancia", title: "Ponderado por la distancia recorrida" },
+          { value: "time", label: "By time", title: "Weighted by the real time between samples" },
+          { value: "distance", label: "By distance", title: "Weighted by the distance covered" },
         ],
         value: ui.basis,
         onChange: (v) => { ui.basis = v; redraw(); ranksCard.redraw(); },
@@ -126,18 +126,18 @@ function renderDrivingState(stateSlot, rankSlot, trackChart, analysis) {
       const list = rows();
       const missing = list.filter((r) => !r.available);
       card.setMeta([
-        `${list.length - missing.length} ${list.length - missing.length === 1 ? "vuelta" : "vueltas"}`,
-        ui.basis === "distance" ? "% de distancia" : "% de tiempo",
+        `${list.length - missing.length} ${list.length - missing.length === 1 ? "lap" : "laps"}`,
+        ui.basis === "distance" ? "% of distance" : "% of time",
         seasonsLabel(list),
       ].filter(Boolean));
       card.setNote(missing.length
-        ? `${missing.map((r) => `${r.label}: ${r.reason}`).join(" · ")}. Eso es un dato que falta, no un 0 %.`
-        : "Los cuatro estados son excluyentes y suman exactamente el 100 % de la vuelta.");
+        ? `${missing.map((r) => `${r.label}: ${r.reason}`).join(" · ")}. That is missing data, not a 0 %.`
+        : "The four states are mutually exclusive and add up to exactly 100 % of the lap.");
 
       return stackedSpec({
         rows: list,
         segments: DRIVING_SEGMENTS,
-        valueLabel: ui.basis === "distance" ? "% de la distancia de vuelta" : "% del tiempo de vuelta",
+        valueLabel: ui.basis === "distance" ? "% of the lap distance" : "% of the lap time",
         format: (v) => `${v.toFixed(1)}`,
         tooltip: (payload) => stateTooltip(payload.row, payload.key),
       });
@@ -146,15 +146,15 @@ function renderDrivingState(stateSlot, rankSlot, trackChart, analysis) {
 
   function stateTooltip(row, key) {
     if (!row.available) {
-      return tipHtml(row.label, row.color, [["Acelerador", NO_THROTTLE]], row.reason);
+      return tipHtml(row.label, row.color, [["Throttle", NO_THROTTLE]], row.reason);
     }
-    const unit = ui.basis === "distance" ? "% de distancia" : "% de tiempo";
+    const unit = ui.basis === "distance" ? "% of distance" : "% of time";
     return tipHtml(row.label, row.color,
       DRIVING_SEGMENTS.map((seg) => [
         seg.label + (seg.key === key ? " ◂" : ""),
         `${row.shares[seg.key].toFixed(1)} %`,
       ]),
-      `${unit} · ${row.lap != null ? `V${row.lap}` : ""} ${row.lapTime || ""}`.trim());
+      `${unit} · ${row.lap != null ? `L${row.lap}` : ""} ${row.lapTime || ""}`.trim());
   }
 
   /**
@@ -173,7 +173,7 @@ function renderDrivingState(stateSlot, rankSlot, trackChart, analysis) {
         id: series.id,
         label: series.fullLabel || series.label || series.driver,
         abbr: series.driver,
-        sublabel: series.lap != null ? `V${series.lap} · ${series.lapTime || DASH}` : null,
+        sublabel: series.lap != null ? `L${series.lap} · ${series.lapTime || DASH}` : null,
         color: series.color,
         team: series.team,
         year: series.year,
@@ -191,10 +191,10 @@ function renderDrivingState(stateSlot, rankSlot, trackChart, analysis) {
     });
   }
 
-  /** "3 temporadas" only when the selection actually spans more than one. */
+  /** "3 seasons" only when the selection actually spans more than one. */
   function seasonsLabel(list) {
     const years = new Set(list.map((r) => r.year).filter((y) => y != null));
-    return years.size > 1 ? `${years.size} temporadas` : null;
+    return years.size > 1 ? `${years.size} seasons` : null;
   }
 
   /** The chart wants an ordered list of segments; the tooltip wants a lookup
@@ -213,19 +213,19 @@ function renderDrivingState(stateSlot, rankSlot, trackChart, analysis) {
     let tab = "full";
     const card = chartCard({
       id: "driving-rankings",
-      title: "Reparto de la vuelta, estado por estado",
-      filename: "ranking-conduccion",
+      title: "The lap split, state by state",
+      filename: "driving-ranking",
       methodology: analysis?.methodology || null,
       context: () => exportContext(),
       csv: () => rankRows().map((r) => ({
-        serie_id: r.id,
-        piloto: r.payload.abbr,
-        temporada: r.payload.year ?? "",
-        equipo: r.team || "",
-        estado: SEGMENT_LABEL[tab],
-        base: ui.basis === "distance" ? "distancia" : "tiempo",
-        porcentaje: isNum(r.value) ? r.value : "",
-        vuelta: r.payload.lap ?? "",
+        series_id: r.id,
+        driver: r.payload.abbr,
+        season: r.payload.year ?? "",
+        team: r.team || "",
+        state: SEGMENT_LABEL[tab],
+        basis: ui.basis === "distance" ? "distance" : "time",
+        percentage: isNum(r.value) ? r.value : "",
+        lap: r.payload.lap ?? "",
       })),
     });
 
@@ -258,23 +258,23 @@ function renderDrivingState(stateSlot, rankSlot, trackChart, analysis) {
       const list = rankRows();
       card.setMeta([
         SEGMENT_LABEL[tab],
-        ui.basis === "distance" ? "% de distancia" : "% de tiempo",
-        `${list.length} ${list.length === 1 ? "vuelta" : "vueltas"}`,
+        ui.basis === "distance" ? "% of distance" : "% of time",
+        `${list.length} ${list.length === 1 ? "lap" : "laps"}`,
       ]);
       card.setNote(tab === "coast"
-        ? "Coast es un estado observado del pedal: acelerador al 5 % o menos, sin freno. No implica gestión de energía — eso se estima aparte, más abajo."
+        ? "Coast is an observed pedal state: throttle at 5 % or less, no brake. It does not imply energy management \u2014 that is estimated separately, below."
         : null);
       return rankingSpec({
         rows: list.map((r) => ({ ...r, emptyLabel: NO_THROTTLE })),
         zeroBased: true,
-        axisLabel: `${SEGMENT_LABEL[tab]} — % de la vuelta`,
+        axisLabel: `${SEGMENT_LABEL[tab]} \u2014 % of the lap`,
         format: (v) => `${v.toFixed(1)} %`,
         tooltip: (row) => {
           const r = row.payload;
-          if (!r.available) return tipHtml(r.label, r.color, [["Acelerador", NO_THROTTLE]], r.reason);
+          if (!r.available) return tipHtml(r.label, r.color, [["Throttle", NO_THROTTLE]], r.reason);
           return tipHtml(r.label, r.color,
             DRIVING_SEGMENTS.map((seg) => [seg.label, pct(r.shares[seg.key])]),
-            `${r.lap != null ? `V${r.lap}` : ""} ${r.lapTime || ""}`.trim());
+            `${r.lap != null ? `L${r.lap}` : ""} ${r.lapTime || ""}`.trim());
         },
       });
     }
@@ -315,15 +315,15 @@ function renderLiftCoast(slot, analysis, trackChart, compare) {
          already says at length. "estimado" is in the title and the lede states
          outright that this is inferred from the pedal — the honesty is intact
          and the heading stops carrying a chip that repeats it. */
-      el("h2", {}, "Lift & coast estimado"),
-      el("p.lede", {}, "Levantar antes de frenar. El feed público no publica ninguna orden de gestión de energía, así que esto se infiere del pedal, no se mide.")),
+      el("h2", {}, "Estimated lift & coast"),
+      el("p.lede", {}, "Lifting before braking. The public feed publishes no energy-management call at all, so this is inferred from the pedal, not measured.")),
     el("div.rule"));
 
   if (!drivers.length) {
     mount(slot, head, el("section.card", el("div.card-body",
-      emptyState("Sin telemetría utilizable",
+      emptyState("No usable telemetry",
         unavailable.map((item) => `${item.label}: ${item.reason}`).join(" · ")
-          || "Ninguna de las vueltas seleccionadas tiene los canales necesarios (acelerador, freno, velocidad y distancia)."))));
+          || "None of the selected laps has the channels needed (throttle, brake, speed and distance)."))));
     return;
   }
 
@@ -345,15 +345,15 @@ function renderLiftCoast(slot, analysis, trackChart, compare) {
 
   const totalsCard = chartCard({
     id: "lift-coast-total",
-    title: "Lift & coast por vuelta",
+    title: "Lift & coast per lap",
     filename: "lift-coast",
     methodology: data.methodology,
     context: () => exportContext(),
     csv: () => drivers.map((d) => ({
-      piloto: d.driver, equipo: d.team || "", vuelta: d.lap, tiempo_vuelta: d.lapTime,
-      eventos: d.liftCoast.count,
-      distancia_total_m: d.liftCoast.totalDistance,
-      tiempo_total_s: d.liftCoast.totalTime,
+      driver: d.driver, team: d.team || "", lap: d.lap, lap_time: d.lapTime,
+      events: d.liftCoast.count,
+      total_distance_m: d.liftCoast.totalDistance,
+      total_time_s: d.liftCoast.totalTime,
     })),
   });
   const totalsBox = el("div.chart");
@@ -361,16 +361,16 @@ function renderLiftCoast(slot, analysis, trackChart, compare) {
   const totalsSpec = () => rankingSpec({
     rows: totalRows,
     zeroBased: true,
-    axisLabel: "Distancia total en lift & coast (m)",
+    axisLabel: "Total distance in lift & coast (m)",
     format: (v) => `${Math.round(v)} m`,
     tooltip: (row) => {
       const lc = row.payload.liftCoast;
       return tipHtml(row.payload.driver, row.payload.color, [
-        ["Eventos", lc.count],
-        ["Distancia", `${Math.round(lc.totalDistance)} m`],
-        ["Tiempo", `${num(lc.totalTime, 2)} s`],
-        ["Vuelta", `V${row.payload.lap} · ${row.payload.lapTime}`],
-      ], "Estimación derivada del pedal");
+        ["Events", lc.count],
+        ["Distance", `${Math.round(lc.totalDistance)} m`],
+        ["Time", `${num(lc.totalTime, 2)} s`],
+        ["Lap", `L${row.payload.lap} · ${row.payload.lapTime}`],
+      ], "An estimate derived from the pedal");
     },
   });
   totalsCard.setChart(trackChart(createChart(totalsBox, totalsSpec())), totalsSpec);
@@ -379,13 +379,13 @@ function renderLiftCoast(slot, analysis, trackChart, compare) {
   const mapFactory = liftCoastMapFactory(compare, drivers);
   if (mapFactory) totalsCard.setCompanion(mapFactory);
   totalsCard.setMeta([
-    `${drivers.length} pilotos`,
-    `${drivers.reduce((a, d) => a + d.liftCoast.count, 0)} eventos detectados`,
-    "estimación",
+    `${drivers.length} drivers`,
+    `${drivers.reduce((a, d) => a + d.liftCoast.count, 0)} events detected`,
+    "estimate",
   ]);
   totalsCard.setNote(drivers.every((d) => d.liftCoast.count === 0)
-    ? "Ningún tramo de estas vueltas cumple los criterios de lift & coast. En una vuelta lanzada es lo esperable: el paso del acelerador al freno es directo."
-    : "Un evento cuenta sólo si el piloto venía a fondo, levanta sin frenar, el coche pierde velocidad y una frenada real empieza justo después.");
+    ? "No stretch of these laps meets the lift & coast criteria. On a push lap that is what you would expect: the move from throttle to brake is direct."
+    : "An event only counts when the driver was flat out, lifts without braking, the car loses speed and a real braking event starts right afterwards.");
 
   const detail = cornerTable(data, drivers);
   mount(slot, head, totalsCard.node, detail);
@@ -439,17 +439,17 @@ function cornerTable(data, drivers) {
 
   return tableCard({
     id: "lift-coast-corners",
-    title: "Lift & coast por curva",
-    filename: "lift-coast-curvas",
+    title: "Lift & coast per corner",
+    filename: "lift-coast-corners",
     methodology: data.methodology,
     context: () => exportContext(),
     head: [
-      { label: "Curva", sticky: true, align: "left" },
-      { label: "Piloto", align: "left" },
-      { label: "Levanta antes de frenar" },
-      { label: "Distancia en coast" },
-      { label: "Tiempo en coast" },
-      { label: "Velocidad" },
+      { label: "Corner", sticky: true, align: "left" },
+      { label: "Driver", align: "left" },
+      { label: "Lift before braking" },
+      { label: "Coast distance" },
+      { label: "Coast time" },
+      { label: "Speed" },
     ],
     rows: rows.map(({ driver, event }) => [
       el("td.col-driver", {}, event.corner ? `T${event.corner}` : DASH),
@@ -459,19 +459,19 @@ function cornerTable(data, drivers) {
       `${num(event.coastTime, 2)} s`,
       `${Math.round(event.speedIn)} → ${Math.round(event.speedOut)} km/h`,
     ]),
-    meta: [`${rows.length} eventos`, "estimación derivada"],
-    note: "Distancias medidas sobre la traza de la vuelta seleccionada de cada piloto.",
+    meta: [`${rows.length} events`, "a derived estimate"],
+    note: "Distances measured on the trace of each driver's selected lap.",
     csv: () => rows.map(({ driver, event }) => ({
-      curva: event.corner ? `T${event.corner}` : "",
-      piloto: driver.driver,
-      vuelta: driver.lap,
-      levanta_antes_de_frenar_m: event.liftBeforeBrake,
-      distancia_coast_m: event.coastDistance,
-      tiempo_coast_s: event.coastTime,
-      velocidad_entrada_kmh: event.speedIn,
-      velocidad_salida_kmh: event.speedOut,
-      distancia_lift_m: event.liftDistance,
-      distancia_frenada_m: event.brakeDistance,
+      corner: event.corner ? `T${event.corner}` : "",
+      driver: driver.driver,
+      lap: driver.lap,
+      lift_before_braking_m: event.liftBeforeBrake,
+      coast_distance_m: event.coastDistance,
+      coast_time_s: event.coastTime,
+      entry_speed_kmh: event.speedIn,
+      exit_speed_kmh: event.speedOut,
+      lift_distance_m: event.liftDistance,
+      braking_distance_m: event.brakeDistance,
     })),
     exportRows: () => rows.map(({ driver, event }) => ({
       accent: driver.color,
@@ -494,56 +494,56 @@ function cornerTable(data, drivers) {
 function zeroStateCard(data, drivers) {
   const card = chartCard({
     id: "lift-coast-empty",
-    title: "Lift & coast estimado",
+    title: "Estimated lift & coast",
     filename: "lift-coast",
     methodology: data.methodology,
     context: () => exportContext(),
     csv: () => drivers.map((d) => ({
-      piloto: d.driver, equipo: d.team || "", vuelta: d.lap, tiempo_vuelta: d.lapTime,
-      eventos: 0, distancia_total_m: 0, tiempo_total_s: 0,
+      driver: d.driver, team: d.team || "", lap: d.lap, lap_time: d.lapTime,
+      events: 0, total_distance_m: 0, total_time_s: 0,
     })),
   });
-  card.setMeta([`${drivers.length} vueltas analizadas`, "0 eventos", "estimación"]);
+  card.setMeta([`${drivers.length} laps analysed`, "0 events", "estimate"]);
   card.setBody(
     el("div.state",
-      el("div.headline", {}, "No se detectaron eventos de lift & coast válidos"),
+      el("div.headline", {}, "No valid lift & coast events were detected"),
       el("div.detail", {},
-        "En las vueltas seleccionadas no hay ningún tramo en el que el piloto levante "
-        + "viniendo de acelerador alto, el coche pierda velocidad y una frenada real "
-        + "empiece justo después. En una vuelta lanzada es lo esperable: el paso del "
-        + "acelerador al freno es directo.")),
+        "In the selected laps there is no stretch where the driver lifts off high "
+        + "throttle, the car loses speed and a real braking event starts right "
+        + "afterwards. On a push lap that is what you would expect: the move from "
+        + "throttle to brake is direct.")),
     el("div.analysed",
-      el("div.micro", {}, "Vueltas analizadas"),
+      el("div.micro", {}, "Laps analysed"),
       el("div.rows", drivers.map((d) => el("div.row",
         el("span.bar", { style: { background: readable(d.color) } }),
         el("span.name", {}, d.driver),
-        el("span.val", {}, `V${d.lap} · ${d.lapTime}`))))),
+        el("span.val", {}, `L${d.lap} · ${d.lapTime}`))))),
   );
-  card.setNote("Los umbrales del detector se documentan en «Método». No se dibuja ninguna barra "
-    + "porque no hay ninguna magnitud que representar.");
+  card.setNote("The detector's thresholds are documented under \u201cMethod\u201d. No bar is drawn "
+    + "because there is no quantity to represent.");
 
   // The image says the same thing: what was examined, and that the answer was
   // none. A table of the laps analysed, with no bars anywhere — an exported
   // chart of four zero-length bars would be the very thing this card exists to
   // avoid.
-  card.opts.exportTitle = "Lift & coast · sin eventos detectados";
-  card.opts.socialNote = "Estimación derivada · Datos: FastF1";
+  card.opts.exportTitle = "Lift & coast · no events detected";
+  card.opts.socialNote = "A derived estimate · Data: FastF1";
   card.setTableExport(() => ({
-    message: "Ningún tramo cumple los criterios: levantar viniendo de acelerador alto, "
-      + "perder velocidad y frenar justo después. En una vuelta lanzada es lo esperable.",
+    message: "No stretch meets the criteria: lifting off high throttle, losing speed and "
+      + "braking right afterwards. On a push lap that is what you would expect.",
     head: [
-      { label: "Piloto", align: "left" },
-      { label: "Equipo", align: "left" },
-      { label: "Vuelta" },
-      { label: "Tiempo" },
-      { label: "Eventos" },
+      { label: "Driver", align: "left" },
+      { label: "Team", align: "left" },
+      { label: "Lap" },
+      { label: "Time" },
+      { label: "Events" },
     ],
     rows: drivers.map((d) => ({
       accent: d.color,
       cells: [
         { text: d.driver, bold: true },
         { text: d.team || DASH, mono: false, dim: true },
-        { text: d.lap != null ? `V${d.lap}` : DASH },
+        { text: d.lap != null ? `L${d.lap}` : DASH },
         { text: d.lapTime || DASH },
         { text: "0", dim: true },
       ],
@@ -556,7 +556,7 @@ function loadingCard(title) {
   return el("section.card",
     el("header.card-head", el("div.head-text",
       el("h3", {}, title),
-      el("div.meta", el("span", {}, "cargando telemetría…")))),
+      el("div.meta", el("span", {}, "loading telemetry\u2026")))),
     el("div.card-body", el("div.skeleton", { style: { height: "260px" } })));
 }
 

@@ -23,7 +23,7 @@ export async function renderOverview(target, { navigate, trackChart }) {
     const data = await api.overview(state.base);
     state.meta = data;
     return build(data, navigate, trackChart);
-  }, { steps: ["Descargando el timing de la sesión", "Procesando vueltas", "Calculando indicadores"] });
+  }, { steps: ["Downloading the session timing", "Processing laps", "Working out the indicators"] });
 }
 
 function build(data, navigate, trackChart) {
@@ -32,8 +32,8 @@ function build(data, navigate, trackChart) {
   root.append(
     el("div.section-head",
       el("div",
-        el("h2", {}, "Resumen de sesión"),
-        el("p.lede", {}, "Qué ha ocurrido en esta sesión, en seis números y unas pocas conclusiones calculadas.")),
+        el("h2", {}, "Session overview"),
+        el("p.lede", {}, "What happened in this session, in six numbers and a few calculated conclusions.")),
       el("div.rule")),
     kpiGrid(data.kpis),
   );
@@ -41,7 +41,7 @@ function build(data, navigate, trackChart) {
   if (data.provisional) {
     root.append(el("div.notice.info",
       el("span.dot"),
-      el("div", {}, "Sesión reciente: F1 sigue publicando datos, así que algunas cifras pueden cambiar. Recarga en unos minutos para la versión definitiva.")));
+      el("div", {}, "Recent session: F1 is still publishing data, so some figures may change. Reload in a few minutes for the final version.")));
     // A session that may still be running gets the timing tower here, where it
     // is useful, instead of a permanent tab that is empty for every past
     // session.
@@ -100,13 +100,13 @@ function kpiGrid(kpis = []) {
         !missing && kpi.unit ? el("span.unit", {}, kpi.unit) : null),
       kpi.driver ? el("div.who", {}, kpi.driver) : null,
       kpi.note ? el("div.note", {}, kpi.note) : null,
-      kpi.kind === "derived" ? el("span.badge-derived", { title: "Métrica derivada, no una medición directa" }, "derivado") : null);
+      kpi.kind === "derived" ? el("span.badge-derived", { title: "A derived metric, not a direct measurement" }, "derived") : null);
   }));
 }
 
 function formatKpiNumber(kpi) {
   if (!isNum(kpi.value)) return DASH;
-  return kpi.unit === "km/h" || kpi.unit === "vueltas"
+  return kpi.unit === "km/h" || kpi.unit === "laps"
     ? String(Math.round(kpi.value))
     : kpi.value.toFixed(1);
 }
@@ -116,21 +116,21 @@ function insightsBlock(data) {
   const insights = data.insights || [];
   const card = chartCard({
     id: "insights",
-    title: "Conclusiones de la sesión",
-    filename: "conclusiones",
+    title: "Session conclusions",
+    filename: "conclusions",
     methodology: data.methodology,
     context: () => exportContext(),
     csv: () => insights.map((insight, i) => ({
       n: i + 1,
       conclusion: insight.text,
-      como_se_calcula: insight.how,
-      metrica: insight.metric ?? "",
+      how_it_is_calculated: insight.how,
+      metric: insight.metric ?? "",
     })),
   });
-  card.setMeta(["reglas deterministas", "sin interpretación automática"]);
+  card.setMeta(["deterministic rules", "no automatic interpretation"]);
 
   if (!insights.length) {
-    card.setBody(emptyState("Sin conclusiones", "Esta sesión no tiene vueltas representativas suficientes para extraer conclusiones fiables."));
+    card.setBody(emptyState("No conclusions", "This session does not have enough representative laps to draw reliable conclusions."));
     return card.node;
   }
 
@@ -143,7 +143,7 @@ function insightsBlock(data) {
         el("button.how-toggle", {
           type: "button",
           onclick: () => node.classList.toggle("open"),
-        }, "Cómo se calcula"),
+        }, "How it is calculated"),
         el("div.how", {}, insight.how)));
     list.append(node);
   });
@@ -151,7 +151,7 @@ function insightsBlock(data) {
   // Prose, so the export renderer gets prose columns: no monospace, and the
   // conclusion column takes the width it needs.
   card.setTableExport(() => ({
-    head: [{ label: "#", align: "right" }, { label: "Conclusión", align: "left" }],
+    head: [{ label: "#", align: "right" }, { label: "Conclusion", align: "left" }],
     rows: insights.map((insight, i) => ({
       cells: [
         { text: String(i + 1).padStart(2, "0"), dim: true },
@@ -169,45 +169,45 @@ function snapshotBlock(data, navigate) {
 
   if (snap.pace?.length) {
     cards.push(snapCard({
-      title: "Ritmo",
-      subtitle: "Mediana de vueltas representativas",
+      title: "Pace",
+      subtitle: "Median of representative laps",
       rows: snap.pace.map((r) => ({
         color: r.color,
         name: r.driver,
         value: lapTime(r.median),
         aux: r.delta ? delta(r.delta) : null,
       })),
-      go: "Ver distribución de ritmo",
+      go: "See the pace distribution",
       onClick: () => navigate("pace"),
     }));
   }
 
   if (snap.sectors?.length) {
     cards.push(snapCard({
-      title: "Sectores",
-      subtitle: "Mejor tiempo absoluto de cada sector",
+      title: "Sectors",
+      subtitle: "Outright best time in each sector",
       rows: snap.sectors.map((s) => ({
         color: s.color,
         name: `S${s.sector}`,
         value: num(s.seconds, 3),
         aux: s.driver,
       })),
-      go: "Ver matriz de sectores",
+      go: "See the sector matrix",
       onClick: () => navigate("sectors"),
     }));
   }
 
   if (snap.speed?.length) {
     cards.push(snapCard({
-      title: "Velocidad",
-      subtitle: "Speed trap máxima por piloto",
+      title: "Speed",
+      subtitle: "Highest speed trap per driver",
       rows: snap.speed.map((s) => ({
         color: s.color,
         name: s.driver,
         value: `${Math.round(s.speed)} km/h`,
         aux: s.delta ? num(s.delta, 0) : null,
       })),
-      go: "Ver ranking de velocidad",
+      go: "See the speed ranking",
       onClick: () => navigate("sectors"),
     }));
   }
@@ -215,7 +215,7 @@ function snapshotBlock(data, navigate) {
   if (!cards.length) return el("div");
   return el("div",
     el("div.section-head",
-      el("div", el("h2", {}, "Por dónde empezar")),
+      el("div", el("h2", {}, "Where to start")),
       el("div.rule")),
     el("div.snapshot-grid", cards));
 }
@@ -245,57 +245,57 @@ async function loadWeather(slot, trackChart) {
 
   const card = chartCard({
     id: "weather",
-    title: "Condiciones de la sesión",
-    filename: "clima",
+    title: "Session conditions",
+    filename: "weather",
     methodology: {
-      source: "Estación meteorológica del circuito, publicada con el timing de la sesión (FastF1).",
-      filtering: "Se muestran todas las lecturas registradas durante la sesión.",
-      calculation: "Sin cálculo derivado: son las lecturas tal cual, situadas en el minuto de sesión en que se tomaron.",
-      assumptions: "La estación está en el circuito, así que puede no reflejar lluvia localizada en un solo sector.",
-      limitations: "La temperatura de pista es un punto de medición, no un mapa del trazado.",
+      source: "The circuit's weather station, published with the session timing (FastF1).",
+      filtering: "Every reading recorded during the session is shown.",
+      calculation: "No derived calculation: these are the readings as they came, placed at the session minute they were taken.",
+      assumptions: "The station sits at the circuit, so it may not reflect rain localised in a single sector.",
+      limitations: "Track temperature is one measurement point, not a map of the layout.",
     },
     context: () => exportContext(),
     csv: () => data.minutes.map((m, i) => ({
-      minuto: m, tempAire: data.airTemp[i], tempPista: data.trackTemp[i],
-      humedad: data.humidity[i], viento: data.windSpeed[i], lluvia: data.rainfall[i],
+      minute: m, airTemp: data.airTemp[i], trackTemp: data.trackTemp[i],
+      humidity: data.humidity[i], wind: data.windSpeed[i], rainfall: data.rainfall[i],
     })),
   });
 
   const box = el("div.chart");
   card.setBody(box);
   card.setMeta([
-    `${data.minutes.length} lecturas`,
-    data.raining ? "lluvia registrada" : "sin lluvia",
+    `${data.minutes.length} readings`,
+    data.raining ? "rain recorded" : "no rain",
   ]);
   if (data.raining) {
-    card.setNote("Se registró lluvia durante la sesión: los tiempos por vuelta de esos tramos no son comparables con los de pista seca.");
+    card.setNote("Rain was recorded during the session: lap times from those stretches are not comparable with dry-track ones.");
   }
 
   const weatherSpec = () =>linesSpec({
     series: [
       {
-        id: "track", label: "Pista", color: "#e8a33b", highlight: true,
+        id: "track", label: "Track", color: "#e8a33b", highlight: true,
         points: data.minutes.map((m, i) => ({ x: m, y: data.trackTemp[i] })).filter((d) => isNum(d.y)),
       },
       {
-        id: "air", label: "Aire", color: "#46d5c8", highlight: true, styleIndex: 1,
+        id: "air", label: "Air", color: "#46d5c8", highlight: true, styleIndex: 1,
         points: data.minutes.map((m, i) => ({ x: m, y: data.airTemp[i] })).filter((d) => isNum(d.y)),
       },
     ],
-    yLabel: "Temperatura (°C)",
-    xLabel: "Minuto de sesión",
+    yLabel: "Temperature (°C)",
+    xLabel: "Session minute",
     yFormat: (v) => `${v.toFixed(0)}°`,
     xFormat: (v) => String(Math.round(v)),
     labelEnds: true,
     tooltip: ({ x }) => {
       const i = data.minutes.findIndex((m) => m >= x);
       const idx = i < 0 ? data.minutes.length - 1 : i;
-      return tipHtml(`Minuto ${Math.round(x)}`, "#e8a33b", [
-        ["Pista", isNum(data.trackTemp[idx]) ? `${data.trackTemp[idx].toFixed(1)} °C` : DASH],
-        ["Aire", isNum(data.airTemp[idx]) ? `${data.airTemp[idx].toFixed(1)} °C` : DASH],
-        ["Humedad", isNum(data.humidity[idx]) ? `${Math.round(data.humidity[idx])} %` : DASH],
-        ["Viento", isNum(data.windSpeed[idx]) ? `${data.windSpeed[idx].toFixed(1)} m/s` : DASH],
-        ["Lluvia", data.rainfall[idx] ? "Sí" : "No"],
+      return tipHtml(`Minute ${Math.round(x)}`, "#e8a33b", [
+        ["Track", isNum(data.trackTemp[idx]) ? `${data.trackTemp[idx].toFixed(1)} °C` : DASH],
+        ["Air", isNum(data.airTemp[idx]) ? `${data.airTemp[idx].toFixed(1)} °C` : DASH],
+        ["Humidity", isNum(data.humidity[idx]) ? `${Math.round(data.humidity[idx])} %` : DASH],
+        ["Wind", isNum(data.windSpeed[idx]) ? `${data.windSpeed[idx].toFixed(1)} m/s` : DASH],
+        ["Rain", data.rainfall[idx] ? "Yes" : "No"],
       ]);
     },
   });
@@ -317,41 +317,41 @@ async function loadBriefing(slot) {
   const deep = data.deep;
   const stats = [];
   if (isNum(data.summary?.poleWinPct)) {
-    stats.push(["La pole gana", `${Math.round(data.summary.poleWinPct)} %`, `${data.editions.length} ediciones`]);
+    stats.push(["Pole wins", `${Math.round(data.summary.poleWinPct)} %`, `${data.editions.length} editions`]);
   }
   if (isNum(data.summary?.avgAbsChange)) {
-    stats.push(["Cambio medio parrilla → meta", `${data.summary.avgAbsChange.toFixed(1)}`, "posiciones"]);
+    stats.push(["Average grid → finish change", `${data.summary.avgAbsChange.toFixed(1)}`, "positions"]);
   }
   if (deep) {
-    if (isNum(deep.medianStops)) stats.push(["Paradas típicas", String(deep.medianStops), `edición ${deep.year}`]);
-    if (isNum(deep.pitLoss)) stats.push(["Coste de parar", `${deep.pitLoss.toFixed(1)} s`, "pérdida neta estimada"]);
-    stats.push(["Safety Car", deep.hadSC ? `Sí · ${deep.scLaps} vueltas` : "No", `edición ${deep.year}`]);
+    if (isNum(deep.medianStops)) stats.push(["Typical stops", String(deep.medianStops), `${deep.year} edition`]);
+    if (isNum(deep.pitLoss)) stats.push(["Cost of stopping", `${deep.pitLoss.toFixed(1)} s`, "estimated net loss"]);
+    stats.push(["Safety Car", deep.hadSC ? `Yes · ${deep.scLaps} laps` : "No", `${deep.year} edition`]);
   }
 
   mount(slot,
-    el("div.section-head", el("div", el("h2", {}, "Ficha del Gran Premio")), el("div.rule")),
+    el("div.section-head", el("div", el("h2", {}, "Grand Prix record")), el("div.rule")),
     stats.length ? el("div.kpi-grid", stats.map(([label, value, note]) =>
       el("div.kpi", el("div.label", {}, label), el("div.value", {}, value),
         note ? el("div.note", {}, note) : null))) : null,
     tableCard({
       id: "gp-history",
-      title: "Últimas ediciones",
-      filename: "ficha-gp",
+      title: "Recent editions",
+      filename: "gp-record",
       methodology: {
-        source: "Resultados históricos del mismo Gran Premio (Ergast) y datos de la última edición vía FastF1.",
-        filtering: "Hasta cinco temporadas anteriores en las que el evento se disputó.",
-        calculation: "Sin cálculo en la tabla. Los indicadores de arriba son porcentajes y medianas sobre esas ediciones.",
-        assumptions: "Se identifica el mismo Gran Premio por nombre o localidad.",
-        limitations: "Un cambio de trazado o de fecha hace que las ediciones no sean estrictamente comparables.",
+        source: "Historical results from the same Grand Prix (Ergast) and data from the latest edition via FastF1.",
+        filtering: "Up to five previous seasons in which the event was run.",
+        calculation: "No calculation in the table. The indicators above are percentages and medians over those editions.",
+        assumptions: "The same Grand Prix is identified by name or locality.",
+        limitations: "A change of layout or date makes editions not strictly comparable.",
       },
       context: () => exportContext(),
       head: [
-        { label: "Año", sticky: true },
-        { label: "Ganador", align: "left" },
-        { label: "Equipo", align: "left" },
-        { label: "Desde" },
+        { label: "Year", sticky: true },
+        { label: "Winner", align: "left" },
+        { label: "Team", align: "left" },
+        { label: "From" },
         { label: "Pole" },
-        { label: "¿Ganó la pole?" },
+        { label: "Pole won?" },
       ],
       rows: data.editions.map((e) => [
         el("td.col-driver", {}, e.year),
@@ -359,15 +359,15 @@ async function loadBriefing(slot) {
         el("td", { style: { textAlign: "left", fontFamily: "var(--font)" } }, e.winnerTeam || DASH),
         isNum(e.winnerGrid) ? `P${Math.round(e.winnerGrid)}` : null,
         e.pole || null,
-        el("td", { class: e.poleWon ? "" : "none" }, e.poleWon ? "Sí" : "No"),
+        el("td", { class: e.poleWon ? "" : "none" }, e.poleWon ? "Yes" : "No"),
       ]),
-      meta: [data.event || "", `${data.editions.length} ediciones`],
+      meta: [data.event || "", `${data.editions.length} editions`],
       csv: () => data.editions.map((e) => ({
-        anio: e.year, ganador: e.winner, equipo: e.winnerTeam,
-        desdeParrilla: e.winnerGrid, pole: e.pole, ganoLaPole: e.poleWon,
-        cambioMedioPosiciones: e.avgAbsChange,
+        year: e.year, winner: e.winner, team: e.winnerTeam,
+        fromGrid: e.winnerGrid, pole: e.pole, poleWon: e.poleWon,
+        avgPositionChange: e.avgAbsChange,
       })),
-      note: "Histórico del mismo Gran Premio en temporadas anteriores. Sirve como contexto del circuito, no como predicción.",
+      note: "The same Grand Prix in previous seasons. It is context for the circuit, not a prediction.",
     }).node);
 }
 
@@ -376,47 +376,47 @@ async function loadLiveTower(slot) {
   let timer = null;
   let rows = [];
 
-  const badge = el("span.session-tag.live-tag.hidden", {}, "● EN VIVO");
+  const badge = el("span.session-tag.live-tag.hidden", {}, "● LIVE");
   const body = el("div");
 
   const card = chartCard({
     id: "live-tower",
-    title: "Torre de tiempos",
-    filename: "torre-tiempos",
+    title: "Timing tower",
+    filename: "timing-tower",
     methodology: {
-      source: "Última vuelta publicada por el timing de F1 para cada coche.",
-      filtering: "Ninguno: la torre es el estado en bruto de la sesión, incluidas vueltas de box y vueltas lentas.",
-      calculation: "Sin cálculo. Posición, última vuelta, mejor vuelta, compuesto, vida del neumático y paradas tal y como los publica el timing.",
-      assumptions: "Durante una sesión en curso los valores cambian; fuera de sesión son el estado final publicado.",
-      limitations: "El timing puede tardar en publicar la última vuelta de un coche. Un valor que no ha llegado se muestra como «—».",
+      source: "The last lap F1 timing published for each car.",
+      filtering: "None: the tower is the raw state of the session, pit laps and slow laps included.",
+      calculation: "No calculation. Position, last lap, best lap, compound, tyre life and stops exactly as timing publishes them.",
+      assumptions: "During a running session the values change; outside one they are the final published state.",
+      limitations: "Timing can be slow to publish a car's last lap. A value that has not arrived is shown as \u201c\u2014\u201d.",
     },
     context: () => exportContext(),
     csv: () => rows.map((r) => ({
-      posicion: r.position, piloto: r.driver, equipo: r.team,
-      vuelta: r.lap, ultima_vuelta: r.lastLap, mejor_vuelta: r.bestLap,
-      compuesto: r.compound || "", vida_neumatico_vueltas: r.tyreLife, paradas: r.stops,
+      position: r.position, driver: r.driver, team: r.team,
+      lap: r.lap, last_lap: r.lastLap, best_lap: r.bestLap,
+      compound: r.compound || "", tyre_life_laps: r.tyreLife, stops: r.stops,
     })),
   });
   card.titleNode.append(" ", badge);
   card.setBody(body);
-  card.setMeta(["última vuelta publicada por el timing"]);
+  card.setMeta(["the last lap published by timing"]);
   card.setControls([
     toggle({
       label: "Auto 15 s",
       checked: false,
-      title: "Actualizar cada 15 segundos",
+      title: "Refresh every 15 seconds",
       onChange: (on) => {
         clearInterval(timer);
         if (on) timer = setInterval(refresh, 15000);
       },
     }),
-    el("button.tool-btn", { type: "button", onclick: () => refresh() }, "Actualizar"),
+    el("button.tool-btn", { type: "button", onclick: () => refresh() }, "Refresh"),
   ]);
   card.setTableExport(() => ({
     head: [
-      { label: "Pos", align: "right" }, { label: "Piloto", align: "left" },
-      { label: "Vuelta" }, { label: "Última" }, { label: "Mejor" },
-      { label: "Comp." }, { label: "Vida" }, { label: "Paradas" },
+      { label: "Pos", align: "right" }, { label: "Driver", align: "left" },
+      { label: "Lap" }, { label: "Last" }, { label: "Best" },
+      { label: "Comp." }, { label: "Life" }, { label: "Stops" },
     ],
     rows: rows.map((r) => ({
       accent: r.color,
@@ -448,16 +448,16 @@ async function loadLiveTower(slot) {
       badge.classList.toggle("hidden", !data.live);
       rows = data.rows || [];
       if (!rows.length) {
-        mount(body, emptyState("Sin torre de tiempos todavía", data.message
-          || "F1 aún no ha publicado datos para esta sesión."));
+        mount(body, emptyState("No timing tower yet", data.message
+          || "F1 has not published data for this session yet."));
         return;
       }
       mount(body, dataTable({
         head: [
           { label: "Pos", sticky: true },
-          { label: "Piloto", align: "left" },
-          { label: "Vuelta" }, { label: "Última" }, { label: "Mejor" },
-          { label: "Comp." }, { label: "Vida" }, { label: "Paradas" },
+          { label: "Driver", align: "left" },
+          { label: "Lap" }, { label: "Last" }, { label: "Best" },
+          { label: "Comp." }, { label: "Life" }, { label: "Stops" },
         ],
         rows: rows.map((r) => [
           el("td.col-driver", {}, r.position ?? DASH),
@@ -471,19 +471,19 @@ async function loadLiveTower(slot) {
         ]),
       }));
     } catch (error) {
-      mount(body, emptyState("Torre no disponible", error.message));
+      mount(body, emptyState("Tower not available", error.message));
     }
   }
 }
 
 /* ---------------- Filtering transparency ---------------- */
 const REMOVAL_LABELS = {
-  noTime: "sin tiempo",
-  pitLap: "entrada/salida de box",
-  deleted: "anuladas",
-  neutralised: "SC / VSC / roja",
-  yellow: "bandera amarilla",
-  offPace: "fuera de ritmo",
+  noTime: "no time",
+  pitLap: "pit in/out lap",
+  deleted: "deleted",
+  neutralised: "SC / VSC / red",
+  yellow: "yellow flag",
+  offPace: "off the pace",
 };
 
 export function filteringSummary(filtering) {
@@ -491,7 +491,7 @@ export function filteringSummary(filtering) {
   const removed = Object.entries(filtering.removed || {})
     .map(([key, value]) => `${REMOVAL_LABELS[key] || key}: ${value}`);
   return el("div.filter-summary",
-    el("span", {}, ["n = ", el("b", {}, `${filtering.kept}`), " vueltas representativas de ", el("b", {}, `${filtering.total}`)]),
+    el("span", {}, ["n = ", el("b", {}, `${filtering.kept}`), " representative laps of ", el("b", {}, `${filtering.total}`)]),
     ...removed.map((text) => el("span", {}, text)));
 }
 
@@ -503,43 +503,43 @@ function filteringBlock(data) {
   // One list of facts, rendered three ways: as the summary on the page, as the
   // CSV, and as the export table.
   const facts = () => [
-    { concepto: "pilotos", valor: counts.drivers ?? "", unidad: "" },
-    { concepto: "vueltas registradas", valor: counts.laps ?? "", unidad: "vueltas" },
-    { concepto: "vueltas representativas", valor: counts.cleanLaps ?? "", unidad: "vueltas" },
+    { item: "drivers", value: counts.drivers ?? "", unit: "" },
+    { item: "laps recorded", value: counts.laps ?? "", unit: "laps" },
+    { item: "representative laps", value: counts.cleanLaps ?? "", unit: "laps" },
     ...removed.map(([key, value]) => ({
-      concepto: `descartadas · ${REMOVAL_LABELS[key] || key}`, valor: value, unidad: "vueltas",
+      item: `discarded · ${REMOVAL_LABELS[key] || key}`, value, unit: "laps",
     })),
-    { concepto: "compuestos usados", valor: (counts.compounds || []).join(" "), unidad: "" },
+    { item: "compounds used", value: (counts.compounds || []).join(" "), unit: "" },
     ...conditionRows(data.conditions),
   ];
 
   const card = chartCard({
     id: "session-data",
-    title: "Datos de la sesión",
-    filename: "datos-sesion",
+    title: "Session data",
+    filename: "session-data",
     methodology: data.methodology,
     context: () => exportContext(),
     csv: facts,
   });
   card.setMeta([
-    `${counts.drivers ?? DASH} pilotos`,
-    `${counts.laps ?? DASH} vueltas registradas`,
-    `${counts.cleanLaps ?? DASH} representativas`,
+    `${counts.drivers ?? DASH} drivers`,
+    `${counts.laps ?? DASH} laps recorded`,
+    `${counts.cleanLaps ?? DASH} representative`,
   ]);
   card.setBody(
     filteringSummary(data.filtering),
     counts.compounds?.length
       ? el("div.filter-summary", { style: { marginTop: "8px" } },
-        el("span", {}, ["compuestos usados: ", el("b", {}, counts.compounds.join(" · "))]))
+        el("span", {}, ["compounds used: ", el("b", {}, counts.compounds.join(" · "))]))
       : null,
     conditionsRow(data.conditions));
   card.setTableExport(() => ({
-    head: [{ label: "Concepto", align: "left" }, { label: "Valor", align: "right" }, { label: "Unidad", align: "left" }],
+    head: [{ label: "Item", align: "left" }, { label: "Value", align: "right" }, { label: "Unit", align: "left" }],
     rows: facts().map((row) => ({
       cells: [
-        { text: row.concepto, mono: false },
-        { text: String(row.valor ?? DASH) },
-        { text: row.unidad || DASH, mono: false, dim: !row.unidad },
+        { text: row.item, mono: false },
+        { text: String(row.value ?? DASH) },
+        { text: row.unit || DASH, mono: false, dim: !row.unit },
       ],
     })),
   }));
@@ -550,22 +550,22 @@ function filteringBlock(data) {
 function conditionRows(conditions) {
   if (!conditions) return [];
   const rows = [];
-  if (isNum(conditions.airTemp)) rows.push({ concepto: "temperatura del aire", valor: conditions.airTemp.toFixed(1), unidad: "°C" });
-  if (isNum(conditions.trackTemp)) rows.push({ concepto: "temperatura de pista", valor: conditions.trackTemp.toFixed(1), unidad: "°C" });
-  if (isNum(conditions.humidity)) rows.push({ concepto: "humedad", valor: Math.round(conditions.humidity), unidad: "%" });
-  if (isNum(conditions.wind)) rows.push({ concepto: "viento máximo", valor: conditions.wind.toFixed(1), unidad: "m/s" });
-  rows.push({ concepto: "lluvia registrada", valor: conditions.rain ? "sí" : "no", unidad: "" });
+  if (isNum(conditions.airTemp)) rows.push({ item: "air temperature", value: conditions.airTemp.toFixed(1), unit: "°C" });
+  if (isNum(conditions.trackTemp)) rows.push({ item: "track temperature", value: conditions.trackTemp.toFixed(1), unit: "°C" });
+  if (isNum(conditions.humidity)) rows.push({ item: "humidity", value: Math.round(conditions.humidity), unit: "%" });
+  if (isNum(conditions.wind)) rows.push({ item: "peak wind", value: conditions.wind.toFixed(1), unit: "m/s" });
+  rows.push({ item: "rain recorded", value: conditions.rain ? "yes" : "no", unit: "" });
   return rows;
 }
 
 function conditionsRow(conditions) {
   if (!conditions) return null;
   const parts = [];
-  if (isNum(conditions.airTemp)) parts.push(`aire ${conditions.airTemp.toFixed(1)} °C`);
-  if (isNum(conditions.trackTemp)) parts.push(`pista ${conditions.trackTemp.toFixed(1)} °C`);
-  if (isNum(conditions.humidity)) parts.push(`humedad ${Math.round(conditions.humidity)} %`);
-  if (isNum(conditions.wind)) parts.push(`viento máx ${conditions.wind.toFixed(1)} m/s`);
-  if (conditions.rain) parts.push("lluvia registrada");
+  if (isNum(conditions.airTemp)) parts.push(`air ${conditions.airTemp.toFixed(1)} °C`);
+  if (isNum(conditions.trackTemp)) parts.push(`track ${conditions.trackTemp.toFixed(1)} °C`);
+  if (isNum(conditions.humidity)) parts.push(`humidity ${Math.round(conditions.humidity)} %`);
+  if (isNum(conditions.wind)) parts.push(`peak wind ${conditions.wind.toFixed(1)} m/s`);
+  if (conditions.rain) parts.push("rain recorded");
   if (!parts.length) return null;
   return el("div.filter-summary", { style: { marginTop: "8px" } },
     ...parts.map((p) => el("span", {}, p)));

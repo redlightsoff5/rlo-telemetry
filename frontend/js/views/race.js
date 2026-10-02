@@ -26,7 +26,7 @@ export async function renderRace(target, { trackChart, navigate }) {
        decide the state of a control nobody is looking at, so it is started here
        and read whenever it lands. Until then the roster is simply unknown,
        which is the case Open-in already handles by allowing the navigation and
-       letting Energía give the precise reason. */
+       letting Energy give the precise reason. */
     let roster = null;
     api.energyRoster(state.base)
       .then((value) => { roster = value; })
@@ -43,8 +43,8 @@ export async function renderRace(target, { trackChart, navigate }) {
     const root = el("div");
     root.append(el("div.section-head",
       el("div",
-        el("h2", {}, "Carrera"),
-        el("p.lede", {}, "Cómo se decidió: posiciones vuelta a vuelta, diferencias, momentos clave y duelos directos.")),
+        el("h2", {}, "Race"),
+        el("p.lede", {}, "How it was decided: lap-by-lap positions, gaps, key moments and head-to-head duels.")),
       el("div.rule")));
 
     if (moments?.summary) root.append(summaryCard(moments));
@@ -64,36 +64,36 @@ export async function renderRace(target, { trackChart, navigate }) {
     if (moments?.events?.length) root.append(momentsCard(moments));
 
     return root;
-  }, { steps: ["Descargando posiciones y tiempos", "Detectando momentos clave", "Construyendo la vista"] });
+  }, { steps: ["Downloading positions and times", "Detecting the key moments", "Building the view"] });
 }
 
 /* ---------------- Race summary ---------------- */
 function summaryCard(moments) {
   const card = chartCard({
     id: "race-summary",
-    title: "Cómo se ganó",
-    filename: "como-se-gano",
+    title: "How it was won",
+    filename: "how-it-was-won",
     methodology: {
-      source: "Posiciones por vuelta, paradas y estado de pista del timing oficial.",
-      filtering: "Ninguno: el resumen se construye sobre la carrera completa.",
-      calculation: "Frases plantilla rellenadas con los hechos detectados (ganador, posición de partida, paradas, periodos de bandera). No hay generación de texto libre ni interpretación.",
-      assumptions: "Ninguno más allá de los que ya declaran los momentos clave.",
-      limitations: "Es un resumen de lo que dicen los datos de tiempo y posición; no cubre la radio, las penalizaciones ni el contexto deportivo.",
+      source: "Lap-by-lap positions, pit stops and track status from official timing.",
+      filtering: "None: the summary is built on the complete race.",
+      calculation: "Template sentences filled with the detected facts (winner, starting position, stops, flag periods). There is no free text generation and no interpretation.",
+      assumptions: "None beyond those the key moments already declare.",
+      limitations: "It summarises what the timing and position data say; it does not cover team radio, penalties or the sporting context.",
     },
     context: () => exportContext(),
-    csv: () => [{ resumen: moments.summary }],
+    csv: () => [{ summary: moments.summary }],
   });
-  card.setMeta(["resumen generado a partir de los datos de carrera"]);
+  card.setMeta(["a summary generated from the race data"]);
   card.setBody(el("div", { style: { fontSize: "var(--fs-md)" } }, moments.summary));
   card.setTableExport(() => ({
-    head: [{ label: "Cómo se ganó", align: "left" }],
+    head: [{ label: "How it was won", align: "left" }],
     rows: [{ cells: [{ text: moments.summary, mono: false }] }],
   }));
   return card.node;
 }
 
 /* ---------------- Classification ---------------- */
-/* Exported because the Carrera view only exists for races, and the
+/* Exported because the Race view only exists for races, and the
    classification is not a race-only fact: a qualifying session has one, and so
    does a practice session. The Overview mounts THIS card for those, rather than
    a second, weaker table living somewhere else. */
@@ -109,10 +109,10 @@ export function resultsCard(data) {
     && !rows.some((r) => r.time || r.points || r.grid);
 
   const head = isQuali
-    ? ["Pos", "Piloto", "Equipo", "Q1", "Q2", "Q3"]
+    ? ["Pos", "Driver", "Team", "Q1", "Q2", "Q3"]
     : isPractice
-      ? ["Pos", "Piloto", "Equipo", "Mejor vuelta", "Gap", "Vueltas"]
-      : ["Pos", "Piloto", "Equipo", "Parrilla", "Tiempo", "Puntos", "Estado"];
+      ? ["Pos", "Driver", "Team", "Best lap", "Gap", "Laps"]
+      : ["Pos", "Driver", "Team", "Grid", "Time", "Points", "Status"];
 
   const body = rows.map((r) => [
     el("td.pos", {}, r.position ?? DASH),
@@ -127,24 +127,24 @@ export function resultsCard(data) {
 
   return tableCard({
     id: "results",
-    title: "Clasificación",
-    filename: "clasificacion",
+    title: "Classification",
+    filename: "classification",
     methodology: {
-      source: "Clasificación oficial de la sesión vía FastF1 (Ergast para sesiones ya publicadas).",
-      filtering: "Se muestran todos los pilotos inscritos, incluidos los no clasificados.",
-      calculation: "Sin cálculo: son los datos publicados. En libres, donde no hay clasificación oficial, el orden se deriva de la mejor vuelta y se muestran mejor tiempo, diferencia y vueltas completadas en lugar de parrilla, puntos y estado.",
-      assumptions: "Ninguno.",
-      limitations: "La clasificación de una sesión recién terminada puede tardar en publicarse y aparecer incompleta.",
+      source: "The session's official classification via FastF1 (Ergast for sessions already published).",
+      filtering: "Every entered driver is shown, the unclassified included.",
+      calculation: "No calculation: these are the published data. In practice, where there is no official classification, the order is derived from the best lap and best time, gap and laps completed are shown instead of grid, points and status.",
+      assumptions: "None.",
+      limitations: "The classification of a session that has just ended can take a while to publish and appear incomplete.",
     },
     context: () => exportContext(),
     head: head.map((label, i) => ({ label, sticky: i === 1, align: i <= 2 ? "left" : "right" })),
     rows: body,
-    meta: [data.event || "", `${rows.length} pilotos`],
+    meta: [data.event || "", `${rows.length} drivers`],
     csv: () => rows.map((r) => ({
-      posicion: r.position, piloto: r.abbreviation, nombre: r.driver, equipo: r.team,
-      parrilla: r.grid, tiempo: r.time, puntos: r.points, estado: r.status,
+      position: r.position, driver: r.abbreviation, name: r.driver, team: r.team,
+      grid: r.grid, time: r.time, points: r.points, status: r.status,
       q1: r.q1, q2: r.q2, q3: r.q3,
-      mejor_vuelta: r.best, gap: r.gap, vueltas: r.laps,
+      best_lap: r.best, gap: r.gap, laps: r.laps,
     })),
   }).node;
 }
@@ -154,18 +154,18 @@ function positionsCard(data, trackChart) {
   const selected = new Set(data.drivers.slice(0, 5).map((d) => d.driver));
   const card = chartCard({
     id: "positions",
-    title: "Evolución de posiciones",
-    filename: "evolucion-posiciones",
+    title: "Position evolution",
+    filename: "position-evolution",
     methodology: {
-      source: "Posición por vuelta del timing oficial vía FastF1.",
-      filtering: "Se dibuja cada vuelta con posición publicada; un piloto retirado deja de tener línea a partir de su última vuelta.",
-      calculation: "Sin cálculo derivado: es la posición registrada al cruzar la línea de meta en cada vuelta.",
-      assumptions: "La posición del timing incluye los ciclos de parada, así que las oscilaciones alrededor de una parada son reales, no un error.",
-      limitations: "No distingue un adelantamiento en pista de un cambio de posición por paradas.",
+      source: "Lap-by-lap position from official timing via FastF1.",
+      filtering: "Every lap with a published position is drawn; a retired driver's line stops at their last lap.",
+      calculation: "No derived calculation: it is the position recorded crossing the line on each lap.",
+      assumptions: "The timing position includes pit cycles, so the swings around a stop are real, not an error.",
+      limitations: "It does not tell an on-track pass from a position change caused by pit stops.",
     },
     context: () => exportContext(),
     csv: () => data.drivers.flatMap((d) => d.points.map((p) => ({
-      piloto: d.driver, vuelta: p.lap, posicion: p.position,
+      driver: d.driver, lap: p.lap, position: p.position,
     }))),
   });
 
@@ -177,11 +177,11 @@ function positionsCard(data, trackChart) {
     driverSelector({
       drivers: data.drivers.map((d) => ({ driver: d.driver, color: d.color })),
       selected: [...selected],
-      label: "Destacar",
+      label: "Highlight",
       onChange: (list) => { selected.clear(); list.forEach((v) => selected.add(v)); chart.update(spec()); },
     }),
   ]);
-  card.setMeta([`${data.drivers.length} pilotos`, "P1 arriba"]);
+  card.setMeta([`${data.drivers.length} drivers`, "P1 at the top"]);
   return card;
 
   function spec() {
@@ -197,8 +197,8 @@ function positionsCard(data, trackChart) {
       // invents positions that never existed.
       yDomain: [0.4, maxPos + 0.6],
       yTicks: Array.from({ length: maxPos }, (_, i) => i + 1).filter((v) => v === 1 || v % 2 === 0),
-      yLabel: "Posición",
-      xLabel: "Vuelta",
+      yLabel: "Position",
+      xLabel: "Lap",
       yFormat: (v) => `P${Math.round(v)}`,
       xFormat: (v) => String(Math.round(v)),
       labelEnds: true,
@@ -209,7 +209,7 @@ function positionsCard(data, trackChart) {
             const point = d.points.find((p) => p.lap === x);
             return [d.driver, point ? `P${point.position}` : DASH];
           });
-        return tipHtml(`Vuelta ${x}`, "#46d5c8", rows.length ? rows : [["Sin pilotos destacados", ""]]);
+        return tipHtml(`Lap ${x}`, "#46d5c8", rows.length ? rows : [["No drivers highlighted", ""]]);
       },
     });
   }
@@ -221,18 +221,18 @@ function gapsCard(data, trackChart) {
 
   const card = chartCard({
     id: "gaps",
-    title: "Diferencia acumulada",
-    filename: "diferencias",
+    title: "Cumulative gap",
+    filename: "gaps",
     methodology: {
-      source: "Tiempo de sesión al cruzar la línea en cada vuelta, del timing oficial.",
-      filtering: "Solo vueltas con tiempo de paso publicado.",
-      calculation: "Diferencia = tiempo acumulado del piloto menos el de la referencia en la misma vuelta. Con referencia «líder» se usa el tiempo acumulado más bajo de esa vuelta.",
-      assumptions: "Se comparan vueltas del mismo número, así que una vuelta perdida desplaza la curva.",
-      limitations: "Bajo Safety Car las diferencias se comprimen artificialmente; no es un indicador de ritmo en esos tramos.",
+      source: "Session time crossing the line on each lap, from official timing.",
+      filtering: "Only laps with a published crossing time.",
+      calculation: "Gap = the driver's cumulative time minus the reference's on the same lap. With \u201cleader\u201d as the reference, that lap's lowest cumulative time is used.",
+      assumptions: "Laps of the same number are compared, so a lost lap shifts the curve.",
+      limitations: "Under a Safety Car the gaps compress artificially; it is not a pace indicator over those stretches.",
     },
     context: () => exportContext(),
     csv: () => data.drivers.flatMap((d) => d.points.map((p) => ({
-      piloto: d.driver, vuelta: p.lap, gapLider: p.gap,
+      driver: d.driver, lap: p.lap, gapToLeader: p.gap,
     }))),
   });
 
@@ -243,9 +243,9 @@ function gapsCard(data, trackChart) {
 
   card.setControls([
     selectControl({
-      label: "Referencia",
+      label: "Reference",
       options: [
-        { value: "leader", label: "Líder de cada vuelta" },
+        { value: "leader", label: "Leader of each lap" },
         ...data.drivers.map((d) => ({ value: d.driver, label: d.driver })),
       ],
       value: ui.reference,
@@ -254,7 +254,7 @@ function gapsCard(data, trackChart) {
     driverSelector({
       drivers: data.drivers.map((d) => ({ driver: d.driver, color: d.color })),
       selected: [...ui.selected],
-      label: "Destacar",
+      label: "Highlight",
       onChange: (list) => { ui.selected = new Set(list); chart.update(spec()); },
     }),
   ]);
@@ -267,8 +267,8 @@ function gapsCard(data, trackChart) {
   }
 
   function spec() {
-    const label = ui.reference === "leader" ? "el líder" : ui.reference;
-    card.setMeta([`referencia: ${label}`, `${ui.selected.size} destacados`]);
+    const label = ui.reference === "leader" ? "the leader" : ui.reference;
+    card.setMeta([`reference: ${label}`, `${ui.selected.size} highlighted`]);
     return linesSpec({
       series: data.drivers.map((d) => ({
         id: d.driver, label: d.driver, color: d.color,
@@ -279,8 +279,8 @@ function gapsCard(data, trackChart) {
         }).filter(Boolean),
       })),
       invertY: true,
-      yLabel: `Diferencia con ${label} (s)`,
-      xLabel: "Vuelta",
+      yLabel: `Gap to ${label} (s)`,
+      xLabel: "Lap",
       yFormat: (v) => `${v > 0 ? "+" : ""}${v.toFixed(0)}`,
       xFormat: (v) => String(Math.round(v)),
       zeroLine: true,
@@ -293,7 +293,7 @@ function gapsCard(data, trackChart) {
             const ref = referenceGap(x);
             return [d.driver, point && ref != null ? `${(point.gap - ref).toFixed(1)} s` : DASH];
           });
-        return tipHtml(`Vuelta ${x}`, "#46d5c8", rows);
+        return tipHtml(`Lap ${x}`, "#46d5c8", rows);
       },
     });
   }
@@ -306,17 +306,17 @@ function duelCard(data, trackChart) {
 
   const card = chartCard({
     id: "race-duel",
-    title: "Duelo",
-    filename: "duelo",
+    title: "Duel",
+    filename: "duel",
     methodology: {
-      source: "Tiempo acumulado por vuelta del timing oficial.",
-      filtering: "Solo vueltas en las que ambos pilotos tienen tiempo de paso.",
-      calculation: "Diferencia entre los dos pilotos vuelta a vuelta. Por encima de cero va por delante el piloto A.",
-      assumptions: "Ambos han completado el mismo número de vueltas en el tramo comparado.",
-      limitations: "La diferencia incluye los ciclos de parada: un salto grande suele ser una parada, no ritmo.",
+      source: "Cumulative lap time from official timing.",
+      filtering: "Only laps on which both drivers have a crossing time.",
+      calculation: "The gap between the two drivers lap by lap. Above zero, driver A is ahead.",
+      assumptions: "Both have completed the same number of laps over the stretch compared.",
+      limitations: "The gap includes pit cycles: a large jump is usually a stop, not pace.",
     },
     context: () => exportContext(),
-    csv: () => duelPoints().map((p) => ({ vuelta: p.x, diferencia: p.y })),
+    csv: () => duelPoints().map((p) => ({ lap: p.x, gap: p.y })),
   });
 
   const box = el("div.chart");
@@ -325,11 +325,11 @@ function duelCard(data, trackChart) {
   card.setChart(chart, spec);
   card.setControls([
     selectControl({
-      label: "Piloto A", options: list.map((d) => ({ value: d, label: d })), value: ui.a,
+      label: "Driver A", options: list.map((d) => ({ value: d, label: d })), value: ui.a,
       onChange: (v) => { ui.a = v; chart.update(spec()); },
     }),
     selectControl({
-      label: "Piloto B", options: list.map((d) => ({ value: d, label: d })), value: ui.b,
+      label: "Driver B", options: list.map((d) => ({ value: d, label: d })), value: ui.b,
       onChange: (v) => { ui.b = v; chart.update(spec()); },
     }),
   ]);
@@ -347,24 +347,24 @@ function duelCard(data, trackChart) {
 
   function spec() {
     const points = duelPoints();
-    card.setMeta([`${ui.a} vs ${ui.b}`, `${points.length} vueltas comparadas`]);
-    card.setNote(`Por encima de cero, ${ui.a} va por delante de ${ui.b}.`);
+    card.setMeta([`${ui.a} vs ${ui.b}`, `${points.length} laps compared`]);
+    card.setNote(`Above zero, ${ui.a} is ahead of ${ui.b}.`);
     const colorA = data.drivers.find((d) => d.driver === ui.a)?.color;
     return linesSpec({
       series: [{
         id: "duel", label: `${ui.a} – ${ui.b}`, color: colorA, highlight: true,
         points,
       }],
-      yLabel: `Ventaja de ${ui.a} (s)`,
-      xLabel: "Vuelta",
+      yLabel: `${ui.a} advantage (s)`,
+      xLabel: "Lap",
       yFormat: (v) => `${v > 0 ? "+" : ""}${v.toFixed(0)}`,
       xFormat: (v) => String(Math.round(v)),
       zeroLine: true,
       tooltip: ({ x }) => {
         const point = points.find((p) => p.x === x);
-        return tipHtml(`Vuelta ${x}`, colorA, [
-          ["Ventaja", point ? `${point.y > 0 ? "+" : ""}${point.y.toFixed(2)} s` : DASH],
-          ["Por delante", point ? (point.y > 0 ? ui.a : ui.b) : DASH],
+        return tipHtml(`Lap ${x}`, colorA, [
+          ["Advantage", point ? `${point.y > 0 ? "+" : ""}${point.y.toFixed(2)} s` : DASH],
+          ["Ahead", point ? (point.y > 0 ? ui.a : ui.b) : DASH],
         ]);
       },
     });
@@ -373,31 +373,31 @@ function duelCard(data, trackChart) {
 
 /* ---------------- Key moments ---------------- */
 const MOMENT_LABEL = {
-  sc: "Safety Car", vsc: "Virtual Safety Car", red: "Bandera roja",
-  start: "Salida", overtake: "Adelantamiento", undercut: "Undercut", decisive: "Momento decisivo",
+  sc: "Safety Car", vsc: "Virtual Safety Car", red: "Red flag",
+  start: "Start", overtake: "Overtake", undercut: "Undercut", decisive: "Decisive moment",
 };
 
 function momentsCard(data) {
   const clean = (text) => text.replace(/^[^\p{L}\p{N}]+/u, "");
   return tableCard({
     id: "key-moments",
-    title: "Momentos clave",
-    filename: "momentos-clave",
+    title: "Key moments",
+    filename: "key-moments",
     methodology: {
-      source: "Posiciones por vuelta, vueltas de parada y estado de pista del timing oficial.",
-      filtering: "Se ignoran los cambios de posición durante los ciclos de parada y bajo bandera, que no son adelantamientos.",
-      calculation: "Reglas deterministas: cambios de posición dentro del top 10 con el coche desplazado identificado, paradas que resultan en un cambio de orden, y periodos contiguos de SC, VSC o bandera roja.",
-      assumptions: "Un cambio de posición fuera de una ventana de parada es un adelantamiento en pista.",
-      limitations: "No distingue un adelantamiento de un abandono ni de una penalización cumplida.",
+      source: "Lap-by-lap positions, pit laps and track status from official timing.",
+      filtering: "Position changes during pit cycles and under flags are ignored, since they are not overtakes.",
+      calculation: "Deterministic rules: position changes inside the top 10 with the displaced car identified, stops that result in a change of order, and contiguous SC, VSC or red-flag periods.",
+      assumptions: "A position change outside a pit window is an on-track overtake.",
+      limitations: "It does not tell an overtake from a retirement or from a penalty being served.",
     },
     context: () => exportContext(),
     head: [
-      { label: "Vuelta", sticky: true },
-      { label: "Tipo", align: "left" },
-      { label: "Qué pasó", align: "left" },
+      { label: "Lap", sticky: true },
+      { label: "Type", align: "left" },
+      { label: "What happened", align: "left" },
     ],
     rows: data.events.map((e) => [
-      el("td.col-driver", {}, `V${e.lap}`),
+      el("td.col-driver", {}, `L${e.lap}`),
       textCell(MOMENT_LABEL[e.type] || e.type),
       // The backend prefixes each event with an emoji for its own log; the UI
       // carries the type in its own column, so strip it here.
@@ -405,15 +405,15 @@ function momentsCard(data) {
     ]),
     exportRows: () => data.events.map((e) => ({
       cells: [
-        { text: `V${e.lap}` },
+        { text: `L${e.lap}` },
         { text: MOMENT_LABEL[e.type] || e.type, mono: false },
         { text: clean(e.text), mono: false },
       ],
     })),
-    meta: [`${data.events.length} eventos detectados`, `${data.totalLaps} vueltas`],
+    meta: [`${data.events.length} events detected`, `${data.totalLaps} laps`],
     csv: () => data.events.map((e) => ({
-      vuelta: e.lap, tipo: MOMENT_LABEL[e.type] || e.type, descripcion: clean(e.text),
+      lap: e.lap, type: MOMENT_LABEL[e.type] || e.type, description: clean(e.text),
     })),
-    note: "Detección automática por reglas sobre los datos de vuelta: cambios de posición fuera de los ciclos de parada, paradas que resultan en un cambio de orden y periodos de bandera.",
+    note: "Automatic rule-based detection over the lap data: position changes outside pit cycles, stops that result in a change of order, and flag periods.",
   }).node;
 }
