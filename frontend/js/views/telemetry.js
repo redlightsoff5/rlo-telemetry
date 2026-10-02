@@ -1,5 +1,5 @@
 /* ==========================================================================
-   TELEMETRÍA — a synchronised workspace, not a stack of charts.
+   TELEMETRY — a synchronised workspace, not a stack of charts.
    --------------------------------------------------------------------------
    Selection comes first and it is explicit: a reference car, a searchable list
    of cars to compare it against, and one lap rule per car. The lap explorer is
@@ -49,8 +49,8 @@ function setCursor(index) {
 const CROWD = 4;
 
 const LAP_MODES = [
-  { value: "fastest", label: "Vuelta rápida" },
-  { value: "representative", label: "Mejor representativa" },
+  { value: "fastest", label: "Fastest lap" },
+  { value: "representative", label: "Best representative" },
   { value: "manual", label: "Manual" },
 ];
 
@@ -71,7 +71,7 @@ export async function renderTelemetry(target, { trackChart, navigate }) {
         }
         : null,
     });
-  }, { steps: ["Descargando el catálogo de vueltas", "Preparando el workspace"] });
+  }, { steps: ["Downloading the lap catalogue", "Preparing the workspace"] });
 }
 
 /* The workspace and lap explorer below are shared by both request paths. */
@@ -82,13 +82,13 @@ function build(catalogue, trackChart) {
   const root = el("div");
   root.append(el("div.section-head",
     el("div",
-      el("h2", {}, "Telemetría"),
-      el("p.lede", {}, "Un workspace sincronizado: canales, circuito y reproducción comparten el mismo punto de la vuelta.")),
+      el("h2", {}, "Telemetry"),
+      el("p.lede", {}, "One synchronised workspace: channels, circuit and playback all share the same point of the lap.")),
     el("div.rule")));
 
   const drivers = catalogue.drivers;
   if (drivers.length < 2) {
-    root.append(emptyState("Telemetría no disponible", "Esta sesión no tiene vueltas suficientes para comparar."));
+    root.append(emptyState("Telemetry not available", "This session does not have enough laps to compare."));
     return root;
   }
 
@@ -160,9 +160,9 @@ function build(catalogue, trackChart) {
   // it drives all three: changing the reference changes every tab, and putting
   // it inside one of them would hide that.
   const TABS = [
-    { id: "compare", label: "Comparación" },
-    { id: "driving", label: "Conducción & energía" },
-    { id: "dynamics", label: "Dinámica" },
+    { id: "compare", label: "Comparison" },
+    { id: "driving", label: "Driving & energy" },
+    { id: "dynamics", label: "Dynamics" },
   ];
   let tab = "compare";
   const comparePane = el("div", workspaceSlot, explorerSlot);
@@ -232,12 +232,12 @@ function build(catalogue, trackChart) {
     const count = active().length;
     mount(workspaceSlot, el("section.card",
       el("header.card-head", el("div.head-text",
-        el("h3", {}, "Canales sincronizados"),
-        el("div.meta", el("span", {}, `cargando telemetría de ${count} ${count === 1 ? "vuelta" : "vueltas"}…`)))),
+        el("h3", {}, "Synchronised channels"),
+        el("div.meta", el("span", {}, `loading telemetry for ${count} ${count === 1 ? "lap" : "laps"}\u2026`)))),
       el("div.card-body",
         count > 6
           ? el("div.card-note", { style: { border: 0, padding: "0 0 12px" } },
-            "Cada vuelta se descarga y se sincroniza por separado; con la parrilla completa esto tarda un poco la primera vez.")
+            "Each lap is downloaded and synchronised separately; with the full grid this takes a moment the first time.")
           : null,
         el("div.skeleton", { style: { height: "460px" } }))));
   }
@@ -273,7 +273,7 @@ function build(catalogue, trackChart) {
     } catch (error) {
       if (token !== requestToken) return;
       mount(workspaceSlot, el("section.card", el("div.card-body",
-        emptyState("No disponible", error.message))));
+        emptyState("Not available", error.message))));
     }
   }
 
@@ -291,31 +291,31 @@ function selectorCard(drivers, sel, byDriver, lapFor, onChange) {
 
   const card = chartCard({
     id: "telemetry-selection",
-    title: "Selección",
-    exportTitle: "Vueltas comparadas",
-    filename: "seleccion-telemetria",
+    title: "Selection",
+    exportTitle: "Laps compared",
+    filename: "telemetry-selection",
     methodology: {
-      source: "Catálogo completo de vueltas cronometradas de la sesión (FastF1).",
-      filtering: "Ninguno. Cada piloto elige su regla de vuelta: la más rápida de todas, la más rápida entre las representativas, o una vuelta concreta.",
-      calculation: "«Vuelta rápida» es el menor tiempo publicado del piloto. «Mejor representativa» es el menor tiempo entre las vueltas que sobreviven al filtro de ritmo (sin box, anuladas, banderas ni vueltas fuera de ritmo). «Manual» usa exactamente la vuelta elegida.",
-      assumptions: "La referencia es el piloto contra el que se mide el delta de todos los demás.",
-      limitations: "Una vuelta sin telemetría publicada no se puede comparar y queda fuera del workspace aunque figure en el catálogo.",
+      source: "The session's full catalogue of timed laps (FastF1).",
+      filtering: "None. Each driver picks their own lap rule: fastest of all, fastest among the representative ones, or one specific lap.",
+      calculation: "\u201cFastest lap\u201d is the driver's lowest published time. \u201cBest representative\u201d is the lowest time among the laps that survive the pace filter (no pit laps, deletions, flags or off-pace laps). \u201cManual\u201d uses exactly the lap chosen.",
+      assumptions: "The reference is the driver everyone else's delta is measured against.",
+      limitations: "A lap with no published telemetry cannot be compared and stays out of the workspace even when it appears in the catalogue.",
     },
     context: () => exportContext(),
     csv: () => activeList().map((abbr) => {
       const lap = lapFor(abbr);
       const entry = byDriver.get(abbr);
       return {
-        piloto: abbr,
-        equipo: entry?.team || "",
-        papel: abbr === sel.reference ? "referencia" : "comparación",
-        regla_vuelta: LAP_MODES.find((m) => m.value === (sel.lapMode.get(abbr) || "fastest"))?.label,
-        vuelta: lap?.lap ?? "",
-        tiempo_s: lap?.seconds ?? "",
-        tiempo_texto: lapTime(lap?.seconds),
-        compuesto: lap?.compound || "",
-        vida_neumatico_vueltas: lap?.tyreAge ?? "",
-        representativa: lap ? lap.clean : "",
+        driver: abbr,
+        team: entry?.team || "",
+        role: abbr === sel.reference ? "reference" : "comparison",
+        lap_rule: LAP_MODES.find((m) => m.value === (sel.lapMode.get(abbr) || "fastest"))?.label,
+        lap: lap?.lap ?? "",
+        time_s: lap?.seconds ?? "",
+        time_text: lapTime(lap?.seconds),
+        compound: lap?.compound || "",
+        tyre_life_laps: lap?.tyreAge ?? "",
+        representative: lap ? lap.clean : "",
       };
     }),
   });
@@ -364,7 +364,7 @@ function selectorCard(drivers, sel, byDriver, lapFor, onChange) {
           driver: abbr,
           team: entry?.team,
           color: entry?.color,
-          role: abbr === sel.reference ? "Referencia" : "Comparación",
+          role: abbr === sel.reference ? "Reference" : "Comparison",
           lap: lap?.lap,
           lapTime: lapTime(lap?.seconds),
           compound: lap?.compound ? compoundLabel(lap.compound) : null,
@@ -376,9 +376,9 @@ function selectorCard(drivers, sel, byDriver, lapFor, onChange) {
 
   card.setTableExport(() => ({
     head: [
-      { label: "Piloto", align: "left" }, { label: "Equipo", align: "left" },
-      { label: "Papel", align: "left" }, { label: "Regla", align: "left" },
-      { label: "Vuelta" }, { label: "Tiempo" }, { label: "Comp." },
+      { label: "Driver", align: "left" }, { label: "Team", align: "left" },
+      { label: "Role", align: "left" }, { label: "Rule", align: "left" },
+      { label: "Lap" }, { label: "Time" }, { label: "Comp." },
     ],
     rows: activeList().map((abbr) => {
       const lap = lapFor(abbr);
@@ -388,9 +388,9 @@ function selectorCard(drivers, sel, byDriver, lapFor, onChange) {
         cells: [
           { text: abbr, bold: true },
           { text: entry?.team || DASH, mono: false, dim: true },
-          { text: abbr === sel.reference ? "referencia" : "comparación", mono: false },
+          { text: abbr === sel.reference ? "reference" : "comparison", mono: false },
           { text: LAP_MODES.find((m) => m.value === (sel.lapMode.get(abbr) || "fastest"))?.label || DASH, mono: false },
-          { text: lap?.lap != null ? `V${lap.lap}` : DASH },
+          { text: lap?.lap != null ? `L${lap.lap}` : DASH },
           { text: lapTime(lap?.seconds) },
           { text: lap?.compound ? compoundShort(lap.compound) : DASH, pill: lap?.compound ? compoundColor(lap.compound) : null },
         ],
@@ -414,12 +414,12 @@ function selectorCard(drivers, sel, byDriver, lapFor, onChange) {
     refPicker.setValue(sel.reference);
     comparePicker.setSelected(sel.compare.filter((d) => d !== sel.reference));
     card.setMeta([
-      `${activeList().length} de ${drivers.length} pilotos`,
-      `referencia ${sel.reference}`,
+      `${activeList().length} of ${drivers.length} drivers`,
+      `reference ${sel.reference}`,
     ]);
     card.setNote(excluded.length
-      ? `Sin telemetría utilizable para ${excluded.join(", ")}: esas vueltas quedan fuera de la comparación. La referencia marca el cero del delta.`
-      : "La referencia marca el cero del delta. Cada piloto puede usar su vuelta rápida, su mejor vuelta representativa o una vuelta concreta.");
+      ? `No usable telemetry for ${excluded.join(", ")}: those laps stay out of the comparison. The reference sets the zero of the delta.`
+      : "The reference sets the zero of the delta. Each driver can use their fastest lap, their best representative lap or one specific lap.");
     mount(picks, activeList().map((abbr) => {
       const entry = byDriver.get(abbr);
       if (!entry) return null;
@@ -427,7 +427,7 @@ function selectorCard(drivers, sel, byDriver, lapFor, onChange) {
       const lap = lapFor(abbr);
 
       const modeSelect = el("select", {
-        "aria-label": `Regla de vuelta de ${abbr}`,
+        "aria-label": `Lap rule for ${abbr}`,
         onchange: (event) => {
           sel.lapMode.set(abbr, event.target.value);
           if (event.target.value === "manual" && !sel.manualLap.has(abbr)) {
@@ -439,12 +439,12 @@ function selectorCard(drivers, sel, byDriver, lapFor, onChange) {
 
       const manualSelect = mode === "manual"
         ? el("select", {
-          "aria-label": `Vuelta de ${abbr}`,
+          "aria-label": `Lap for ${abbr}`,
           onchange: (event) => { sel.manualLap.set(abbr, Number(event.target.value)); onChange(); },
         }, entry.laps.filter((l) => isNum(l.seconds)).map((l) => el("option", {
           value: l.lap,
           selected: l.lap === lap?.lap,
-        }, `V${l.lap} · ${lapTime(l.seconds)}${l.compound ? ` · ${compoundShort(l.compound)}` : ""}${l.clean ? "" : " · excluida"}`)))
+        }, `L${l.lap} · ${lapTime(l.seconds)}${l.compound ? ` · ${compoundShort(l.compound)}` : ""}${l.clean ? "" : " · excluded"}`)))
         : null;
 
       return el("div.lap-pick", { class: abbr === sel.reference ? "is-reference" : "" },
@@ -454,7 +454,7 @@ function selectorCard(drivers, sel, byDriver, lapFor, onChange) {
         modeSelect,
         manualSelect,
         el("span.lap-value", {},
-          lap ? `V${lap.lap} · ${lapTime(lap.seconds)}` : "sin vuelta"));
+          lap ? `L${lap.lap} · ${lapTime(lap.seconds)}` : "no lap"));
     }));
   }
 }
@@ -470,23 +470,23 @@ function lapExplorerCard(catalogue, hooks) {
 
   const card = chartCard({
     id: "lap-explorer",
-    title: "Explorar otras vueltas",
+    title: "Explore other laps",
     // The card is a tool; the image it produces is a summary of the session.
-    exportTitle: "Mejores vueltas por piloto",
-    filename: "explorador-vueltas",
+    exportTitle: "Best lap per driver",
+    filename: "lap-explorer",
     methodology: {
-      source: "Todas las vueltas cronometradas de la sesión (FastF1).",
-      filtering: "No se filtra nada: se dibuja cada vuelta y se marca por qué quedaría fuera de un análisis de ritmo.",
-      calculation: "Sin cálculo. El color es el compuesto, la barra inferior marca un mejor personal y el borde blanco, la vuelta más rápida de la sesión.",
-      assumptions: "Las vueltas atenuadas son las que el filtro de ritmo excluye (box, anulada, bandera, fuera de ritmo).",
-      limitations: "Una vuelta sin tiempo publicado no aparece.",
+      source: "Every timed lap of the session (FastF1).",
+      filtering: "Nothing is filtered: every lap is drawn, marked with why it would fall outside a pace analysis.",
+      calculation: "No calculation. The colour is the compound, the bottom bar marks a personal best and the white border the fastest lap of the session.",
+      assumptions: "Dimmed laps are the ones the pace filter excludes (pit, deleted, flag, off the pace).",
+      limitations: "A lap with no published time does not appear.",
     },
     context: () => exportContext(),
     csv: () => catalogue.drivers.flatMap((d) => d.laps.map((l) => ({
-      piloto: d.driver, vuelta: l.lap, tiempo_s: l.seconds, tiempo_texto: lapTime(l.seconds),
-      compuesto: l.compound || "", vida_neumatico_vueltas: l.tyreAge ?? "",
-      representativa: l.clean, box: l.pit, anulada: l.deleted,
-      amarilla: l.yellow, sc_vsc: l.neutral, mejor_personal: l.personalBest,
+      driver: d.driver, lap: l.lap, time_s: l.seconds, time_text: lapTime(l.seconds),
+      compound: l.compound || "", tyre_life_laps: l.tyreAge ?? "",
+      representative: l.clean, pit: l.pit, deleted: l.deleted,
+      yellow: l.yellow, sc_vsc: l.neutral, personal_best: l.personalBest,
     }))),
   });
 
@@ -502,21 +502,21 @@ function lapExplorerCard(catalogue, hooks) {
       toggle.setAttribute("aria-expanded", String(!open));
       content.classList.toggle("open", !open);
       toggle.firstChild.textContent = open ? "▶" : "▼";
-      label.textContent = open ? "Explorar otras vueltas" : "Ocultar el explorador";
+      label.textContent = open ? "Explore other laps" : "Hide the explorer";
     },
-  }, el("span.caret", {}, "▶"), (label = el("span", {}, "Explorar otras vueltas")));
+  }, el("span.caret", {}, "▶"), (label = el("span", {}, "Explore other laps")));
 
   card.setBody(toggle, content);
   card.setTableExport(() => explorerTable(catalogue));
-  card.setMeta([`${catalogue.drivers.length} pilotos`, `${maxLap} vueltas`, "clic para asignar"]);
-  card.setNote("Pasa el cursor por una vuelta para ver su ficha completa. Un clic abre las acciones: usarla como referencia o añadirla a la comparación.");
+  card.setMeta([`${catalogue.drivers.length} drivers`, `${maxLap} laps`, "click to assign"]);
+  card.setNote("Hover a lap to see its full record. A click opens the actions: use it as the reference or add it to the comparison.");
 
   render();
   return { node: card.node, refreshSelection: render };
 
   function render() {
     const headRow = el("tr",
-      el("th.driver", {}, el("span.micro", {}, "Piloto")),
+      el("th.driver", {}, el("span.micro", {}, "Driver")),
       ...Array.from({ length: maxLap }, (_, i) =>
         el("th.lapno", {}, (i + 1) % 5 === 0 || i === 0 ? String(i + 1) : "")));
 
@@ -563,28 +563,28 @@ function lapExplorerCard(catalogue, hooks) {
   /** The full record of one lap — everything the timing says about it. */
   function lapCardHtml(driver, lap, { isSessionBest, selected, isReference }) {
     const rows = [
-      ["Piloto", `${driver.driver}${driver.team ? ` · ${driver.team}` : ""}`],
-      ["Vuelta", lap.lap ?? DASH],
-      ["Tiempo", lapTime(lap.seconds)],
-      ["Compuesto", lap.compound ? compoundLabel(lap.compound) : DASH],
-      ["Vida neumático", isNum(lap.tyreAge) ? `${Math.round(lap.tyreAge)} vueltas` : DASH],
-      ["Filtro de ritmo", lap.clean ? "Representativa" : "Excluida"],
+      ["Driver", `${driver.driver}${driver.team ? ` · ${driver.team}` : ""}`],
+      ["Lap", lap.lap ?? DASH],
+      ["Time", lapTime(lap.seconds)],
+      ["Compound", lap.compound ? compoundLabel(lap.compound) : DASH],
+      ["Tyre life", isNum(lap.tyreAge) ? `${Math.round(lap.tyreAge)} laps` : DASH],
+      ["Pace filter", lap.clean ? "Representative" : "Excluded"],
     ];
     const flags = [];
-    if (lap.pit) flags.push("Box");
-    if (lap.deleted) flags.push("Anulada");
+    if (lap.pit) flags.push("Pit");
+    if (lap.deleted) flags.push("Deleted");
     if (lap.neutral) flags.push("SC / VSC");
-    if (lap.yellow) flags.push("Amarilla");
-    rows.push(["Incidencias", flags.length ? flags.join(" · ") : "Ninguna"]);
+    if (lap.yellow) flags.push("Yellow");
+    rows.push(["Incidents", flags.length ? flags.join(" · ") : "None"]);
     const marks = [];
-    if (isSessionBest) marks.push("Mejor de la sesión");
-    if (lap.personalBest) marks.push("Mejor personal");
-    rows.push(["Marcas", marks.length ? marks.join(" · ") : DASH]);
+    if (isSessionBest) marks.push("Session best");
+    if (lap.personalBest) marks.push("Personal best");
+    rows.push(["Marks", marks.length ? marks.join(" · ") : DASH]);
 
     const note = selected
-      ? (isReference ? "En uso como referencia · clic para cambiar" : "En la comparación · clic para cambiar")
-      : "Clic para usarla como referencia o añadirla";
-    return tipHtml(`${driver.driver} · V${lap.lap}`, driver.color, rows, note);
+      ? (isReference ? "In use as the reference · click to change" : "In the comparison · click to change")
+      : "Click to use it as the reference or add it";
+    return tipHtml(`${driver.driver} · L${lap.lap}`, driver.color, rows, note);
   }
 
   /** Actions on a lap. A click is a menu, not a step in a sequence. */
@@ -593,11 +593,11 @@ function lapExplorerCard(catalogue, hooks) {
     const close = () => { dispose?.(); menu.remove(); };
     const act = (fn) => () => { close(); fn(); };
     const menu = el("div.menu.lap-actions", { role: "menu" },
-      el("div.micro.group-label", {}, `${driver.driver} · V${lap.lap} · ${lapTime(lap.seconds)}`),
+      el("div.micro.group-label", {}, `${driver.driver} · L${lap.lap} · ${lapTime(lap.seconds)}`),
       el("button", { type: "button", onclick: act(() => hooks.assign(driver.driver, lap.lap, { asReference: true })) },
-        "Usar como referencia"),
+        "Use as the reference"),
       el("button", { type: "button", onclick: act(() => hooks.assign(driver.driver, lap.lap)) },
-        "Añadir a comparación"));
+        "Add to the comparison"));
     const box = anchor.getBoundingClientRect();
     Object.assign(menu.style, {
       position: "fixed",
@@ -612,17 +612,17 @@ function lapExplorerCard(catalogue, hooks) {
     return el("div.lap-legend",
       ...["SOFT", "MEDIUM", "HARD", "INTERMEDIATE", "WET"].map((c) =>
         el("span.item", el("span.sw", { style: { background: compoundColor(c) } }), compoundLabel(c))),
-      el("span.item", el("span.sw", { style: { background: "#4a5058", opacity: .35 } }), "excluida del filtro de ritmo"),
-      el("span.item", el("span.sw", { style: { background: "#4a5058", border: "1px solid #fff" } }), "mejor de la sesión"),
-      el("span.item", "P = box · ✕ = anulada · barra inferior = mejor personal"));
+      el("span.item", el("span.sw", { style: { background: "#4a5058", opacity: .35 } }), "excluded by the pace filter"),
+      el("span.item", el("span.sw", { style: { background: "#4a5058", border: "1px solid #fff" } }), "session best"),
+      el("span.item", "P = pit · ✕ = deleted · bottom bar = personal best"));
   }
 }
 
 function explorerTable(catalogue) {
   return {
     head: [
-      { label: "Piloto", align: "left" }, { label: "Vueltas" }, { label: "Representativas" },
-      { label: "Mejor" }, { label: "En" }, { label: "Comp." },
+      { label: "Driver", align: "left" }, { label: "Laps" }, { label: "Representative" },
+      { label: "Best" }, { label: "On" }, { label: "Comp." },
     ],
     rows: catalogue.drivers.map((d) => {
       const best = d.laps.reduce((a, l) => (a && a.seconds <= l.seconds ? a : l), null);
@@ -634,7 +634,7 @@ function explorerTable(catalogue) {
           { text: String(d.laps.length) },
           { text: String(clean) },
           { text: lapTime(best?.seconds) },
-          { text: best?.lap != null ? `V${best.lap}` : DASH, dim: true },
+          { text: best?.lap != null ? `L${best.lap}` : DASH, dim: true },
           { text: best?.compound ? compoundShort(best.compound) : DASH, pill: best?.compound ? compoundColor(best.compound) : null },
         ],
       };
@@ -677,7 +677,7 @@ function workspace(data, dominance, lift, sel, trackChart) {
   const clock = el("span.clock", {}, "0:00.0 / 0:00.0");
   const scrub = el("input.scrub", {
     type: "range", min: "0", max: "1000", value: "0", step: "1",
-    "aria-label": "Posición en la vuelta",
+    "aria-label": "Position in the lap",
     oninput: (e) => {
       stop();
       const frac = Number(e.target.value) / 1000;
@@ -686,7 +686,7 @@ function workspace(data, dominance, lift, sel, trackChart) {
       updateClock();
     },
   });
-  const playBtn = el("button.play", { type: "button", title: "Reproducir la vuelta", onclick: toggle }, "▶");
+  const playBtn = el("button.play", { type: "button", title: "Play the lap", onclick: toggle }, "▶");
 
   /* ---- the focus model -------------------------------------------------- #
      Reference and focused cars at full strength; everything else recedes but
@@ -710,17 +710,17 @@ function workspace(data, dominance, lift, sel, trackChart) {
   const focusBar = el("div.focus-legend");
   const tracesCard = chartCard({
     id: "lap-compare",
-    title: "Canales sincronizados",
-    filename: "comparacion-vueltas",
+    title: "Synchronised channels",
+    filename: "lap-comparison",
     methodology: data.methodology,
     context: () => exportContext(),
     csv: () => telemetryCsv(data) || data.distance.map((d, i) => {
-      const row = { distancia_m: d };
+      const row = { distance_m: d };
       for (const s of data.drivers) {
-        row[`${s.driver}_velocidad_kmh`] = s.speed[i];
-        row[`${s.driver}_acelerador_pct`] = s.throttle[i];
-        row[`${s.driver}_freno`] = s.brake[i];
-        row[`${s.driver}_marcha`] = s.gear[i];
+        row[`${s.driver}_speed_kmh`] = s.speed[i];
+        row[`${s.driver}_throttle_pct`] = s.throttle[i];
+        row[`${s.driver}_brake`] = s.brake[i];
+        row[`${s.driver}_gear`] = s.gear[i];
         row[`${s.driver}_rpm`] = s.rpm[i];
         row[`${s.driver}_drs`] = s.drs[i];
         row[`${s.driver}_g_long`] = s.aLong?.[i];
@@ -751,25 +751,25 @@ function workspace(data, dominance, lift, sel, trackChart) {
   tracesCard.setControls([
     channelControl(),
     segmented({
-      label: "Curvas",
-      options: [{ value: "on", label: "Mostrar" }, { value: "off", label: "Ocultar" }],
+      label: "Corners",
+      options: [{ value: "on", label: "Show" }, { value: "off", label: "Hide" }],
       value: "on",
       onChange: (v) => { ui.corners = v === "on"; tracesChart.update(tracesSpecFor()); },
     }),
   ]);
   tracesCard.setMeta([
-    `referencia ${data.reference}`,
-    `${data.drivers.length} vueltas`,
-    "sincronizadas por distancia",
+    `reference ${data.reference}`,
+    `${data.drivers.length} laps`,
+    "synchronised by distance",
   ]);
-  tracesCard.setNote(`Por encima de 0 el delta indica que ${data.reference} va por delante. En la línea de meta coincide exactamente con la diferencia de tiempo de vuelta.`);
+  tracesCard.setNote(`Above 0 the delta means ${data.reference} is ahead. At the finish line it matches the lap-time difference exactly.`);
   renderFocusBar();
   // Series IDs drive interaction; human-readable source identity drives labels.
   tracesCard.setMeta([
-    `referencia ${data.referenceLabel || data.drivers[0]?.label || data.reference}`,
-    `${data.drivers.length} vueltas`, "sincronizadas por distancia",
+    `reference ${data.referenceLabel || data.drivers[0]?.label || data.reference}`,
+    `${data.drivers.length} laps`, "synchronised by distance",
   ]);
-  tracesCard.setNote(`El delta es tiempo transcurrido de cada serie menos ${data.referenceLabel || "la referencia"}; la referencia termina exactamente en 0.000 s.`);
+  tracesCard.setNote(`The delta is each series’ elapsed time minus ${data.referenceLabel || "the reference"}; the reference ends at exactly 0.000 s.`);
 
   /* ---- estimated lift & coast, flattened into paintable distance windows ---- */
   // One entry per detected event: the stretch of lap between lifting off and
@@ -812,17 +812,17 @@ function workspace(data, dominance, lift, sel, trackChart) {
   const mapChart = trackChart(createChart(mapBox, mapSpecFor()));
   mapCard.setChart(mapChart, mapSpecFor);
   const MAP_MODES = [
-    { value: "dominance", label: "Dominancia", title: "Quién es más rápido en cada mini-sector, medido en tiempo" },
+    { value: "dominance", label: "Dominance", title: "Who is fastest in each mini-sector, measured in time" },
     { value: "delta", label: "Delta" },
-    { value: "speed", label: "Velocidad" },
-    { value: "throttle", label: "Acelerador" },
-    { value: "brake", label: "Freno" },
-    { value: "gear", label: "Marcha" },
-    { value: "liftcoast", label: "Lift & Coast", title: "Tramos donde se levanta antes de frenar (estimado)" },
+    { value: "speed", label: "Speed" },
+    { value: "throttle", label: "Throttle" },
+    { value: "brake", label: "Brake" },
+    { value: "gear", label: "Gear" },
+    { value: "liftcoast", label: "Lift & Coast", title: "Stretches where the driver lifts before braking (estimated)" },
   ].filter((m) => (m.value !== "dominance" || dominance)
     && (m.value !== "liftcoast" || liftZones.length));
   const mapSubjectSelect = el("select", {
-    "aria-label": "Serie mostrada en el mapa",
+    "aria-label": "Series shown on the map",
     onchange: (event) => {
       ui.mapSubject = event.target.value;
       mapChart.update(mapSpecFor());
@@ -832,7 +832,7 @@ function workspace(data, dominance, lift, sel, trackChart) {
     value: series.id, selected: series.id === ui.mapSubject,
   }, series.fullLabel || series.label || series.driver)));
   const mapSubjectControl = el("div.control-group.map-subject",
-    el("span.micro", {}, "Mapa"), mapSubjectSelect);
+    el("span.micro", {}, "Map"), mapSubjectSelect);
   mapCard.setControls([
     segmented({
       label: "Modo",
@@ -865,7 +865,7 @@ function workspace(data, dominance, lift, sel, trackChart) {
   updateClock();
 
   const divider = el("div.workspace-divider", {
-    role: "separator", "aria-label": "Redimensionar gráfico y mapa", "aria-orientation": "vertical",
+    role: "separator", "aria-label": "Resize chart and map", "aria-orientation": "vertical",
   }, el("button.workspace-reset", {
     type: "button", title: "Restablecer 65 / 35",
   }, "↺"));
@@ -903,7 +903,7 @@ function workspace(data, dominance, lift, sel, trackChart) {
       },
         el("span.bar", { style: { background: readable(d.color) } }),
         d.driver,
-        el("span.lap", {}, `V${d.lap} · ${d.lapTime}`));
+        el("span.lap", {}, `L${d.lap} · ${d.lapTime}`));
     });
 
     mount(focusBar,
@@ -912,7 +912,7 @@ function workspace(data, dominance, lift, sel, trackChart) {
       el("span.focus-actions",
         el("button.tool-btn", {
           type: "button",
-          title: "Ocultar todo lo que no esté en foco",
+          title: "Hide everything that is not in focus",
           onclick: () => {
             if (!sel.focus.size) return;
             sel.hidden.clear();
@@ -922,12 +922,12 @@ function workspace(data, dominance, lift, sel, trackChart) {
             renderFocusBar();
             redraw();
           },
-        }, "Solo focus"),
+        }, "Focus only"),
         el("button.tool-btn", {
           type: "button",
-          title: "Quitar el foco y volver a mostrar a todos",
+          title: "Drop the focus and show everyone again",
           onclick: () => { sel.focus.clear(); sel.hidden.clear(); renderFocusBar(); redraw(); },
-        }, "Mostrar todos")));
+        }, "Show all")));
   }
 
   function redraw() {
@@ -1026,14 +1026,14 @@ function workspace(data, dominance, lift, sel, trackChart) {
     };
 
     mapCard.setMeta([
-      dominance ? `${dominance.miniSectorCount} mini-sectores` : null,
+      dominance ? `${dominance.miniSectorCount} mini-sectors` : null,
       `${Math.round(data.lapDistance)} m`,
-      ui.mapMode === "dominance" ? "por tiempo" : MAP_MODES.find((m) => m.value === ui.mapMode)?.label,
+      ui.mapMode === "dominance" ? "by time" : MAP_MODES.find((m) => m.value === ui.mapMode)?.label,
     ]);
     mapCard.setNote(ui.mapMode === "dominance"
-      ? "Cada mini-sector pertenece al piloto que menos tiempo tarda en recorrerlo. El método explica cómo se adjudica."
+      ? "Each mini-sector belongs to the driver who takes the least time through it. The method explains how it is awarded."
       : ui.mapMode === "liftcoast"
-        ? "Estimación: sólo se pintan los tramos en los que el piloto levanta viniendo de acelerador alto y frena justo después."
+        ? "An estimate: only the stretches where the driver lifts off high throttle and brakes right afterwards are painted."
         : null);
 
     return {
@@ -1110,10 +1110,10 @@ function workspace(data, dominance, lift, sel, trackChart) {
     const near = nearestCorner(data.corners, data.distance[index]);
     const zone = ui.mapMode === "liftcoast" ? zoneAt(data.distance[index]) : null;
     if (zone) {
-      rows.push([`${zone.driver} levanta`, `${Math.round(zone.event.liftBeforeBrake)} m antes de frenar`]);
+      rows.push([`${zone.driver} lifts`, `${Math.round(zone.event.liftBeforeBrake)} m before braking`]);
       rows.push([`${zone.driver} coast`, `${Math.round(zone.event.coastDistance)} m · ${num(zone.event.coastTime, 2)} s`]);
     }
-    return tipHtml("Punto de la vuelta", "#46d5c8", rows, near ? `Curva ${near.label}` : null);
+    return tipHtml("Point of the lap", "#46d5c8", rows, near ? `Turn ${near.label}` : null);
   }
 
   /* ---------------- transport ---------------- */
@@ -1159,7 +1159,7 @@ function workspace(data, dominance, lift, sel, trackChart) {
   function updateReadout() {
     const i = sync.index;
     if (!Number.isFinite(i)) {
-      mount(readout, el("span.micro", {}, "pasa el cursor por cualquier canal o por el circuito"));
+      mount(readout, el("span.micro", {}, "hover any channel or the circuit"));
       return;
     }
     const list = data.drivers.filter((d) => !isHidden(d.driver));
@@ -1169,7 +1169,7 @@ function workspace(data, dominance, lift, sel, trackChart) {
         el("span.bar", { style: { background: readable(d.color) } }),
         `${d.driver} ${Math.round(d.speed[i])} km/h`,
         d.driver !== data.reference ? ` (${delta(d.delta[i], 2)})` : "")),
-      list.length > 6 ? el("span.r", el("span.micro", {}, `+${list.length - 6} más`)) : null);
+      list.length > 6 ? el("span.r", el("span.micro", {}, `+${list.length - 6} more`)) : null);
   }
 
   function step(now) {
@@ -1286,19 +1286,19 @@ function createHud(data, visible) {
     const list = Number.isFinite(index) ? visible().slice(0, 5) : [];
     if (!list.length) {
       mount(context,
-        el("div.hud-cell", el("span.k", {}, "Distancia"), el("span.v", {}, DASH)),
-        el("div.hud-cell", el("span.k", {}, "Curva"), el("span.v", {}, DASH)),
+        el("div.hud-cell", el("span.k", {}, "Distance"), el("span.v", {}, DASH)),
+        el("div.hud-cell", el("span.k", {}, "Turn"), el("span.v", {}, DASH)),
         el("div.hud-cell", el("span.k", {}, "Sector"), el("span.v", {}, DASH)),
-        el("div.hud-hint", {}, "pasa el cursor por un canal o por el circuito"));
+        el("div.hud-hint", {}, "hover a channel or the circuit"));
       mount(grid);
       return;
     }
 
     const corner = nearestCorner(data.corners, data.distance[index]);
     mount(context,
-      el("div.hud-cell", el("span.k", {}, "Distancia"),
+      el("div.hud-cell", el("span.k", {}, "Distance"),
         el("span.v", {}, `${Math.round(data.distance[index])} m`)),
-      el("div.hud-cell", el("span.k", {}, "Curva"),
+      el("div.hud-cell", el("span.k", {}, "Turn"),
         el("span.v", {}, corner ? `T${corner.label}` : DASH)),
       el("div.hud-cell", el("span.k", {}, "Sector"),
         el("span.v", {}, sectorAt(data.distance[index]))));

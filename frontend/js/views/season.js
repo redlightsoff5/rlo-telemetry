@@ -20,7 +20,7 @@ import { tableCard, driverCell, textCell, numCell } from "../ui/table.js";
 import { tipHtml } from "./pace.js";
 import { DASH, num, pct, isNum, readable } from "../format.js";
 
-const seasonContext = () => ({ event: `Temporada ${state.year}`, session: "" });
+const seasonContext = () => ({ event: `Season ${state.year}`, session: "" });
 
 /* ========================================================================== */
 /* Standings                                                                   */
@@ -29,24 +29,24 @@ export async function renderStandings(target) {
   return withState(target, async () => {
     const data = await api.standings(state.year);
     return el("div",
-      head("Clasificación del campeonato", `Situación oficial del campeonato ${data.year}.`),
+      head("Championship standings", `The official ${data.year} championship picture.`),
       el("div.grid-2",
-        standingsTable("Pilotos", data.drivers, true),
-        standingsTable("Constructores", data.constructors, false)));
-  }, { steps: ["Descargando clasificación"] });
+        standingsTable("Drivers", data.drivers, true),
+        standingsTable("Constructors", data.constructors, false)));
+  }, { steps: ["Downloading the standings"] });
 }
 
 function standingsTable(title, rows, showTeam) {
   if (!rows?.length) {
     return el("section.card",
       el("header.card-head", el("div.head-text", el("h3", {}, title))),
-      el("div.card-body", emptyState("Sin datos", "Todavía no hay clasificación para esta temporada.")));
+      el("div.card-body", emptyState("No data", "There is no standings table for this season yet.")));
   }
   const head = [
     { label: "Pos", sticky: true },
-    { label: "Nombre", align: "left" },
-    ...(showTeam ? [{ label: "Equipo", align: "left" }] : []),
-    { label: "Puntos" }, { label: "Victorias" },
+    { label: "Name", align: "left" },
+    ...(showTeam ? [{ label: "Team", align: "left" }] : []),
+    { label: "Points" }, { label: "Wins" },
   ];
   const body = rows.map((r) => [
     el("td.col-driver", {}, r.position ?? DASH),
@@ -58,13 +58,13 @@ function standingsTable(title, rows, showTeam) {
   return tableCard({
     id: `standings-${showTeam ? "drivers" : "teams"}`,
     title,
-    filename: `clasificacion-${showTeam ? "pilotos" : "constructores"}`,
+    filename: `standings-${showTeam ? "drivers" : "constructors"}`,
     methodology: {
-      source: "Clasificación oficial del campeonato (Ergast).",
-      filtering: "Todas las rondas puntuadas hasta la fecha.",
-      calculation: "Sin cálculo: son los puntos publicados, sprints incluidos.",
-      assumptions: "Ninguno.",
-      limitations: "Una penalización aplicada después de la publicación puede tardar en reflejarse.",
+      source: "The official championship standings (Ergast).",
+      filtering: "Every scoring round so far.",
+      calculation: "No calculation: these are the published points, sprints included.",
+      assumptions: "None.",
+      limitations: "A penalty applied after publication can take a while to show up here.",
     },
     context: seasonContext,
     head,
@@ -84,61 +84,61 @@ export async function renderChampionship(target) {
     const data = await api.championship(state.year);
     const leader = data.drivers[0];
     const root = el("div",
-      head("Calculadora de campeonato", "Quién puede ser campeón todavía y cuánto falta para cerrarlo."),
+      head("Championship calculator", "Who can still be champion, and how much is left to seal it."),
       el("div.kpi-grid",
-        kpi("Rondas disputadas", `${data.completed} / ${data.totalRounds}`),
-        kpi("Rondas restantes", String(data.remaining)),
-        kpi("Puntos en juego", String(data.maxRemaining), "máx. por piloto"),
-        kpi("Líder", leader?.name || DASH, leader ? `${num(leader.points, 0)} puntos` : null),
-        kpi("Todavía en juego", String(data.drivers.filter((d) => d.alive).length), "pilotos matemáticamente vivos")));
+        kpi("Rounds run", `${data.completed} / ${data.totalRounds}`),
+        kpi("Rounds left", String(data.remaining)),
+        kpi("Points available", String(data.maxRemaining), "max. per driver"),
+        kpi("Leader", leader?.name || DASH, leader ? `${num(leader.points, 0)} points` : null),
+        kpi("Still in it", String(data.drivers.filter((d) => d.alive).length), "drivers mathematically alive")));
 
     if (leader?.clinched) {
       root.append(el("div.notice.info", el("span.dot"),
-        el("div", {}, `${leader.name} ya es matemáticamente campeón: nadie puede alcanzarle con los puntos que quedan.`)));
+        el("div", {}, `${leader.name} is already mathematically champion: nobody can catch them with the points that remain.`)));
     } else if (leader && isNum(leader.needToClinch)) {
       root.append(el("div.notice", el("span.dot"),
-        el("div", {}, `${leader.name} necesita ${leader.needToClinch} puntos más que su perseguidor para cerrar el título.`)));
+        el("div", {}, `${leader.name} needs ${leader.needToClinch} points more than the closest challenger to seal the title.`)));
     }
 
-    root.append(champTable("Pilotos", data.drivers), champTable("Constructores", data.constructors));
+    root.append(champTable("Drivers", data.drivers), champTable("Constructors", data.constructors));
     root.append(el("section.card", el("div.card-note", { style: { borderTop: 0 } },
-      "Se asume un máximo de 25 puntos por carrera restante. No se cuentan sprints ni vuelta rápida, así que el máximo alcanzable es conservador.")));
+      "A maximum of 25 points per remaining race is assumed. Sprints and the fastest lap are not counted, so the reachable maximum is a conservative one.")));
     return root;
-  }, { steps: ["Descargando clasificación", "Calculando escenarios"] });
+  }, { steps: ["Downloading the standings", "Working out the scenarios"] });
 }
 
 function champTable(title, rows) {
   if (!rows?.length) return el("div");
   const head = [
-    { label: "Nombre", sticky: true, align: "left" },
-    { label: "Puntos" }, { label: "Diferencia" },
-    { label: "Máximo posible" }, { label: "¿Puede ganar?" },
+    { label: "Name", sticky: true, align: "left" },
+    { label: "Points" }, { label: "Gap" },
+    { label: "Maximum possible" }, { label: "Can still win?" },
   ];
   const body = rows.map((r) => [
     driverCell(r.name, { color: r.color }),
     numCell(r.points, { format: (v) => num(v, 0) }),
     r.gap ? `−${num(r.gap, 0)}` : el("td.none", {}, "—"),
     numCell(r.maxPoints, { format: (v) => num(v, 0) }),
-    el("td", { class: r.alive ? "" : "none" }, r.alive ? "Sí" : "No"),
+    el("td", { class: r.alive ? "" : "none" }, r.alive ? "Yes" : "No"),
   ]);
   return tableCard({
     id: `championship-${title.toLowerCase()}`,
     title,
-    filename: `campeonato-${title.toLowerCase()}`,
+    filename: `championship-${title.toLowerCase()}`,
     methodology: {
-      source: "Clasificación oficial y calendario de la temporada.",
-      filtering: "Todas las rondas disputadas.",
-      calculation: "Máximo posible = puntos actuales más 25 por cada carrera que queda. Un competidor sigue vivo si ese máximo alcanza al líder.",
-      assumptions: "Se asume 25 puntos por carrera restante; no se cuentan sprints ni vuelta rápida.",
-      limitations: "Es deliberadamente conservador: ignorar los sprints subestima los puntos realmente en juego.",
+      source: "The official standings and the season calendar.",
+      filtering: "Every round run so far.",
+      calculation: "Maximum possible = current points plus 25 for every race left. A contender stays alive if that maximum reaches the leader.",
+      assumptions: "25 points per remaining race are assumed; sprints and the fastest lap are not counted.",
+      limitations: "It is deliberately conservative: ignoring sprints understates the points genuinely in play.",
     },
     context: seasonContext,
     head,
     rows: body,
-    meta: [`${rows.length} en la tabla`],
+    meta: [`${rows.length} in the table`],
     csv: () => rows.map((r) => ({
-      nombre: r.name, puntos: r.points, diferencia: r.gap,
-      maximoPosible: r.maxPoints, puedeGanar: r.alive,
+      name: r.name, points: r.points, gap: r.gap,
+      maxPossible: r.maxPoints, canWin: r.alive,
     })),
   }).node;
 }
@@ -151,35 +151,35 @@ export async function renderDevelopment(target, { trackChart }) {
     const data = await api.development(state.year);
     const card = chartCard({
       id: "development",
-      title: "Carrera de desarrollo",
-      filename: "desarrollo",
+      title: "Development race",
+      filename: "development",
       methodology: {
-        source: "Resultados de clasificación de cada Gran Premio (Ergast).",
-        filtering: "Por ronda se toma el mejor tiempo de cada equipo entre Q1, Q2 y Q3.",
-        calculation: "Diferencia porcentual respecto a la pole de esa ronda. El porcentaje neutraliza la longitud del circuito, así que las rondas son comparables entre sí.",
-        assumptions: "El mejor tiempo del equipo representa el potencial del coche ese fin de semana.",
-        limitations: "Una clasificación en mojado o una eliminación temprana distorsionan el punto de esa ronda; la tendencia importa más que un dato aislado.",
+        source: "Qualifying results from every Grand Prix (Ergast).",
+        filtering: "Per round, each team's best time across Q1, Q2 and Q3 is taken.",
+        calculation: "The percentage gap to that round's pole. A percentage neutralises circuit length, so rounds are comparable with each other.",
+        assumptions: "A team's best time represents the car's potential that weekend.",
+        limitations: "A wet qualifying or an early elimination distorts that round's point; the trend matters more than any single one.",
       },
       context: seasonContext,
       csv: () => data.teams.flatMap((t) => t.points.map((p) => ({
-        equipo: t.team, ronda: p.round, gapPole: p.gap,
+        team: t.team, round: p.round, gapPole: p.gap,
       }))),
     });
     const box = el("div.chart");
     card.setBody(box);
-    card.setMeta([`${data.teams.length} equipos`, `${data.rounds.length} clasificaciones`]);
+    card.setMeta([`${data.teams.length} teams`, `${data.rounds.length} qualifying sessions`]);
     const devSpec = () =>linesSpec({
       series: data.teams.map((t) => ({
         id: t.team, label: shortTeam(t.team), color: t.color, highlight: true,
         points: t.points.filter((p) => isNum(p.gap)).map((p) => ({ x: p.round, y: p.gap })),
       })),
       invertY: true,
-      yLabel: "% respecto a la pole",
-      xLabel: "Ronda",
+      yLabel: "% off pole",
+      xLabel: "Round",
       yFormat: (v) => `${v.toFixed(1)} %`,
       xFormat: (v) => String(Math.round(v)),
       labelEnds: true,
-      tooltip: ({ x }) => tipHtml(`Ronda ${x}`, "#46d5c8",
+      tooltip: ({ x }) => tipHtml(`Round ${x}`, "#46d5c8",
         data.teams
           .map((t) => [shortTeam(t.team), fmtGap(t.points.find((p) => p.round === x)?.gap)])
           .filter(([, v]) => v !== DASH)
@@ -187,9 +187,9 @@ export async function renderDevelopment(target, { trackChart }) {
     });
     const chart = trackChart(createChart(box, devSpec()));
     card.setChart(chart, devSpec);
-    card.setNote("Más abajo = más cerca de la pole. La curva muestra si un equipo mejora o pierde terreno a lo largo del año.");
-    return el("div", head("Carrera de desarrollo", "Quién mejora el coche a lo largo de la temporada."), card.node);
-  }, { steps: ["Descargando clasificaciones de la temporada", "Calculando diferencias a la pole"] });
+    card.setNote("Lower = closer to pole. The curve shows whether a team is improving or losing ground across the year.");
+    return el("div", head("Development race", "Who improves the car across the season."), card.node);
+  }, { steps: ["Downloading the season's qualifying", "Working out the gaps to pole"] });
 }
 
 const fmtGap = (v) => (isNum(v) ? `${v.toFixed(2)} %` : DASH);
@@ -200,7 +200,7 @@ const fmtGap = (v) => (isNum(v) ? `${v.toFixed(2)} %` : DASH);
 export async function renderH2H(target, { trackChart }) {
   return withState(target, async () => {
     const list = await api.h2h(state.year);
-    if (!list.drivers?.length) return emptyState("Sin datos", "Todavía no hay carreras disputadas en esta temporada.");
+    if (!list.drivers?.length) return emptyState("No data", "No races have been run in this season yet.");
     const ui = { a: list.drivers[0].code, b: list.drivers[1]?.code };
     const slot = el("div");
     /* Two searchable combos rather than two native selects spanning the page.
@@ -209,15 +209,15 @@ export async function renderH2H(target, { trackChart }) {
        the app already uses for picking a driver. */
     const groups = groupByTeam(list.drivers.map((d) => ({ ...d, driver: d.code })));
     const pickA = searchableSelect({
-      label: "Piloto A", groups, value: ui.a,
+      label: "Driver A", groups, value: ui.a,
       onChange: (v) => { ui.a = v; load(); },
     });
     const pickB = searchableSelect({
-      label: "Piloto B", groups, value: ui.b,
+      label: "Driver B", groups, value: ui.b,
       onChange: (v) => { ui.b = v; load(); },
     });
     const root = el("div",
-      head("Cara a cara", "Duelo de temporada entre dos pilotos, con su percentil frente a toda la parrilla."),
+      head("Head to head", "A season-long duel between two drivers, with their percentile against the whole grid."),
       el("div.duel-picker", pickA, el("span.duel-vs", {}, "vs"), pickB),
       slot);
     load();
@@ -225,7 +225,7 @@ export async function renderH2H(target, { trackChart }) {
 
     async function load() {
       if (!ui.a || !ui.b || ui.a === ui.b) {
-        mount(slot, emptyState("Elige dos pilotos distintos", "El duelo compara dos pilotos de la misma temporada."));
+        mount(slot, emptyState("Pick two different drivers", "The duel compares two drivers from the same season."));
         return;
       }
       mount(slot, el("div.skeleton", { style: { height: "320px" } }));
@@ -233,28 +233,28 @@ export async function renderH2H(target, { trackChart }) {
         const data = await api.h2h(state.year, ui.a, ui.b);
         mount(slot, duelBlock(data, trackChart));
       } catch (error) {
-        mount(slot, emptyState("No disponible", error.message));
+        mount(slot, emptyState("Not available", error.message));
       }
     }
-  }, { steps: ["Descargando temporada"] });
+  }, { steps: ["Downloading the season"] });
 }
 
 function duelBlock(data, trackChart) {
   const { d1, d2, duels } = data;
   const card = chartCard({
     id: "h2h-radar",
-    title: "Perfil comparado",
+    title: "Compared profile",
     filename: `h2h-${d1.code}-${d2.code}`,
     methodology: {
-      source: "Resultados de carrera, sprint y parrilla de toda la temporada (Ergast).",
-      filtering: "Se usan todas las rondas disputadas en las que ambos pilotos tienen resultado.",
-      calculation: "Cada eje es el percentil del piloto dentro de la parrilla en esa métrica. La consistencia usa la desviación absoluta mediana de sus posiciones finales, no la desviación típica, para que una sola carrera mala no la domine. Las remontadas solo cuentan carreras que empezaron desde P4 o peor, donde había sitio real para ganar posiciones.",
-      assumptions: "Percentil 100 = mejor de la parrilla en esa métrica esta temporada.",
-      limitations: "Compara resultados, no ritmo puro: la fiabilidad del coche y la estrategia del equipo influyen en varios ejes.",
+      source: "Race, sprint and grid results from the whole season (Ergast).",
+      filtering: "Every round run in which both drivers have a result.",
+      calculation: "Each axis is the driver's percentile within the grid on that metric. Consistency uses the median absolute deviation of their finishing positions, not the standard deviation, so a single bad race cannot dominate it. Recoveries only count races started from P4 or worse, where there was real room to gain places.",
+      assumptions: "Percentile 100 = best on the grid on that metric this season.",
+      limitations: "It compares results, not raw pace: car reliability and team strategy feed into several axes.",
     },
     context: seasonContext,
     csv: () => data.radarAxes.map((axis, i) => ({
-      metrica: axis, [d1.code]: d1.radar[i], [d2.code]: d2.radar[i],
+      metric: axis, [d1.code]: d1.radar[i], [d2.code]: d2.radar[i],
     })),
   });
 
@@ -267,20 +267,20 @@ function duelBlock(data, trackChart) {
       { id: d2.code, label: d2.code, color: d2.color, values: d2.radar },
     ],
     tooltip: ({ entry, axis, value }) => tipHtml(entry.label, entry.color, [
-      [axis, `percentil ${Math.round(value)}`],
+      [axis, `percentile ${Math.round(value)}`],
     ]),
   });
   const chart = trackChart(createChart(box, radarChartSpec()));
   card.setChart(chart, radarChartSpec);
-  card.setMeta([`${d1.code} vs ${d2.code}`, `${data.rounds.length} rondas`]);
+  card.setMeta([`${d1.code} vs ${d2.code}`, `${data.rounds.length} rounds`]);
 
   return el("div",
     el("div.kpi-grid",
-      kpi(`${d1.code} puntos`, num(d1.points, 0), d1.team, d1.color),
-      kpi(`${d2.code} puntos`, num(d2.points, 0), d2.team, d2.color),
-      kpi("Duelo en carrera", `${duels.race[0]} – ${duels.race[1]}`),
-      kpi("Duelo en clasificación", `${duels.quali[0]} – ${duels.quali[1]}`),
-      ...(data.hasSprints ? [kpi("Duelo en sprint", `${duels.sprint[0]} – ${duels.sprint[1]}`)] : [])),
+      kpi(`${d1.code} points`, num(d1.points, 0), d1.team, d1.color),
+      kpi(`${d2.code} points`, num(d2.points, 0), d2.team, d2.color),
+      kpi("Race duel", `${duels.race[0]} – ${duels.race[1]}`),
+      kpi("Qualifying duel", `${duels.quali[0]} – ${duels.quali[1]}`),
+      ...(data.hasSprints ? [kpi("Sprint duel", `${duels.sprint[0]} – ${duels.sprint[1]}`)] : [])),
     card.node,
     roundsTable(data));
 }
@@ -292,9 +292,9 @@ function roundsTable(data) {
      race can end early are now distinguished, because they mean different
      things — a car that never started did not break down. */
   const OUTCOME = {
-    retired: ["DNF", "Abandono"],
-    dns: ["DNS", "No tomó la salida"],
-    dsq: ["DSQ", "Descalificado"],
+    retired: ["DNF", "Retired"],
+    dns: ["DNS", "Did not start"],
+    dsq: ["DSQ", "Disqualified"],
   };
   const posCell = (value, outcome) => {
     const mark = OUTCOME[outcome];
@@ -303,8 +303,8 @@ function roundsTable(data) {
   };
   const head = [
     { label: "GP", sticky: true, align: "left" },
-    { label: `${data.d1.code} parrilla` }, { label: `${data.d1.code} final` },
-    { label: `${data.d2.code} parrilla` }, { label: `${data.d2.code} final` },
+    { label: `${data.d1.code} grid` }, { label: `${data.d1.code} finish` },
+    { label: `${data.d2.code} grid` }, { label: `${data.d2.code} finish` },
   ];
   const rows = data.rounds.map((r) => [
     textCell(r.name, { sticky: true }),
@@ -313,23 +313,23 @@ function roundsTable(data) {
   ]);
   return tableCard({
     id: "h2h-rounds",
-    title: "Ronda a ronda",
-    filename: `h2h-${data.d1.code}-${data.d2.code}-rondas`,
+    title: "Round by round",
+    filename: `h2h-${data.d1.code}-${data.d2.code}-rounds`,
     methodology: {
-      source: "Resultados de carrera y parrilla de cada ronda (Ergast).",
-      filtering: "Rondas en las que ambos pilotos tienen resultado.",
-      calculation: "Sin cálculo: posiciones publicadas. Un coche doblado TERMINÓ la carrera; DNF marca un abandono, DNS no tomar la salida y DSQ una descalificación.",
-      assumptions: "Ninguno.",
-      limitations: "No refleja penalizaciones aplicadas fuera del resultado publicado.",
+      source: "Race and grid results from each round (Ergast).",
+      filtering: "Rounds in which both drivers have a result.",
+      calculation: "No calculation: the published positions. A lapped car FINISHED the race; DNF marks a retirement, DNS a failure to start and DSQ a disqualification.",
+      assumptions: "None.",
+      limitations: "It does not reflect penalties applied outside the published result.",
     },
     context: seasonContext,
     head,
     rows,
-    meta: [`${data.rounds.length} carreras`],
+    meta: [`${data.rounds.length} races`],
     csv: () => data.rounds.map((r) => ({
-      ronda: r.round, gp: r.name,
-      [`${data.d1.code}_parrilla`]: r.g1, [`${data.d1.code}_final`]: r.p1, [`${data.d1.code}_resultado`]: r.outcome1,
-      [`${data.d2.code}_parrilla`]: r.g2, [`${data.d2.code}_final`]: r.p2, [`${data.d2.code}_resultado`]: r.outcome2,
+      round: r.round, gp: r.name,
+      [`${data.d1.code}_grid`]: r.g1, [`${data.d1.code}_finish`]: r.p1, [`${data.d1.code}_outcome`]: r.outcome1,
+      [`${data.d2.code}_grid`]: r.g2, [`${data.d2.code}_finish`]: r.p2, [`${data.d2.code}_outcome`]: r.outcome2,
     })),
   }).node;
 }
@@ -342,50 +342,50 @@ export async function renderRanking(target, { trackChart }) {
     const data = await api.ranking(state.year);
     const card = chartCard({
       id: "ranking",
-      title: "Valoración de forma",
-      filename: "ranking-pilotos",
+      title: "Form rating",
+      filename: "driver-ranking",
       methodology: {
-        source: "Resultados de carrera y sprint de la temporada (Ergast).",
-        filtering: "Todas las rondas disputadas.",
-        calculation: "Índice compuesto: 50 % puntos por carrera, 20 % ratio de podios, 20 % posición media de llegada y 10 % ratio de carreras terminadas. El resultado se escala para que el líder sea 100.",
-        assumptions: "Los puntos por carrera capturan el rendimiento combinado de piloto y coche.",
-        limitations: "No separa al piloto del coche: un piloto excelente en un coche lento puntúa bajo. Es una medida de resultados, no de talento.",
+        source: "Race and sprint results from the season (Ergast).",
+        filtering: "Every round run.",
+        calculation: "A composite index: 50 % points per race, 20 % podium rate, 20 % average finishing position and 10 % finishing rate. The result is scaled so the leader sits at 100.",
+        assumptions: "Points per race capture the combined performance of driver and car.",
+        limitations: "It does not separate the driver from the car: an excellent driver in a slow car scores low. It measures results, not talent.",
       },
       context: seasonContext,
       csv: () => data.drivers.map((d) => ({
-        piloto: d.driver, nombre: d.name, equipo: d.team, valoracion: d.rating,
-        puntos: d.points, victorias: d.wins, podios: d.podiums,
-        posicionMedia: d.avgFinish, ratioLlegadas: d.finishRate, posicionesGanadas: d.placesGained,
+        driver: d.driver, name: d.name, team: d.team, rating: d.rating,
+        points: d.points, wins: d.wins, podiums: d.podiums,
+        avgFinish: d.avgFinish, finishRate: d.finishRate, placesGained: d.placesGained,
       })),
     });
     const box = el("div.chart");
     card.setBody(box);
-    card.setMeta([`${data.drivers.length} pilotos`, "índice 0–100", "líder = 100"]);
+    card.setMeta([`${data.drivers.length} drivers`, "index 0–100", "leader = 100"]);
     const rankingChartSpec = () =>rankingSpec({
       rows: data.drivers.map((d) => ({
         id: d.driver, label: d.driver, team: d.team, color: d.color,
         value: d.rating, payload: d,
       })),
       zeroBased: true,
-      axisLabel: "Valoración (0–100)",
+      axisLabel: "Rating (0–100)",
       format: (v) => v.toFixed(1),
       tooltip: (row) => {
         const d = row.payload;
         return tipHtml(d.name, row.color, [
-          ["Valoración", num(d.rating, 1)],
-          ["Puntos", num(d.points, 0)],
-          ["Victorias / podios", `${d.wins} / ${d.podiums}`],
-          ["Posición media", num(d.avgFinish, 1)],
-          ["Carreras terminadas", pct(d.finishRate * 100, 0)],
-          ["Posiciones ganadas", num(d.placesGained, 0)],
+          ["Rating", num(d.rating, 1)],
+          ["Points", num(d.points, 0)],
+          ["Wins / podiums", `${d.wins} / ${d.podiums}`],
+          ["Average finish", num(d.avgFinish, 1)],
+          ["Races finished", pct(d.finishRate * 100, 0)],
+          ["Places gained", num(d.placesGained, 0)],
         ], d.team);
       },
     });
     const chart = trackChart(createChart(box, rankingChartSpec()));
     card.setChart(chart, rankingChartSpec);
-    card.setNote("Mide resultados, no talento aislado: el coche pesa mucho en esta escala.");
-    return el("div", head("Ranking de pilotos", "Una valoración de forma calculada con los resultados de la temporada."), card.node);
-  }, { steps: ["Descargando resultados de la temporada", "Calculando valoración"] });
+    card.setNote("It measures results, not talent in isolation: the car weighs heavily on this scale.");
+    return el("div", head("Driver ranking", "A form rating worked out from the season's results."), card.node);
+  }, { steps: ["Downloading the season's results", "Working out the rating"] });
 }
 
 /* ========================================================================== */
@@ -396,36 +396,36 @@ export async function renderSeasonSummary(target, { trackChart }) {
     const data = await api.season(state.year);
     const card = chartCard({
       id: "season-progression",
-      title: "Progresión del campeonato",
-      filename: "progresion-campeonato",
+      title: "Championship progression",
+      filename: "championship-progression",
       methodology: {
-        source: "Resultados de carrera y sprint de cada ronda (Ergast).",
-        filtering: "Solo rondas ya disputadas.",
-        calculation: "Puntos acumulados ronda a ronda, incluyendo los puntos de sprint, así que los totales coinciden con la clasificación oficial.",
-        assumptions: "Se muestran los ocho pilotos con más puntos al final del periodo disponible.",
-        limitations: "No refleja penalizaciones aplicadas fuera del resultado publicado.",
+        source: "Race and sprint results from each round (Ergast).",
+        filtering: "Only rounds already run.",
+        calculation: "Points accumulated round by round, sprint points included, so the totals match the official standings.",
+        assumptions: "The eight drivers with the most points at the end of the available period are shown.",
+        limitations: "It does not reflect penalties applied outside the published result.",
       },
       context: seasonContext,
       csv: () => data.progression.flatMap((s) => s.points.map((p, i) => ({
-        piloto: s.driver, ronda: data.labels[i], puntos: p,
+        driver: s.driver, round: data.labels[i], points: p,
       }))),
     });
     const box = el("div.chart");
     card.setBody(box);
-    card.setMeta([`${data.rounds.length} rondas`, "puntos acumulados"]);
+    card.setMeta([`${data.rounds.length} rounds`, "cumulative points"]);
     const progressionChartSpec = () =>linesSpec({
       series: data.progression.map((s) => ({
         id: s.driver, label: s.driver, color: s.color, styleIndex: s.dash ? 1 : 0, highlight: true,
         points: s.points.map((p, i) => ({ x: data.labels[i], y: p })),
       })),
-      yLabel: "Puntos acumulados",
-      xLabel: "Ronda",
+      yLabel: "Cumulative points",
+      xLabel: "Round",
       yFormat: (v) => String(Math.round(v)),
       xFormat: (v) => String(Math.round(v)),
       labelEnds: true,
       tooltip: ({ x }) => {
         const index = data.labels.indexOf(x);
-        return tipHtml(`Ronda ${x}`, "#46d5c8",
+        return tipHtml(`Round ${x}`, "#46d5c8",
           data.progression.map((s) => [s.driver, index >= 0 ? num(s.points[index], 0) : DASH]));
       },
     });
@@ -434,44 +434,44 @@ export async function renderSeasonSummary(target, { trackChart }) {
 
     const roundsHead = [
       { label: "R", sticky: true },
-      { label: "Gran Premio", align: "left" },
-      { label: "Ganador", align: "left" },
-      { label: "Equipo", align: "left" },
-      { label: "Podio", align: "left" },
-      { label: "V. rápida" }, { label: "Sprint" },
+      { label: "Grand Prix", align: "left" },
+      { label: "Winner", align: "left" },
+      { label: "Team", align: "left" },
+      { label: "Podium", align: "left" },
+      { label: "Fastest lap" }, { label: "Sprint" },
     ];
     const roundsRows = data.rounds.map((r) => [
       el("td.col-driver", {}, r.round),
       textCell(r.name), textCell(r.winner), textCell(r.team),
       textCell((r.podium || []).join(" · ")),
       r.fastestLap || el("td.none", {}, DASH),
-      el("td", { class: r.sprint ? "" : "none" }, r.sprint ? "Sí" : "—"),
+      el("td", { class: r.sprint ? "" : "none" }, r.sprint ? "Yes" : "—"),
     ]);
 
     return el("div",
-      head("Resumen de temporada", "Cómo se ha construido el campeonato, ronda a ronda."),
+      head("Season overview", "How the championship was built, round by round."),
       card.node,
       tableCard({
         id: "season-rounds",
-        title: "Ronda a ronda",
-        filename: "temporada-rondas",
+        title: "Round by round",
+        filename: "season-rounds",
         methodology: {
-          source: "Resultados de cada ronda (Ergast).",
-          filtering: "Solo rondas ya disputadas.",
-          calculation: "Sin cálculo: ganador, equipo, podio, vuelta rápida y si el fin de semana tuvo sprint.",
-          assumptions: "Ninguno.",
-          limitations: "La vuelta rápida solo aparece cuando Ergast la publica.",
+          source: "Results from each round (Ergast).",
+          filtering: "Only rounds already run.",
+          calculation: "No calculation: winner, team, podium, fastest lap and whether the weekend had a sprint.",
+          assumptions: "None.",
+          limitations: "The fastest lap only appears when Ergast publishes it.",
         },
         context: seasonContext,
         head: roundsHead,
         rows: roundsRows,
-        meta: [`${data.rounds.length} carreras disputadas`],
+        meta: [`${data.rounds.length} races run`],
         csv: () => data.rounds.map((r) => ({
-          ronda: r.round, gp: r.name, ganador: r.winner, equipo: r.team,
-          podio: (r.podium || []).join(" "), vueltaRapida: r.fastestLap, sprint: r.sprint,
+          round: r.round, gp: r.name, winner: r.winner, team: r.team,
+          podium: (r.podium || []).join(" "), fastestLap: r.fastestLap, sprint: r.sprint,
         })),
       }).node);
-  }, { steps: ["Descargando temporada", "Calculando progresión"] });
+  }, { steps: ["Downloading the season", "Working out the progression"] });
 }
 
 /* ---------------- shared bits ---------------- */
