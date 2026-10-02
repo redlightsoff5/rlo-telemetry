@@ -325,7 +325,7 @@ function selectorCard(drivers, sel, byDriver, lapFor, onChange) {
   }
 
   const refPicker = searchableSelect({
-    label: "Referencia",
+    label: "Reference",
     groups,
     value: sel.reference,
     onChange: (value) => {
@@ -648,15 +648,15 @@ function explorerTable(catalogue) {
 function workspace(data, dominance, lift, sel, trackChart) {
   const channelDefs = [
     { key: "delta", label: "Delta", required: true },
-    { key: "speed", label: "Velocidad", required: true },
-    { key: "throttle", label: "Acelerador" },
-    { key: "brake", label: "Freno" },
-    { key: "gear", label: "Marcha" },
+    { key: "speed", label: "Speed", required: true },
+    { key: "throttle", label: "Throttle" },
+    { key: "brake", label: "Brake" },
+    { key: "gear", label: "Gear" },
     { key: "rpm", label: "RPM" },
     { key: "drs", label: "DRS" },
-    { key: "aLong", label: "G longitudinal" },
-    { key: "aLat", label: "G lateral" },
-    { key: "phase", label: "Fase" },
+    { key: "aLong", label: "Longitudinal g" },
+    { key: "aLat", label: "Lateral g" },
+    { key: "phase", label: "Phase" },
   ];
   let savedChannels = null;
   try { savedChannels = JSON.parse(localStorage.getItem("rlo.telemetry.channels") || "null"); } catch { /* private mode */ }
@@ -792,8 +792,8 @@ function workspace(data, dominance, lift, sel, trackChart) {
   const mapLegend = el("div");
   const mapCard = chartCard({
     id: "track-map",
-    title: "Circuito",
-    filename: "mapa-circuito",
+    title: "Circuit",
+    filename: "circuit-map",
     methodology: dominance?.methodology || data.methodology,
     context: () => exportContext(),
     csv: () => (dominance
@@ -943,9 +943,9 @@ function workspace(data, dominance, lift, sel, trackChart) {
     const panels = [
       { key: "delta", label: `Δ vs ${data.reference} (s)`, h: 150, type: "line", format: (v) => v.toFixed(2) },
       { key: "speed", label: "Speed (km/h)", h: 205, type: "line", format: (v) => String(Math.round(v)) },
-      { key: "throttle", label: "Acelerador (%)", h: 150, type: "line", domain: [0, 105], ticks: [0, 50, 100], format: (v) => String(Math.round(v)) },
-      { key: "brake", label: "Freno", h: 110, type: "step", domain: [0, 1.15], ticks: [0, 1], format: (v) => (v >= 1 ? "ON" : "OFF") },
-      { key: "gear", label: "Marcha", h: 120, type: "step", format: (v) => String(Math.round(v)) },
+      { key: "throttle", label: "Throttle (%)", h: 150, type: "line", domain: [0, 105], ticks: [0, 50, 100], format: (v) => String(Math.round(v)) },
+      { key: "brake", label: "Brake", h: 110, type: "step", domain: [0, 1.15], ticks: [0, 1], format: (v) => (v >= 1 ? "ON" : "OFF") },
+      { key: "gear", label: "Gear", h: 120, type: "step", format: (v) => String(Math.round(v)) },
     ];
     if (ui.channels === "expert") {
       if (data.drivers.some((d) => d.aLong)) {

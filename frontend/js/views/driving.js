@@ -235,7 +235,7 @@ function renderDrivingState(stateSlot, rankSlot, trackChart, analysis) {
     card.setChart(chart, spec);
     card.setControls([
       segmented({
-        label: "Estado",
+        label: "State",
         options: DRIVING_SEGMENTS.map((seg) => ({ value: seg.key, label: seg.label })),
         value: tab,
         onChange: (v) => { tab = v; chart.update(spec()); },
@@ -420,7 +420,7 @@ function liftCoastMapFactory(compare, drivers) {
       const zone = zones.find((z) => distance >= z.from && distance <= z.to);
       return zone ? readable(zone.color) : NEUTRAL;
     },
-    caption: "Lift & coast estimado",
+    caption: "Estimated lift & coast",
   });
 }
 

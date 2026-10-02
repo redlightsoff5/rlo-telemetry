@@ -246,7 +246,7 @@ class ZeroSegmentTests(unittest.TestCase):
             "kind": "quali", "year": 2026, "round": 12, "code": "Q",
             "colors": {d: {"color": "#ff8700", "styleIndex": 0} for d in ("NOR", "PIA", "VER")},
             "meta": {"year": 2026, "round": 12, "session": "Q",
-                     "event": "Nuevo Gran Premio", "location": "Circuito Nuevo"},
+                     "event": "New Grand Prix", "location": "New Circuit"},
         }
 
     def _lap_telemetry(self, _session, abbr, lap_no, _key):

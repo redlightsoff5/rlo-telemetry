@@ -343,7 +343,7 @@ def overview():
             abbr = counts.index[0]
             kpis.append({
                 "id": "mostLaps", "label": "Most laps",
-                "value": int(counts.iloc[0]), "unit": "vueltas",
+                "value": int(counts.iloc[0]), "unit": "laps",
                 "driver": abbr, "team": df[df["Driver"] == abbr].iloc[0].get("Team"),
                 "color": ctx["colors"].get(abbr, {}).get("color"),
                 "note": None, "kind": "observed",

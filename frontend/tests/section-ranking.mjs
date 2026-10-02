@@ -163,7 +163,7 @@ assert.deepEqual(targets.map((c) => c.value), ["7", "20"],
 const cornerMetrics = [
   { key: "entrySpeed", label: "Entry", unit: "km/h" },
   { key: "minSpeed", label: "Minimum", unit: "km/h" },
-  { key: "exitSpeed", label: "Salida", unit: "km/h" },
+  { key: "exitSpeed", label: "Exit", unit: "km/h" },
 ];
 const straightMetrics = [
   { key: "entrySpeed", label: "Entry", unit: "km/h" },
@@ -327,7 +327,7 @@ assert.match(table, /metricsFor\(data\.section\)/, "the columns are the ones the
 assert.doesNotMatch(table, /entrySpeed|minSpeed|maxSpeed|exitSpeed/,
   "and are not a second list of speeds kept here");
 
-/* ---- 10. the range in Telemetría becomes a segment in Sectores ------------ */
+/* ---- 10. the range in Telemetry becomes a segment in Sectors -------------- */
 const workspaceSrc = await read("../js/telemetryWorkspace.js");
 assert.match(workspaceSrc, /onRankRange\?\.\(\{ start, end, domain: lapDistance \}\)/,
   "the window travels as metres plus the lap they were measured on");

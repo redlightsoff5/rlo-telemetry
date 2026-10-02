@@ -6,7 +6,7 @@
    used, the top and bottom are traction and braking, and the corners of the
    shape are where the driver combined the two.
 
-   The axes are labelled in words — IZQUIERDA, DERECHA, FRENADA, ACELERACIÓN —
+   The axes are labelled in words — LEFT, RIGHT, BRAKING, ACCELERATION —
    because "negative longitudinal g" is not something anyone reads at a glance.
    ========================================================================== */
 
@@ -87,9 +87,9 @@ export function ggSpec(opts) {
         size: TYPE.micro, weight: 700, color: g.t.text, align, baseline,
       });
       edge("ACCELERATION", cx, cy - size / 2 - g.s(5), "center", "bottom");
-      edge("FRENADA", cx, cy + size / 2 + g.s(13), "center", "middle");
-      edge("IZQUIERDA", cx - size / 2, cy - size / 2 - g.s(5), "left", "bottom");
-      edge("DERECHA", cx + size / 2, cy - size / 2 - g.s(5), "right", "bottom");
+      edge("BRAKING", cx, cy + size / 2 + g.s(13), "center", "middle");
+      edge("LEFT", cx - size / 2, cy - size / 2 - g.s(5), "left", "bottom");
+      edge("RIGHT", cx + size / 2, cy - size / 2 - g.s(5), "right", "bottom");
 
       // ---- the clouds ---------------------------------------------------- #
       series.forEach((s) => {

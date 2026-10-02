@@ -91,7 +91,7 @@ function build(catalogue, navigate) {
     })
     .catch(() => { /* no ideal lap for this session; the card simply is absent */ });
 
-  // Decides only whether "abrir en Energía" is offered, so it must never be
+  // Decides only whether "open in Energy" is offered, so it must never be
   // something the page waits for.
   api.energyRoster(state.base)
     .then((data) => { roster = data; })
@@ -208,7 +208,7 @@ function build(catalogue, navigate) {
       dataset: { status, selected: String(!!selected) },
       style: status === "timed" ? { background: paceColour(lap.seconds, best, worst) } : {},
       title: cellTitle(driver, lap),
-      "aria-label": `${driver.driver} vuelta ${lap.lap}: ${cellTitle(driver, lap)}`,
+      "aria-label": `${driver.driver} lap ${lap.lap}: ${cellTitle(driver, lap)}`,
       "aria-pressed": String(!!selected),
       onclick: () => select(driver, lap),
     },

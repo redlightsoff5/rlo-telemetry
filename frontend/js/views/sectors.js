@@ -94,7 +94,7 @@ function sectorMatrixCard(data) {
   const bestIdeal = Math.min(...data.rows.map((r) => (r.ideal == null ? Infinity : r.ideal)));
 
   const head = [
-    { label: "Piloto", sticky: true, align: "left" },
+    { label: "Driver", sticky: true, align: "left" },
     { label: "S1" }, { label: "S2" }, { label: "S3" },
     { label: "Ideal lap", title: "The sum of the three personal best sectors" },
     { label: "Fastest lap" },
@@ -119,7 +119,7 @@ function sectorMatrixCard(data) {
   const card = tableCard({
     id: "sector-matrix",
     title: "Sector matrix",
-    filename: "matriz-sectores",
+    filename: "sector-matrix",
     methodology: data.methodology,
     context: () => exportContext(),
     head,
@@ -202,7 +202,7 @@ function sectorCell(row, index, maxDelta, mode) {
 /* ========================================================================== */
 const RULE_OPTIONS = [
   { value: "fastest", label: "Fastest lap", title: "Each driver's quickest valid lap" },
-  { value: "representative", label: "Representativa",
+  { value: "representative", label: "Representative",
     title: "The best lap that passes the canonical clean-lap filter" },
 ];
 
@@ -236,7 +236,7 @@ async function loadSectionRanking(slot, trackChart) {
   const card = chartCard({
     id: "section-ranking",
     title: "Segment ranking",
-    filename: "ranking-tramo",
+    filename: "segment-ranking",
     context: () => exportContext(),
     methodology: {
       source: "FastF1 telemetry from one lap per driver.",
@@ -306,7 +306,7 @@ async function loadSectionRanking(slot, trackChart) {
     // see how its edges were placed cannot judge a two-hundredth of a second.
     card.setNote((geometryNotice(data) ? `${geometryNotice(data)} ` : "")
       + `${title}: ${section.provenance}. `
-      + `Referencia: ${data.reference.driver} V${data.reference.lap} (${data.reference.lapTime}); `
+      + `Reference: ${data.reference.driver} L${data.reference.lap} (${data.reference.lapTime}); `
       + `their metres define the segment. ${anchored} of ${others} laps anchored on the sector lines. `
       + `A gap smaller than ±${resolution.toFixed(1)} s does not tell two drivers apart with public telemetry.`);
 
@@ -447,7 +447,7 @@ async function loadDominance(slot, trackChart, mode, openRanking, seed = []) {
   const card = chartCard({
     id: field ? "field-contested" : "segment-dominance",
     title: field ? "Full grid · where it separates" : "Circuit dominance",
-    filename: field ? "parrilla-disputa" : "dominio-circuito",
+    filename: field ? "field-contestedness" : "circuit-dominance",
     context: () => exportContext(),
     methodology: {
       source: "FastF1 telemetry from several clean laps per driver.",
@@ -507,7 +507,7 @@ async function loadDominance(slot, trackChart, mode, openRanking, seed = []) {
         : [driverPicker(seed.length ? seed : data.roster, ui.drivers,
           (next) => { ui.drivers = next; load(); })]),
       segmented({
-        label: "Tramos", options: FILTERS, value: ui.filter,
+        label: "Segments", options: FILTERS, value: ui.filter,
         onChange: (value) => { ui.filter = value; render(); },
       }),
     ]);
@@ -614,7 +614,7 @@ function summaryBlock(data, rows, sums) {
     pill("segments with a winner", String(sums.resolved)),
     pill("technical ties", String(sums.tie)),
     pill("no data", String(sums.unavailable)),
-    pill("adjudicado", `${sums.resolvedShare.toFixed(0)} %`,
+    pill("awarded", `${sums.resolvedShare.toFixed(0)} %`,
       "Metres with a winner over the metres the filter shows"),
     pill("metres tied", `${Math.round(sums.tieMetres)} m`));
   if (data.mode === "field") {
@@ -625,7 +625,7 @@ function summaryBlock(data, rows, sums) {
   }
   return el("div", head, dataTable({
     head: [
-      { label: "Piloto", sticky: true, align: "left" },
+      { label: "Driver", sticky: true, align: "left" },
       { label: "Segments" }, { label: "Corners" }, { label: "Straights" },
       { label: "Metres" }, { label: "% of lap" }, { label: "Gains (s)" },
     ],
@@ -643,7 +643,7 @@ function summaryBlock(data, rows, sums) {
 function segmentTable(rows, onOpen) {
   const node = dataTable({
     head: [
-      { label: "Tramo", sticky: true, align: "left" },
+      { label: "Segment", sticky: true, align: "left" },
       { label: "Winner", title: "Only if the margin clears the uncertainty" },
       { label: "Quickest", title: "The lowest number, which is not the same as a winner" },
       { label: "Margen (s)" },
@@ -710,7 +710,7 @@ function sectionPicker(data, choice, onPick) {
   const segGroup = el("div.control-group", el("span.micro", {}, "Segment"), segSelect);
   const fromGroup = el("div.control-group", el("span.micro", {}, "From"), from);
   const toGroup = el("div.control-group", el("span.micro", {}, "to"), to);
-  // A hand-drawn range has no list to pick from: it was drawn in Telemetría.
+  // A hand-drawn range has no list to pick from: it was drawn in Telemetry.
   const rangeGroup = el("div.control-group", el("span.micro", {}, "Range"),
     el("span.control-static", {}, sectionCaption(data.section)));
   if (current.type === "group") {
@@ -771,7 +771,7 @@ function rankingTable(data) {
   return dataTable({
     head: [
       { label: "Pos.", align: "right", sticky: false },
-      { label: "Piloto", sticky: true, align: "left" },
+      { label: "Driver", sticky: true, align: "left" },
       { label: "Segment (s)", title: "Time in the segment" },
       { label: "Δ (s)", title: "Gap to the quickest. ≈ = inside the resolution of the measurement" },
       ...metrics.map((m) => ({ label: m.label, title: m.title || `${m.label} (${m.unit || ""})`.trim() })),
@@ -815,7 +815,7 @@ function sectorDistributionCard(data, trackChart) {
   const card = chartCard({
     id: "sector-distribution",
     title: "Sector consistency",
-    filename: "consistencia-sectores",
+    filename: "sector-consistency",
     methodology: {
       ...data.methodology,
       calculation: "The chosen sector's times across each driver's representative laps are taken, and the best, the median and the middle 50 % (25th to 75th percentile) are read from them. The list is sorted by the median of the selected sector.",
@@ -889,7 +889,7 @@ function sectorDistributionCard(data, trackChart) {
     const rows = summaryRows();
     const best = data.bestSector[ui.sector];
     card.setMeta([`Sector ${ui.sector}`, `${rows.reduce((a, r) => a + r.n, 0)} valid sectors`,
-      best != null ? `mejor ${num(best, 3)} s` : null]);
+      best != null ? `best ${num(best, 3)} s` : null]);
     card.setNote("Sorted by the median of the selected sector. The sector matrix above locates the deficit; this says whether it is repeatable.");
     mount(legendBox, spreadLegend({ bestLabel: "best sector", spreadLabel: "middle 50 % of the sectors" }));
 
@@ -902,7 +902,7 @@ function sectorDistributionCard(data, trackChart) {
       valueLabel: `Sector ${ui.sector} time (s)`,
       format: (v) => num(v, 2),
       deltaFormat: (v) => (v === 0 ? DASH : delta(v)),
-      reference: best != null ? { value: best, label: "mejor" } : null,
+      reference: best != null ? { value: best, label: "best" } : null,
       tooltip: (payload) => (payload.kind === "lap"
         ? tipHtml(payload.row.label, payload.row.color, [
           ["Lap", payload.point.payload.lap ?? DASH],
@@ -931,7 +931,7 @@ function timingTableCard(data) {
   const card = tableCard({
     id: "timing-table",
     title: "Timing table",
-    filename: "tabla-tiempos",
+    filename: "sector-times",
     methodology: data.methodology,
     context: () => exportContext(),
     head: headFor(),
@@ -1067,7 +1067,7 @@ function speedConsistencyCard(data, trackChart) {
   const card = chartCard({
     id: "speed-consistency",
     title: "Speed consistency",
-    filename: "consistencia-velocidad",
+    filename: "speed-consistency",
     methodology: {
       ...data.methodology,
       calculation: "Per driver (or team, pooling both cars' readings) the median, the maximum and the middle 50 % of the readings at the chosen measuring point are read: the band between the 25th and the 75th percentile. The list is sorted by median, which is what separates a genuinely fast car in a straight line from a car with one high reading.",
@@ -1101,7 +1101,7 @@ function speedConsistencyCard(data, trackChart) {
     }),
     segmented({
       label: "Vista",
-      options: [{ value: "drivers", label: "Pilotos" }, { value: "teams", label: "Equipos" }],
+      options: [{ value: "drivers", label: "Drivers" }, { value: "teams", label: "Teams" }],
       value: ui.view,
       onChange: (v) => { ui.view = v; chart.update(spec()); },
     }),
@@ -1153,7 +1153,7 @@ function speedConsistencyCard(data, trackChart) {
     }
     const rows = summaryRows();
     card.setMeta([ch.label, `${rows.reduce((a, r) => a + r.n, 0)} lecturas`,
-      ui.view === "teams" ? "lecturas de ambos coches agrupadas" : null]);
+      ui.view === "teams" ? "both cars’ readings pooled" : null]);
     card.setNote(ui.channel === "ST"
       ? "SpeedST is the reading at the circuit's measuring point. It is not the same as the telemetry top speed, which is measured elsewhere on the lap."
       : "Sorted by median: a single high reading lifts the maximum, not the median.");
@@ -1172,7 +1172,7 @@ function speedConsistencyCard(data, trackChart) {
       tooltip: (payload) => (payload.kind === "lap"
         ? tipHtml(payload.row.label, payload.row.color, [
           ["Lap", payload.point.payload.lap ?? DASH],
-          ["Velocidad", `${Math.round(payload.point.value)} km/h`],
+          ["Speed", `${Math.round(payload.point.value)} km/h`],
           ["Compound", payload.point.payload.compound ? compoundLabel(payload.point.payload.compound) : DASH],
         ])
         : tipHtml(payload.row.label, payload.row.color, [
@@ -1212,13 +1212,13 @@ function speedRankingCard(data, trackChart) {
   const card = chartCard({
     id: "speed-ranking",
     title: "Speed ranking",
-    filename: "ranking-velocidad",
+    filename: "speed-ranking",
     methodology: data.methodology,
     context: () => exportContext(),
     csv: () => rows().map((r) => ({
       piloto: r.label, equipo: r.team,
       punto_medicion: channelLabel(data, ui.channel),
-      estadistico: ui.stat === "max" ? "maxima" : "mediana",
+      statistic: ui.stat === "max" ? "maximum" : "median",
       velocidad_kmh: r.value,
       delta_vs_mejor_kmh: r.delta,
       maxima_kmh: r.stats.max, mediana_kmh: r.stats.median, lecturas: r.stats.n,
@@ -1288,7 +1288,7 @@ function speedRankingCard(data, trackChart) {
 async function loadThrottle(slot, trackChart) {
   const holder = el("section.card",
     el("header.card-head", el("div.head-text",
-      el("h3", {}, "Acelerador a fondo"),
+      el("h3", {}, "Full throttle"),
       el("div.meta", el("span", {}, "loading telemetry…")))),
     el("div.card-body", el("div.skeleton", { style: { height: "180px" } })));
   mount(slot, holder);
@@ -1306,8 +1306,8 @@ async function loadThrottle(slot, trackChart) {
 
   const card = chartCard({
     id: "full-throttle",
-    title: "Acelerador a fondo",
-    filename: "acelerador-fondo",
+    title: "Full throttle",
+    filename: "full-throttle",
     methodology: data.methodology,
     context: () => exportContext(),
     csv: () => data.rows.map((r) => ({
@@ -1364,9 +1364,9 @@ async function loadThrottle(slot, trackChart) {
           ["A fondo", pct(r.full)],
           ["Parcial", pct(r.partial)],
           ["Levantada", pct(r.lift)],
-          ["Freno", pct(r.brake)],
-          ["Vuelta", `${r.lap} · ${r.lapTime}`],
-          ["Compuesto", r.compound ? compoundLabel(r.compound) : DASH],
+          ["Brake", pct(r.brake)],
+          ["Lap", `${r.lap} · ${r.lapTime}`],
+          ["Compound", r.compound ? compoundLabel(r.compound) : DASH],
           ["Telemetry peak", isNum(r.telemetryMax) ? `${Math.round(r.telemetryMax)} km/h` : DASH],
         ], r.team);
       },
@@ -1399,7 +1399,7 @@ function speedProfileCard(data, trackChart) {
   const card = chartCard({
     id: "speed-profile",
     title: "Speed profile",
-    filename: "perfil-velocidad",
+    filename: "speed-profile",
     methodology: data.methodology,
     context: () => exportContext(),
     csv: () => data.rows.map((r) => ({
@@ -1439,7 +1439,7 @@ function speedProfileCard(data, trackChart) {
   function spec() {
     const real = ui.scale === "real";
     card.setMeta([
-      `${data.rows.length} equipos`,
+      `${data.rows.length} teams`,
       real ? "real km/h" : "difference from the grid median",
       data.lapDistance ? `${Math.round(data.lapDistance)} m lap` : null,
     ]);

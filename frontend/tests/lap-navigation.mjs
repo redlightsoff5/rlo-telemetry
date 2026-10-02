@@ -147,7 +147,7 @@ for (const id of ["telemetry", "energy", "driving", "corners", "dynamics"]) {
 /* A historical lap at the SAME circuit. The analytical tabs are fed by
    LapAnalysisService, which resolves any season's LapRef, so being historical
    is no longer a reason to refuse — and the old "disponible al ampliar el
-   análisis histórico" text must not come back. */
+   historical analysis" text must not come back. */
 const HIST = { year: 2024, eventKey: "silverstone", round: 12, session: "Q" };
 const historical = byId(openIn.destinationsFor(lapRef("ALO", 18, HIST), { currentSession: SESSION }));
 assert.equal(historical.telemetry.enabled, true, "telemetry is cross-season");
@@ -209,13 +209,13 @@ for (const [id, expectedTab] of [["driving", "dynamics"], ["corners", "dynamics"
 
 // A driver the cheap roster marked unusable is offered as unavailable, not hidden.
 const roster = (driver) => (driver === "HAM"
-  ? { available: false, reason: "Faltan datos de freno" }
+  ? { available: false, reason: "Brake data is missing" }
   : { available: true, reason: null });
 const gated = byId(openIn.destinationsFor(lapRef("HAM", 6), {
   currentSession: SESSION, energyAvailable: roster,
 }));
 assert.equal(gated.energy.enabled, false);
-assert.match(gated.energy.reason, /freno/);
+assert.match(gated.energy.reason, /Brake data is missing/);
 assert.equal(byId(openIn.destinationsFor(lapRef("ALO", 8), {
   currentSession: SESSION, energyAvailable: roster,
 })).energy.enabled, true);

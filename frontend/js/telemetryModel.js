@@ -380,7 +380,7 @@ export function raceContextBadges(series) {
   const context = series?.raceContext;
   if (!context || context.granularity !== "lap") return [];
   const badges = [];
-  if (context.red) badges.push({ kind: "red", label: "BANDERA ROJA" });
+  if (context.red) badges.push({ kind: "red", label: "RED FLAG" });
   if (context.sc) badges.push({ kind: "sc", label: "SC" });
   if (context.vsc) badges.push({ kind: "vsc", label: "VSC" });
   if (!context.sc && !context.vsc && !context.red && context.yellow) {

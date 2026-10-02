@@ -119,8 +119,8 @@ function handleAlphas(canvas) {
 /** A canvas the engine drew on its own: exactly one discreet mark. */
 function checkCanvas(canvas) {
   const alphas = handleAlphas(canvas);
-  if (alphas === null) return { pass: false, why: "nada dibujado en este lienzo" };
-  if (!alphas.length) return { pass: false, why: "sin @RedLightsOff5" };
+  if (alphas === null) return { pass: false, why: "nothing drawn on this canvas" };
+  if (!alphas.length) return { pass: false, why: "no @RedLightsOff5" };
   const bad = alphas.filter((a) => !(a >= QUIET_MIN && a <= QUIET_MAX));
   if (bad.length) {
     return { pass: false, why: `opacidad ${bad[0].toFixed(2)} fuera de ${QUIET_MIN}–${QUIET_MAX}` };
@@ -131,12 +131,12 @@ function checkCanvas(canvas) {
 /** A composed export: a legible mark in the footer AND a quiet one in the plate. */
 function checkFramed(canvas) {
   const alphas = handleAlphas(canvas);
-  if (alphas === null) return { pass: false, why: "nada dibujado en este lienzo" };
-  if (!alphas.length) return { pass: false, why: "sin @RedLightsOff5" };
+  if (alphas === null) return { pass: false, why: "nothing drawn on this canvas" };
+  if (!alphas.length) return { pass: false, why: "no @RedLightsOff5" };
   const loud = alphas.filter((a) => a >= LOUD_MIN);
   const quiet = alphas.filter((a) => a >= QUIET_MIN && a <= QUIET_MAX);
-  if (!loud.length) return { pass: false, why: "sin handle legible en el pie" };
-  if (!quiet.length) return { pass: false, why: "sin marca discreta dentro del visual" };
+  if (!loud.length) return { pass: false, why: "no legible handle in the footer" };
+  if (!quiet.length) return { pass: false, why: "no discreet mark inside the visual" };
   return { pass: true, why: `pie α ${Math.max(...loud).toFixed(2)} · interior α ${Math.max(...quiet).toFixed(2)}` };
 }
 
@@ -149,27 +149,27 @@ const wave = (amp, off, k) => dist.map((d) => off + amp * Math.sin((d / 4200) * 
 
 const SPECS = {
   ranking: () => rankingSpec({
-    rows: DRIVERS.map((d, i) => ({ id: d, label: d, sublabel: "Equipo", color: COLORS[i], value: 300 - i * 4 })),
-    format: (v) => `${v.toFixed(1)} km/h`, axisLabel: "Velocidad máxima",
+    rows: DRIVERS.map((d, i) => ({ id: d, label: d, sublabel: "Team", color: COLORS[i], value: 300 - i * 4 })),
+    format: (v) => `${v.toFixed(1)} km/h`, axisLabel: "Top speed",
   }),
   spread: () => spreadSpec({
     rows: DRIVERS.map((d, i) => ({
-      id: d, label: d, sublabel: "10 vueltas", color: COLORS[i],
+      id: d, label: d, sublabel: "10 laps", color: COLORS[i],
       median: 71 + i * 0.2, best: 70.8 + i * 0.2, p25: 70.9 + i * 0.2, p75: 71.3 + i * 0.2,
       n: 10, value: 71 + i * 0.2, delta: i * 0.2,
     })),
-    valueLabel: "Tiempo por vuelta", format: (v) => v.toFixed(3),
-    bestLabel: "mejor vuelta",
+    valueLabel: "Lap time", format: (v) => v.toFixed(3),
+    bestLabel: "best lap",
   }),
   scatter: () => scatterSpec({
     points: DRIVERS.map((d, i) => ({ id: d, label: d, color: COLORS[i], x: 70 + i, y: 0.3 + i * 0.1 })),
-    xLabel: "Mejor vuelta", yLabel: "Variación central",
+    xLabel: "Best lap", yLabel: "Central spread",
   }),
   traces: () => tracesSpec({
     distance: dist,
     panels: [
       { key: "delta", label: "Delta", type: "delta", h: 90, format: (v) => v.toFixed(2) },
-      { key: "speed", label: "Velocidad", type: "line", h: 120, format: (v) => `${Math.round(v)}` },
+      { key: "speed", label: "Speed", type: "line", h: 120, format: (v) => `${Math.round(v)}` },
     ],
     series: DRIVERS.slice(0, 2).map((d, i) => ({
       id: d, label: d, color: COLORS[i], styleIndex: i,
@@ -197,8 +197,8 @@ const SPECS = {
       parts: [{ key: "a", value: 40 }, { key: "b", value: 25 }, { key: "c", value: 35 }],
     })),
     segments: [{ key: "a", label: "A fondo", color: "#46d5c8" },
-      { key: "b", label: "Parcial", color: "#f5c518" },
-      { key: "c", label: "Frenada", color: "#3671c6" }],
+      { key: "b", label: "Partial", color: "#f5c518" },
+      { key: "c", label: "Braking", color: "#3671c6" }],
     format: (v) => `${v.toFixed(1)} %`,
   }),
   lines: () => linesSpec({
@@ -213,10 +213,10 @@ const SPECS = {
       id: d, label: d, color: COLORS[i],
       laps: Array.from({ length: 18 }, (_, k) => ({ x: k + 1, value: 71 + i * 0.3 + Math.random() * 0.4, category: "clean" })),
     })),
-    xLabel: "Vuelta", yLabel: "Tiempo", format: (v) => v.toFixed(2),
+    xLabel: "Lap", yLabel: "Time", format: (v) => v.toFixed(2),
   }),
   radar: () => radarSpec({
-    axes: ["Ritmo", "Clasificación", "Consistencia", "Adelantamientos", "Salidas"],
+    axes: ["Pace", "Qualifying", "Consistency", "Overtakes", "Starts"],
     entries: DRIVERS.slice(0, 2).map((d, i) => ({
       id: d, label: d, color: COLORS[i], values: [80 - i * 10, 70, 65, 90, 55],
     })),
@@ -226,7 +226,7 @@ const SPECS = {
       label: String(c),
       entries: DRIVERS.slice(0, 2).map((d, i) => ({ id: d, driver: d, color: COLORS[i], value: 100 + c * 3 + i * 5 })),
     })),
-    format: (v) => `${Math.round(v)} m`, axisLabel: "Distancia de frenada",
+    format: (v) => `${Math.round(v)} m`, axisLabel: "Braking distance",
   }),
   stintTimeline: () => stintTimelineSpec({
     rows: DRIVERS.map((d, i) => ({
@@ -241,14 +241,14 @@ const SPECS = {
       id: d, label: d, color: COLORS[i], compoundColor: "#e8302a",
       points: Array.from({ length: 15 }, (_, k) => ({ x: k + 1, value: 72 + k * 0.05 + i * 0.3 })),
     })),
-    xLabel: "Vida del neumático", yLabel: "Tiempo", format: (v) => v.toFixed(2),
+    xLabel: "Tyre life", yLabel: "Time", format: (v) => v.toFixed(2),
     showTrend: true, connect: true,
   }),
   energyTrace: () => energyTraceSpec({
     distance: dist,
     panels: [
-      { key: "soc", kind: "soc", label: "SoC estimado", unit: "%", h: 130, domain: [0, 100], format: (v) => `${Math.round(v)}` },
-      { key: "mguk", kind: "power", label: "MGU-K estimado", unit: "kW", h: 150, domain: [-380, 380], ticks: [-350, 0, 350], format: (v) => `${Math.round(v)}` },
+      { key: "soc", kind: "soc", label: "Estimated SoC", unit: "%", h: 130, domain: [0, 100], format: (v) => `${Math.round(v)}` },
+      { key: "mguk", kind: "power", label: "Estimated MGU-K", unit: "kW", h: 150, domain: [-380, 380], ticks: [-350, 0, 350], format: (v) => `${Math.round(v)}` },
     ],
     series: DRIVERS.slice(0, 2).map((d, i) => ({
       id: d, label: d, color: COLORS[i], emphasis: true, grid: dist, absolute: i === 0,
@@ -263,25 +263,25 @@ const SPECS = {
   }),
   waterfall: () => waterfallSpec({
     steps: [
-      { label: "ES inicio", value: 2.1, kind: "start" },
-      { label: "Frenada", value: 3.4, kind: "rise" },
+      { label: "ES start", value: 2.1, kind: "start" },
+      { label: "Braking", value: 3.4, kind: "rise" },
       { label: "Lift", value: 0.2, kind: "rise" },
-      { label: "Despliegue", value: 4.6, kind: "fall" },
-      { label: "ES final", value: 1.1, kind: "end" },
+      { label: "Deployment", value: 4.6, kind: "fall" },
+      { label: "ES end", value: 1.1, kind: "end" },
     ],
     unit: "MJ", format: (v) => v.toFixed(2), note: "Cierra: residual 0.000 MJ",
   }),
 };
 
 const TABLE = {
-  head: [{ label: "Piloto" }, { label: "Vuelta", align: "right" }, { label: "MJ", align: "right" }],
+  head: [{ label: "Driver" }, { label: "Lap", align: "right" }, { label: "MJ", align: "right" }],
   rows: DRIVERS.map((d, i) => ({
     accent: COLORS[i], cells: [{ text: d, bold: true, color: COLORS[i] },
       { text: `1:1${i}.234` }, { text: (6 - i * 0.3).toFixed(2) }],
   })),
 };
 
-const CONTEXT = { event: "Dutch Grand Prix", session: "Clasificación", subtitle: "Prueba de marca de agua" };
+const CONTEXT = { event: "Dutch Grand Prix", session: "Qualifying", subtitle: "Watermark test" };
 
 /* ---------------- The matrix ---------------- */
 const COLUMNS = ["web", "fullscreen", "PNG", "16:9", "4:5", "1:1"];
@@ -315,7 +315,7 @@ function runTable(host) {
   cells.fullscreen = cells.PNG;
   for (const format of Object.keys(SOCIAL_FORMATS)) {
     const images = tableImages({ ...TABLE, ...CONTEXT, format, title: "Tabla" });
-    cells[format] = images.length ? checkFramed(images[0].canvas) : { pass: false, why: "sin imagen" };
+    cells[format] = images.length ? checkFramed(images[0].canvas) : { pass: false, why: "no image" };
   }
   // On screen a table is DOM, so it is the card's signature node that has to
   // be there — and it has to be visible, not merely present.
@@ -347,9 +347,9 @@ function runSplit(host) {
 
 function domSigned(node, selector) {
   const sign = node.querySelector(selector);
-  if (!sign) return { pass: false, why: `sin ${selector}` };
+  if (!sign) return { pass: false, why: `no ${selector}` };
   if (sign.classList.contains("hidden")) return { pass: false, why: `${selector} oculto` };
-  if (!sign.textContent.includes(WATERMARK_HANDLE)) return { pass: false, why: "sin handle" };
+  if (!sign.textContent.includes(WATERMARK_HANDLE)) return { pass: false, why: "no handle" };
   const opacity = parseFloat(getComputedStyle(sign.querySelector(".handle") || sign).opacity);
   if (!(opacity >= QUIET_MIN && opacity <= QUIET_MAX)) {
     return { pass: false, why: `opacidad ${opacity}` };
@@ -381,21 +381,21 @@ export function run() {
     host.append(slot);
     results.push({ name, cells: runChart(name, factory, slot) });
   }
-  results.push({ name: "tabla", cells: runTable(host) });
-  results.push({ name: "split (traces + circuito)", cells: runSplit(host) });
+  results.push({ name: "table", cells: runTable(host) });
+  results.push({ name: "split (traces + circuit)", cells: runSplit(host) });
 
-  const emptyCard = chartCard({ id: "e", title: "Vacío", context: () => CONTEXT });
-  emptyCard.setBody(emptyState("Sin datos", "Nada que mostrar"));
+  const emptyCard = chartCard({ id: "e", title: "Empty", context: () => CONTEXT });
+  emptyCard.setBody(emptyState("No data", "Nothing to show"));
   host.append(emptyCard.node);
-  results.push({ name: "empty state (en tarjeta)", cells: runDomOnly("empty", emptyCard.node, ".card-sign") });
+  results.push({ name: "empty state (in a card)", cells: runDomOnly("empty", emptyCard.node, ".card-sign") });
 
-  const bare = emptyState("Sin datos", "Suelto, fuera de tarjeta");
+  const bare = emptyState("No data", "Loose, outside a card");
   host.append(bare);
-  results.push({ name: "empty state (suelto)", cells: runDomOnly("bare", bare, ".state-sign") });
+  results.push({ name: "empty state (loose)", cells: runDomOnly("bare", bare, ".state-sign") });
 
-  const bareError = errorState("Se cayó", null);
+  const bareError = errorState("It fell over", null);
   host.append(bareError);
-  results.push({ name: "error state (suelto)", cells: runDomOnly("err", bareError, ".state-sign") });
+  results.push({ name: "error state (loose)", cells: runDomOnly("err", bareError, ".state-sign") });
 
   const failures = [];
   for (const row of results) {

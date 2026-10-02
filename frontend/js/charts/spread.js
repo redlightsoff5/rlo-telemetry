@@ -32,7 +32,7 @@ const ROW_H_COMPACT = 27;
  *   deltaFormat (v) => string  for the right-hand column
  *   reference   { value, label } vertical rule
  *   showPoints  boolean
- *   bestLabel   what ◆ means in this chart ("mejor vuelta" / "máximo")
+ *   bestLabel   what ◆ means in this chart ("best lap" / "maximum")
  *   tooltip     (payload) => html
  */
 export function spreadSpec(opts) {

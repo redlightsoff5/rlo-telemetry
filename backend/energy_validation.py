@@ -70,17 +70,17 @@ TARGETS = {
 # always qualifying; the test session is whatever else the event published.
 CIRCUITS = [
     {"key": "zandvoort", "year": 2026, "round": 12, "name": "Zandvoort",
-     "character": "carga aerodinamica maxima", "calibrate": "Q", "test": ["Q", "S"]},
+     "character": "maximum downforce", "calibrate": "Q", "test": ["Q", "S"]},
     {"key": "hungary", "year": 2026, "round": 11, "name": "Hungaroring",
-     "character": "stop-start, lento", "calibrate": "Q", "test": ["Q", "R"]},
+     "character": "stop-start, slow", "calibrate": "Q", "test": ["Q", "R"]},
     {"key": "spa", "year": 2026, "round": 10, "name": "Spa-Francorchamps",
-     "character": "baja resistencia, alta velocidad", "calibrate": "Q", "test": ["Q", "R"]},
+     "character": "low drag, high speed", "calibrate": "Q", "test": ["Q", "R"]},
     {"key": "silverstone", "year": 2026, "round": 9, "name": "Silverstone",
-     "character": "rapido, curvas de alta", "calibrate": "Q", "test": ["Q", "R"]},
+     "character": "fast, high-speed corners", "calibrate": "Q", "test": ["Q", "R"]},
     {"key": "austria", "year": 2026, "round": 8, "name": "Red Bull Ring",
-     "character": "corto, stop-start", "calibrate": "Q", "test": ["Q", "R"]},
+     "character": "short, stop-start", "calibrate": "Q", "test": ["Q", "R"]},
     {"key": "barcelona", "year": 2026, "round": 7, "name": "Barcelona",
-     "character": "referencia, mixto", "calibrate": "Q", "test": ["Q", "R"]},
+     "character": "the reference, mixed", "calibrate": "Q", "test": ["Q", "R"]},
 ]
 
 REPORT: dict = {"circuits": {}, "targets": TARGETS}
@@ -166,18 +166,18 @@ def identifiability(ctx, signals_by_team, base) -> dict:
                    if len(families) > 1 else 0.0),
         "families": families,
         "status": "WEAKLY_IDENTIFIED" if multi else "NOT_IDENTIFIED",
-        "note": ("Se busca una vez por familia de PU y se regulariza hacia el prior. "
-                 "Que se mueva entre circuitos es la prueba de que absorbe error de "
-                 "otros sitios, no de que la eficiencia cambie."),
+        "note": ("Fitted once per PU family and regularised towards the prior. That it "
+                 "moves between circuits is evidence that it is absorbing error from "
+                 "elsewhere, not that the efficiency changes."),
     }
 
     for name, note in (
-        ("crr", "resistencia a la rodadura"),
-        ("cla_m2", "area de carga aerodinamica"),
-        ("rot_inertia_frac", "inercia rotativa"),
-        ("eta_driveline", "eficiencia de transmision"),
-        ("mu_long", "agarre longitudinal"),
-        ("fuel_kg", "combustible a bordo"),
+        ("crr", "rolling resistance"),
+        ("cla_m2", "downforce area"),
+        ("rot_inertia_frac", "rotational inertia"),
+        ("eta_driveline", "driveline efficiency"),
+        ("mu_long", "longitudinal grip"),
+        ("fuel_kg", "fuel on board"),
     ):
         out[name] = {"kind": "assumed", "value": getattr(base, name),
                      "status": "NOT_IDENTIFIED", "note": note}
@@ -218,9 +218,9 @@ def ice_mguk_correlation(session, ctx, drivers) -> dict:
     return {
         "correlation": r,
         "excessive": bool(abs(r) > 0.8),
-        "note": ("El MGU-K se define como lo que el ICE no explica, asi que una "
-                 "correlacion fuerte y negativa NO es un hallazgo: es la definicion. "
-                 "Lo que mide es cuanto de la separacion es real."),
+        "note": ("The MGU-K is defined as whatever the ICE does not explain, so a strong "
+                 "negative correlation is NOT a finding: it is the definition. What it "
+                 "measures is how much of the separation is real."),
     }
 
 
@@ -246,7 +246,7 @@ def error_budgets(session, ctx, drivers, corners, bounds) -> dict:
             # around, and a report that shows an empty row instead of saying so
             # turns the model's best property into an apparent malfunction.
             refused.append({"driver": abbr,
-                            "reason": (payload or {}).get("reason", "sin telemetria")})
+                            "reason": (payload or {}).get("reason", "no telemetry")})
             continue
         band = (payload.get("sensitivity") or {}).get("band", {})
         rec = payload["recovery"]["totalMj"]
@@ -443,7 +443,7 @@ def run_circuit(spec: dict) -> dict:
         cal_session = load_session(year, rnd, spec["calibrate"], laps=True,
                                    telemetry=True, weather=True)
     except Exception as exc:  # noqa: BLE001
-        row("saltado", f"{type(exc).__name__}")
+        row("skipped", f"{type(exc).__name__}")
         return {"skipped": str(exc)}
     corners = _corners(cal_session)
 
@@ -453,10 +453,10 @@ def run_circuit(spec: dict) -> dict:
         try:
             session, ctx = _context(year, rnd, code, corners)
         except Exception as exc:  # noqa: BLE001
-            row(f"{code}: saltado", f"{type(exc).__name__}")
+            row(f"{code}: skipped", f"{type(exc).__name__}")
             continue
         if ctx.regulation.version == "unsupported" or not ctx.calibrations:
-            row(f"{code}: sin calibracion", "; ".join(ctx.notes)[:80])
+            row(f"{code}: no calibration", "; ".join(ctx.notes)[:80])
             continue
 
         fastest = session.laps.dropna(subset=["LapTime"]).sort_values("LapTime")
@@ -490,59 +490,59 @@ def run_circuit(spec: dict) -> dict:
         }
         result["sessions"][code] = entry
 
-        tag = "FUERA DE MUESTRA" if held_out else "en muestra"
-        row(f"{code} ({tag})", f"identificado sobre {ctx.calibration_session}")
+        tag = "OUT OF SAMPLE" if held_out else "in sample"
+        row(f"{code} ({tag})", f"identified on {ctx.calibration_session}")
         if budgets.get("refused"):
-            row("  vueltas rehusadas",
-                f"{len(budgets['refused'])} de {len(drivers)} — "
+            row("  laps refused",
+                f"{len(budgets['refused'])} of {len(drivers)} — "
                 + (budgets["refused"][0]["reason"] or "")[:90])
         if budgets.get("allRefused"):
-            row("  RESULTADO", "el modelo se niega a describir esta sesion")
+            row("  RESULT", "the model refuses to describe this session")
         if budgets.get("laps"):
-            row("  recuperacion",
-                f"banda ±{budgets['recoveryBandPct']:.0f} %  "
-                f"(objetivo ≤{TARGETS['recovery_band_pct']:.0f} %)"
+            row("  recovery",
+                f"band ±{budgets['recoveryBandPct']:.0f} %  "
+                f"(target ≤{TARGETS['recovery_band_pct']:.0f} %)"
                 f"   {'OK' if budgets['recoveryBandPct'] <= TARGETS['recovery_band_pct'] else 'NO'}")
-            row("  despliegue",
-                f"banda ±{budgets['deploymentBandPct']:.0f} %  "
-                f"(objetivo ≤{TARGETS['deployment_band_pct']:.0f} %)"
+            row("  deployment",
+                f"band ±{budgets['deploymentBandPct']:.0f} %  "
+                f"(target ≤{TARGETS['deployment_band_pct']:.0f} %)"
                 f"   {'OK' if budgets['deploymentBandPct'] <= TARGETS['deployment_band_pct'] else 'NO'}")
-            row("  SoC", f"banda ±{budgets['socBandPct']:.0f} % de la ventana")
-            row("  cierre energetico",
-                f"peor residual {budgets['closureMj']:.4f} MJ  "
-                f"(objetivo ≤{TARGETS['closure_residual_mj']:.2f})"
+            row("  SoC", f"band ±{budgets['socBandPct']:.0f} % of the window")
+            row("  energy closure",
+                f"worst residual {budgets['closureMj']:.4f} MJ  "
+                f"(target ≤{TARGETS['closure_residual_mj']:.2f})"
                 f"   {'OK' if budgets['closureMj'] <= TARGETS['closure_residual_mj'] else 'NO'}")
             if budgets["excessMj"] > 0.01:
-                row("  recarga por encima de C5.2.10",
-                    f"{budgets['excessMj']:.2f} MJ recortados")
-            row("  confianza", " ".join(f"{k} {v}" for k, v in budgets["confidence"].items()))
+                row("  recharge above C5.2.10",
+                    f"{budgets['excessMj']:.2f} MJ trimmed")
+            row("  confidence", " ".join(f"{k} {v}" for k, v in budgets["confidence"].items()))
         if stability:
-            row("  estabilidad del clipping",
-                f"acuerdo {stability['agreement'] * 100:.0f} %  "
-                f"(objetivo ≥{TARGETS['clipping_stability'] * 100:.0f} %)"
+            row("  clipping stability",
+                f"agreement {stability['agreement'] * 100:.0f} %  "
+                f"(target ≥{TARGETS['clipping_stability'] * 100:.0f} %)"
                 f"   {'OK' if stability['agreement'] >= TARGETS['clipping_stability'] else 'NO'}")
         if superclip:
             row("  superclipping",
                 f"precision {superclip['precision'] * 100:.0f} %  "
                 f"recall {superclip['recall'] * 100:.0f} %  "
                 f"({superclip['truePositive']}TP {superclip['falsePositive']}FP "
-                f"{superclip['falseNegative']}FN de {superclip['candidates']} candidatos)")
+                f"{superclip['falseNegative']}FN of {superclip['candidates']} candidates)")
         if corr.get("correlation") is not None:
-            row("  correlacion ICE / MGU-K", f"{corr['correlation']:+.3f}"
-                + ("  EXCESIVA" if corr.get("excessive") else ""))
+            row("  ICE / MGU-K correlation", f"{corr['correlation']:+.3f}"
+                + ("  EXCESSIVE" if corr.get("excessive") else ""))
         gaps = [c.teammate_gap for c in ctx.calibrations.values() if c.teammate_gap is not None]
         if gaps:
-            row("  desacuerdo entre companeros",
-                f"mediana {np.median(gaps) * 100:.0f} %  peor {max(gaps) * 100:.0f} %  "
-                f"(objetivo ≤{TARGETS['teammate_gap_pct']:.0f} %)"
+            row("  teammate disagreement",
+                f"median {np.median(gaps) * 100:.0f} %  worst {max(gaps) * 100:.0f} %  "
+                f"(target ≤{TARGETS['teammate_gap_pct']:.0f} %)"
                 f"   {'OK' if np.median(gaps) * 100 <= TARGETS['teammate_gap_pct'] else 'NO'}")
         statuses = [c.status for c in ctx.calibrations.values()]
-        row("  identificacion del area",
+        row("  area identification",
             " ".join(f"{s}={statuses.count(s)}"
                      for s in ("IDENTIFIED", "WEAKLY_IDENTIFIED", "NOT_IDENTIFIED")
                      if statuses.count(s)))
-        row("  residual del ajuste",
-            f"mediana {np.median([c.fit_score for c in ctx.calibrations.values() if c.fit_score is not None]) * 100:.1f} %")
+        row("  fit residual",
+            f"median {np.median([c.fit_score for c in ctx.calibrations.values() if c.fit_score is not None]) * 100:.1f} %")
 
     return result
 
@@ -577,19 +577,19 @@ def recommend(report: dict) -> dict:
     all_entries = held_out + in_sample
 
     rec_band = med(all_entries, ("budgets", "recoveryBandPct"))
-    checks.append(("Recuperacion ±%.0f %% (objetivo ≤%.0f)" % (rec_band or 0, TARGETS["recovery_band_pct"]),
+    checks.append(("Recovery ±%.0f %% (target ≤%.0f)" % (rec_band or 0, TARGETS["recovery_band_pct"]),
                    rec_band is not None and rec_band <= TARGETS["recovery_band_pct"]))
 
     dep_band = med(all_entries, ("budgets", "deploymentBandPct"))
-    checks.append(("Despliegue ±%.0f %% (objetivo ≤%.0f)" % (dep_band or 0, TARGETS["deployment_band_pct"]),
+    checks.append(("Deployment ±%.0f %% (target ≤%.0f)" % (dep_band or 0, TARGETS["deployment_band_pct"]),
                    dep_band is not None and dep_band <= TARGETS["deployment_band_pct"]))
 
     closure = med(all_entries, ("budgets", "closureMj"))
-    checks.append(("Cierre energetico %.4f MJ (objetivo ≤%.2f)" % (closure or 0, TARGETS["closure_residual_mj"]),
+    checks.append(("Energy closure %.4f MJ (target ≤%.2f)" % (closure or 0, TARGETS["closure_residual_mj"]),
                    closure is not None and closure <= TARGETS["closure_residual_mj"]))
 
     stab = med(all_entries, ("stability", "agreement"))
-    checks.append(("Estabilidad del clipping %.0f %% (objetivo ≥%.0f)"
+    checks.append(("Clipping stability %.0f %% (target ≥%.0f)"
                    % ((stab or 0) * 100, TARGETS["clipping_stability"] * 100),
                    stab is not None and stab >= TARGETS["clipping_stability"]))
 
@@ -599,7 +599,7 @@ def recommend(report: dict) -> dict:
             if cal.get("teammateGap") is not None:
                 gaps.append(cal["teammateGap"])
     gap = float(np.median(gaps)) * 100 if gaps else None
-    checks.append(("Desacuerdo entre companeros %.0f %% (objetivo ≤%.0f)"
+    checks.append(("Teammate disagreement %.0f %% (target ≤%.0f)"
                    % (gap or 0, TARGETS["teammate_gap_pct"]),
                    gap is not None and gap <= TARGETS["teammate_gap_pct"]))
 
@@ -608,20 +608,20 @@ def recommend(report: dict) -> dict:
         for cal in (e.get("calibrations") or {}).values():
             statuses.append(cal.get("status"))
     identified = statuses.count("IDENTIFIED") / max(len(statuses), 1)
-    checks.append(("Area identificada en %.0f %% de los equipos (objetivo ≥50)" % (identified * 100),
+    checks.append(("Area identified for %.0f %% of the teams (target ≥50)" % (identified * 100),
                    identified >= 0.5))
 
     tp, fp, fn = POOL["tp"], POOL["fp"], POOL["fn"]
     precision = tp / max(tp + fp, 1)
     recall = tp / max(tp + fn, 1)
     enough = (tp + fp + fn) >= 20 and len(POOL["nonEvents"]) >= 20
-    checks.append(("Superclipping: precision %.0f %% / recall %.0f %% sobre %d eventos"
-                   " y %d no-eventos (objetivo ≥20 de cada, precision ≥70 %%)"
+    checks.append(("Superclipping: precision %.0f %% / recall %.0f %% over %d events"
+                   " and %d non-events (target ≥20 of each, precision ≥70 %%)"
                    % (precision * 100, recall * 100, tp + fp + fn, len(POOL["nonEvents"])),
                    enough and precision >= 0.70))
 
     soc = med(all_entries, ("budgets", "socBandPct"))
-    checks.append(("Banda del SoC ±%.0f %% de la ventana (objetivo ≤%.0f)"
+    checks.append(("SoC band ±%.0f %% of the window (target ≤%.0f)"
                    % (soc or 0, TARGETS["soc_stability_pct"]),
                    soc is not None and soc <= TARGETS["soc_stability_pct"]))
 
@@ -641,8 +641,8 @@ def recommend(report: dict) -> dict:
 def main() -> int:
     wanted = {a.lower() for a in sys.argv[1:]}
     print("=" * 74)
-    print("RLO·TELEMETRY — validacion fase 2 del modelo energetico")
-    print(f"modelo v{E.ENERGY_MODEL_VERSION}")
+    print("RLO·TELEMETRY — phase 2 validation of the energy model")
+    print(f"model v{E.ENERGY_MODEL_VERSION}")
     print("=" * 74)
 
     for spec in CIRCUITS:
@@ -651,24 +651,24 @@ def main() -> int:
         try:
             REPORT["circuits"][spec["key"]] = run_circuit(spec)
         except Exception as exc:  # noqa: BLE001
-            print(f"  FALLO {spec['name']}: {type(exc).__name__} {exc}")
+            print(f"  FAILED {spec['name']}: {type(exc).__name__} {exc}")
             REPORT["circuits"][spec["key"]] = {"error": str(exc)}
 
-    head("VEREDICTO")
+    head("VERDICT")
     verdict = recommend(REPORT)
     REPORT["verdict"] = verdict
     REPORT["superclippingPool"] = POOL
     for label, ok in verdict["checks"]:
         print(f"  [{'OK' if ok else '  '}] {label}")
     print()
-    print(f"  {verdict['passed']}/{verdict['total']} objetivos cumplidos")
+    print(f"  {verdict['passed']}/{verdict['total']} targets met")
     print()
     print("  " + ("READY FOR PUBLIC BETA" if verdict["ready"] else "NOT READY"))
 
     out = Path(__file__).resolve().parent.parent / "audit-evidence" / "phase2-validation.json"
     out.parent.mkdir(parents=True, exist_ok=True)
     out.write_text(json.dumps(REPORT, indent=1, default=float), encoding="utf-8")
-    print(f"\n  detalle completo: {out}")
+    print(f"\n  full detail: {out}")
     return 0
 
 

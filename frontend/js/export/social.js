@@ -4,7 +4,7 @@
    An export is never a screenshot. Charts are re-drawn through the same draw
    function at the target size, and tables are re-drawn through a renderer that
    exists only for export — so type stays sharp, margins adapt to the aspect
-   ratio, and nothing from the UI (buttons, filters, the Método button) can
+   ratio, and nothing from the UI (buttons, filters, the Method button) can
    leak into an image.
 
    One frame is shared by every format: brand rail, wordmark, event · session,

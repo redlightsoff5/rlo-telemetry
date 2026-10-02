@@ -408,7 +408,7 @@ class StraightNameTests(unittest.TestCase):
         self.assertEqual(entry["name"], "Straight T3 → T4", "the name does not depend on it")
         self.assertIsNone(entry.get("straightness"))
         self.assertIsNone(entry.get("straightnessLaps"))
-        self.assertNotIn("rectitud", entry["provenance"])
+        self.assertNotIn("straightness", entry["provenance"])
 
 
 # --------------------------------------------------------------------------- #
@@ -536,7 +536,7 @@ class ResolveTests(unittest.TestCase):
 
     def test_a_name_ships_only_with_a_source(self):
         named = {"zandvoort": [
-            {"id": "sinsource", "name": "Sin fuente", "from": "20", "to": "21"},
+            {"id": "nosource", "name": "No source", "from": "20", "to": "21"},
             {"id": "arena", "name": "Arena", "from": "20", "to": "21", "source": "https://example.org/map"},
         ]}
         with patch.dict(sr.NAMED_SECTIONS, named, clear=True):
@@ -853,7 +853,7 @@ class EndpointTests(unittest.TestCase):
         def resolve(_session, ref):
             calls.append((ref.driver, ref.selection_rule))
             if ref.driver not in self.laps:
-                raise ComparisonValidationError("sin vuelta representativa",
+                raise ComparisonValidationError("no representative lap",
                                                 code="representative_lap_not_found")
             return self.laps[ref.driver][0]
 

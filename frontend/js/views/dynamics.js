@@ -169,7 +169,7 @@ function renderBraking(slot, analysis, trackChart) {
       onChange: (v) => { ui.metric = v; chart.update(spec()); },
     }),
     segmented({
-      label: "Pilotos",
+      label: "Drivers",
       options: [
         ...data.drivers.slice(0, 3).map((d) => ({ value: d.id, label: d.driver })),
         ...(data.drivers.length > 1 ? [{ value: "__all", label: "Comparar" }] : []),
@@ -184,7 +184,7 @@ function renderBraking(slot, analysis, trackChart) {
   mount(slot,
     el("div.section-head",
       el("div",
-        el("h2", {}, "Frenada"),
+        el("h2", {}, "Braking"),
         el("p.lede", {}, "Who brakes latest, who carries more speed to the apex and with what deceleration.")),
       el("div.rule")),
     card.node);

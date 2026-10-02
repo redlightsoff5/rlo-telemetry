@@ -101,8 +101,8 @@ class EligibilityTests(unittest.TestCase):
         self.assertGreaterEqual(result["samples"], ENERGY_THRESHOLDS["min_samples"])
 
     def test_each_missing_channel_is_named_in_the_reason(self):
-        for column, needle in (("Brake", "freno"), ("RPM", "RPM"),
-                               ("Throttle", "acelerador"), ("nGear", "marcha")):
+        for column, needle in (("Brake", "brake"), ("RPM", "RPM"),
+                               ("Throttle", "throttle"), ("nGear", "gear")):
             with self.subTest(column=column):
                 result = lap_energy_eligibility(
                     lap_row("HAM", 6, 91.0, car=car_data(drop=[column])))

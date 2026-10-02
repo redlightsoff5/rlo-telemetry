@@ -393,7 +393,7 @@ class Graphics {
     if (title) {
       const ctx = this.ctx;
       /* A rotated title runs along the PLOT HEIGHT, so its length is bounded by
-         the axis it labels, not by the band reserved for it. "Variación de
+         the axis it labels, not by the band reserved for it. "Central
          ritmo (s)" is about 355px at the on-screen size and fits a 449px plot;
          the same label in a 1.7x social export, or on a chart squeezed into a
          short card, does not. Reserving more left band cannot help — the

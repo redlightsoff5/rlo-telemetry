@@ -234,12 +234,12 @@ def _synthetic_checks():
                  + share_between(r, "CLIPPING", 2.0, 8.0)
                  + share_between(r, "REGULATORY_TAPER", 2.0, 8.0))
     check("A · pure deployment is classified as deploying", deploying > 90,
-          f"{deploying:.0f}% de la fase de aceleracion")
+          f"{deploying:.0f}% of the acceleration phase")
     regen_in_phase = sum(share_between(r, k, 2.0, 8.0) for k in E.RECOVERY_STATES)
     check("A · no recovery is invented while the car is accelerating flat out",
           regen_in_phase < 1.0, f"{regen_in_phase:.1f}%")
-    note("A pure deployment", f"desplegada {r['store'].deployed_mj:.2f} MJ · "
-                              f"{deploying:.0f}% desplegando en la fase")
+    note("A pure deployment", f"deployed {r['store'].deployed_mj:.2f} MJ · "
+                              f"{deploying:.0f}% deploying through the phase")
 
     # --- B. Braking regen, and the friction brakes that go with it.
     car = (LapBuilder(300.0).run(2.0, 100.0, False, 0.0)
@@ -259,10 +259,10 @@ def _synthetic_checks():
     # energy recovered, and the difference is mostly heat in the discs.
     check("B · recovery is far below the kinetic energy given up",
           r["store"].recovered_mj < kinetic_drop * 0.75,
-          f"recuperada {r['store'].recovered_mj:.2f} vs cinética {kinetic_drop:.2f} MJ")
+          f"recovered {r['store'].recovered_mj:.2f} vs kinetic {kinetic_drop:.2f} MJ")
     check("B · the friction brakes take the rest", friction > 0.2, f"{friction:.2f} MJ")
-    note("B braking", f"cinética {kinetic_drop:.2f} MJ · recuperada "
-                      f"{r['store'].recovered_mj:.2f} MJ · fricción {friction:.2f} MJ")
+    note("B braking", f"kinetic {kinetic_drop:.2f} MJ · recovered "
+                      f"{r['store'].recovered_mj:.2f} MJ · friction {friction:.2f} MJ")
 
     # --- C. Lift & coast: off throttle, off brake, decelerating.
     car = (LapBuilder(280.0).run(2.0, 100.0, False, 0.0)
@@ -271,7 +271,7 @@ def _synthetic_checks():
     check("C · lift & coast is recognised off throttle and off brake",
           share(r["totals"], "LIFT_COAST_REGEN") > 15,
           f"{share(r['totals'], 'LIFT_COAST_REGEN'):.0f}%")
-    note("C lift & coast", f"{share(r['totals'], 'LIFT_COAST_REGEN'):.0f}% de la vuelta")
+    note("C lift & coast", f"{share(r['totals'], 'LIFT_COAST_REGEN'):.0f}% of the lap")
 
     # --- D. Partial throttle regen: pedal in the middle, car still slowing.
     car = (LapBuilder(260.0).run(2.0, 100.0, False, 0.0)
@@ -303,9 +303,9 @@ def _synthetic_checks():
     sc = r["totals"]["SUPERCLIPPING"]
     check("E · it reports recovered energy, not deployed",
           (sc.get("recoverMj") or 0) > 0 and (sc.get("deployMj") or 0) < 1e-9,
-          f"recuperada {sc.get('recoverMj')} desplegada {sc.get('deployMj')}")
+          f"recovered {sc.get('recoverMj')} deployed {sc.get('deployMj')}")
     note("E superclipping", f"{sc['timePct']:.0f}% · {sc.get('recoverMj', 0):.3f} MJ "
-                            f"· pico {sc['peakKw']} kW")
+                            f"· peak {sc['peakKw']} kW")
 
     # --- F. Energy clipping, against an empirical baseline.
     #        Two laps: one where the car deploys freely, which becomes the
@@ -330,8 +330,8 @@ def _synthetic_checks():
     check("F · the lap the baseline came from is NOT called clipping",
           share(strong_again["totals"], "CLIPPING") < 12,
           f"{share(strong_again['totals'], 'CLIPPING'):.0f}%")
-    note("F clipping", f"débil {share(weak_r['totals'], 'CLIPPING'):.0f}% · "
-                       f"fuerte {share(strong_again['totals'], 'CLIPPING'):.0f}%")
+    note("F clipping", f"weak {share(weak_r['totals'], 'CLIPPING'):.0f}% · "
+                       f"strong {share(strong_again['totals'], 'CLIPPING'):.0f}%")
 
     # --- G. Regulatory taper: above 290 km/h the ceiling is not 350 kW.
     onset = taper_onset_kmh("normal")
@@ -348,8 +348,8 @@ def _synthetic_checks():
     check("G · a lap held above the onset reports a regulatory taper",
           share(r["totals"], "REGULATORY_TAPER") > 10,
           f"{share(r['totals'], 'REGULATORY_TAPER'):.0f}%")
-    note("G regulatory taper", f"inicio {onset:.0f} km/h · "
-                               f"{share(r['totals'], 'REGULATORY_TAPER'):.0f}% de la vuelta")
+    note("G regulatory taper", f"onset {onset:.0f} km/h · "
+                               f"{share(r['totals'], 'REGULATORY_TAPER'):.0f}% of the lap")
 
     # --- H. A mixed lap has to partition exactly once.
     car = (LapBuilder(280.0).run(2.0, 100.0, False, 0.0)
@@ -398,7 +398,7 @@ def _synthetic_checks():
           r["store"].recovered_mj <= limit.high + 1e-6,
           f"{r['store'].recovered_mj:.2f} MJ vs {limit.high} MJ")
     note("J recovery limit", f"{r['store'].recovered_mj:.2f} MJ · "
-                             f"permitido {limit.low}–{limit.high} MJ")
+                             f"allowed {limit.low}–{limit.high} MJ")
 
     # --- K. Noisy telemetry: the answer must not fall apart.
     base = (LapBuilder(260.0).run(2.0, 100.0, False, 0.0)
@@ -445,10 +445,10 @@ def physical_checks(session, ctx, drivers, label):
             continue
         payload = E.analyse_driver_lap(session, ctx, abbr, lap)
         if payload is None:
-            note(f"{abbr}", "sin telemetría utilizable")
+            note(f"{abbr}", "no usable telemetry")
             continue
         if not payload.get("available"):
-            note(f"{abbr}", f"REHUSADO — {payload.get('reason', '')[:70]}")
+            note(f"{abbr}", f"REFUSED — {payload.get('reason', '')[:70]}")
             continue
 
         trace = payload["trace"]
@@ -459,11 +459,11 @@ def physical_checks(session, ctx, drivers, label):
         # C5.2.7 — 350 kW absolute, both directions.
         check(f"{abbr} · |P_K| never exceeds 350 kW (C5.2.7)",
               float(np.max(np.abs(power))) <= MAX_ERSK_DC_KW + 1e-6,
-              f"máx {float(np.max(np.abs(power))):.1f} kW")
+              f"max {float(np.max(np.abs(power))):.1f} kW")
         # C5.2.8 — the deployment envelope, at the speed it was actually at.
         over = power > ceiling + 1e-6
         check(f"{abbr} · deployment stays inside the envelope (C5.2.8)",
-              not over.any(), f"{int(over.sum())} muestras por encima")
+              not over.any(), f"{int(over.sum())} samples above it")
         # C5.2.9 — the window.
         check(f"{abbr} · the ES excursion fits the 4 MJ window (C5.2.9)",
               payload["soc"]["spanMj"] <= window + 1e-6,
@@ -512,23 +512,23 @@ def physical_checks(session, ctx, drivers, label):
         m = model_state == "SUPERCLIPPING"
         bad = int(np.sum(m & ~((thr_m >= full) & ~brk_m & (pk_m < 0))))
         check(f"{abbr} · every superclipping interval is full throttle, off brake, charging",
-              bad == 0, f"{bad} de {int(m.sum())} intervalos")
+              bad == 0, f"{bad} of {int(m.sum())} intervals")
 
         m = model_state == "BRAKING_REGEN"
         bad = int(np.sum(m & ~(brk_m & (pk_m < 0))))
         check(f"{abbr} · every braking-regen interval has the brake on and is charging",
-              bad == 0, f"{bad} de {int(m.sum())} intervalos")
+              bad == 0, f"{bad} of {int(m.sum())} intervals")
 
         m = model_state == "LIFT_COAST_REGEN"
         coast = E.DRIVING_STATE["coast_throttle_pct"]
         bad = int(np.sum(m & ~(~brk_m & (thr_m <= coast) & (pk_m < 0))))
         check(f"{abbr} · every lift & coast interval is off throttle, off brake, charging",
-              bad == 0, f"{bad} de {int(m.sum())} intervalos")
+              bad == 0, f"{bad} of {int(m.sum())} intervals")
 
         m = model_state == "REGULATORY_TAPER"
         bad = int(np.sum(m & ~(mguk.deploy_ceiling_kw < MAX_ERSK_DC_KW - 1.0)))
         check(f"{abbr} · every regulatory-taper interval really is under a reduced ceiling",
-              bad == 0, f"{bad} de {int(m.sum())} intervalos")
+              bad == 0, f"{bad} of {int(m.sum())} intervals")
 
         # And the states must partition: one label per interval, no gaps.
         labels = set(np.unique(model_state).tolist())
@@ -541,7 +541,7 @@ def physical_checks(session, ctx, drivers, label):
         recomputed = envelope_kw(speed)
         check(f"{abbr} · the drawn envelope IS article C5.2.8 at the drawn speed",
               float(np.max(np.abs(recomputed - ceiling))) < 0.02,
-              f"máx desviación {float(np.max(np.abs(recomputed - ceiling))):.3f} kW")
+              f"max deviation {float(np.max(np.abs(recomputed - ceiling))):.3f} kW")
 
         # The MGU-K torque cap of C5.2.11, via rpm.
         rpm = np.array([v for v in trace["rpm"] if v is not None], dtype=float)
@@ -566,21 +566,21 @@ def physical_checks(session, ctx, drivers, label):
 # --------------------------------------------------------------------------- #
 def calibration_report(ctx, label):
     print("\n-- calibration · %s -----------------------------------------" % label)
-    note("identificado sobre", ctx.calibration_session or "—")
-    note("densidad del aire", f"{ctx.base_params.rho:.4f} kg/m³ ({ctx.rho_source})")
-    note("masa asumida", f"{ctx.base_params.mass_kg:.0f} kg + {ctx.base_params.fuel_kg:.0f} kg comb.")
-    note("familias de PU", " · ".join(f"{k} eta={v:.2f}" for k, v in sorted(ctx.families.items())))
+    note("identified on", ctx.calibration_session or "—")
+    note("air density", f"{ctx.base_params.rho:.4f} kg/m³ ({ctx.rho_source})")
+    note("assumed mass", f"{ctx.base_params.mass_kg:.0f} kg + {ctx.base_params.fuel_kg:.0f} kg fuel")
+    note("PU families", " · ".join(f"{k} eta={v:.2f}" for k, v in sorted(ctx.families.items())))
     if not ctx.calibrations:
-        check("a calibration was produced", False, "ninguna")
+        check("a calibration was produced", False, "none")
         return
     for team, cal in sorted(ctx.calibrations.items()):
         per = " ".join(f"{k} {v:.2f}" for k, v in sorted(cal.per_driver.items()))
         gap = f"{cal.teammate_gap * 100:.0f} %" if cal.teammate_gap is not None else "—"
         floor = f"{cal.fit_score * 100:.1f} %" if cal.fit_score is not None else "—"
         note(f"{team[:22]:<22}",
-             f"área ef. {cal.cda_eff:.3f} [{cal.cda_low:.2f}–{cal.cda_high:.2f}] m² · "
-             f"residual {floor} · desacuerdo {gap} · {cal.status}")
-        note("", f"por coche {per or '—'} · umbral ruido {cal.noise_floor_kw:.0f} kW")
+             f"eff. area {cal.cda_eff:.3f} [{cal.cda_low:.2f}–{cal.cda_high:.2f}] m² · "
+             f"residual {floor} · disagreement {gap} · {cal.status}")
+        note("", f"per car {per or '—'} · noise floor {cal.noise_floor_kw:.0f} kW")
         check(f"{team} · the effective area is physically plausible",
               0.5 < cal.cda_eff < 2.6, f"{cal.cda_eff:.3f} m²")
         # The grade has to follow the evidence, in both directions: a
@@ -615,14 +615,14 @@ def sensitivity_report(session, ctx, drivers, label):
         band = payload["sensitivity"]["band"]
         dep = payload["deployment"]["totalMj"]
         rec = payload["recovery"]["totalMj"]
-        note(f"{abbr} despliegue", f"{dep:.2f} ± {band.get('deployedMj', 0):.2f} MJ "
+        note(f"{abbr} deployment", f"{dep:.2f} ± {band.get('deployedMj', 0):.2f} MJ "
                                    f"({band.get('deployedMj', 0) / max(dep, 1e-9) * 100:.0f} %)")
-        note(f"{abbr} recuperación", f"{rec:.2f} ± {band.get('recoveredMj', 0):.2f} MJ "
+        note(f"{abbr} recovery", f"{rec:.2f} ± {band.get('recoveredMj', 0):.2f} MJ "
                                      f"({band.get('recoveredMj', 0) / max(rec, 1e-9) * 100:.0f} %)")
-        note(f"{abbr} SoC", f"± {payload['soc']['bandPct']:.0f} % de la ventana")
+        note(f"{abbr} SoC", f"± {payload['soc']['bandPct']:.0f} % of the window")
         worst = sorted(payload["sensitivity"]["byParameter"].items(),
                        key=lambda kv: -(kv[1].get("deployedMj") or 0))[:3]
-        note(f"{abbr} parámetros dominantes",
+        note(f"{abbr} dominant parameters",
              " · ".join(f"{k} ±{v.get('deployedMj', 0):.2f} MJ" for k, v in worst))
         # The module claims recovery is the better-determined half. That claim
         # only holds where the calibration is identified — where it is not, the
@@ -636,11 +636,11 @@ def sensitivity_report(session, ctx, drivers, label):
                      and cal.get("identified"))
         if confident:
             check(f"{abbr} · with an identified calibration, recovery is the tighter half",
-                  rec_rel <= dep_rel + 1e-9, f"rec {rec_rel:.3f} vs desp {dep_rel:.3f}")
+                  rec_rel <= dep_rel + 1e-9, f"rec {rec_rel:.3f} vs dep {dep_rel:.3f}")
         else:
-            note(f"{abbr} · orden de bandas",
-                 f"rec {rec_rel * 100:.0f}% vs desp {dep_rel * 100:.0f}% "
-                 f"(calibración no identificada o confianza baja — no se exige el orden)")
+            note(f"{abbr} · band order",
+                 f"rec {rec_rel * 100:.0f}% vs dep {dep_rel * 100:.0f}% "
+                 f"(calibration not identified or confidence low — the order is not required)")
 
 
 # --------------------------------------------------------------------------- #
@@ -651,10 +651,10 @@ def run(year, rnd, code, label, drivers=None):
         session, year, rnd, code, getattr(session.event, "get", lambda k: None)("EventName"),
         load_session_fn=lambda y, r, c: load_session(y, r, c, laps=True, telemetry=True))
     if ctx.regulation.version == "unsupported":
-        note("skipped", ctx.notes[0] if ctx.notes else "reglamento no cubierto")
+        note("skipped", ctx.notes[0] if ctx.notes else "regulations not covered")
         return
     for line in ctx.notes:
-        note("nota", line[:100])
+        note("note", line[:100])
     fastest = session.laps.dropna(subset=["LapTime"]).sort_values("LapTime")
     picks = drivers or list(dict.fromkeys(fastest["Driver"].tolist()))[:4]
     calibration_report(ctx, label)
@@ -664,8 +664,8 @@ def run(year, rnd, code, label, drivers=None):
 
 def main() -> int:
     print("=" * 62)
-    print("RLO·TELEMETRY — validación del modelo energético 2026")
-    print(f"modelo v{E.ENERGY_MODEL_VERSION} · reglamento {REG.version}")
+    print("RLO·TELEMETRY — validation of the 2026 energy model")
+    print(f"model v{E.ENERGY_MODEL_VERSION} · regulations {REG.version}")
     print("=" * 62)
 
     synthetic_checks()
@@ -688,7 +688,7 @@ def main() -> int:
         for f in FAILURES[:25]:
             print(f"  - {f}")
         return 1
-    print("El modelo energético cumple todas las restricciones comprobables.")
+    print("The energy model satisfies every checkable constraint.")
     return 0
 
 

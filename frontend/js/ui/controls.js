@@ -34,7 +34,7 @@ export function segmented({ label, options, value, onChange, id }) {
 }
 
 /** Compound filter — semantic colours, fixed order, "todos" first. */
-export function compoundFilter({ available, selected, onChange, label = "Compuesto" }) {
+export function compoundFilter({ available, selected, onChange, label = "Compound" }) {
   const list = COMPOUND_ORDER.filter((c) => available.includes(c));
   const state = new Set(selected && selected.length ? selected : list);
   const row = el("div.chip-row");
@@ -77,7 +77,7 @@ export function compoundFilter({ available, selected, onChange, label = "Compues
  * Driver selector chips. Team colour on the edge, marker glyph for the
  * team-mate, so two cars of one team never rely on colour alone.
  */
-export function driverSelector({ drivers, selected, onChange, max = null, label = "Pilotos" }) {
+export function driverSelector({ drivers, selected, onChange, max = null, label = "Drivers" }) {
   const state = new Set(selected || []);
   const row = el("div.chip-row");
   const render = () => {
@@ -301,7 +301,7 @@ export function searchableSelect({ label, groups, value, onChange, id }) {
 
 /**
  * Multiple choice, searchable, with the selection shown as removable tokens.
- * "Seleccionar todos" really does mean all of them: there is no cap here,
+ * "Select all" really does mean all of them: there is no cap here,
  * because a cap is a decision about what the reader is allowed to look at.
  */
 export function searchableMulti({ label, groups, selected, onChange, id, addLabel = "Add" }) {
@@ -336,7 +336,7 @@ export function searchableMulti({ label, groups, selected, onChange, id, addLabe
       groups,
       actions: [
         {
-          label: "Seleccionar todos",
+          label: "Select all",
           onClick: () => {
             for (const group of groups) for (const item of group.items) chosen.add(item.value);
             paint();

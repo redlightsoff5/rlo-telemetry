@@ -80,7 +80,7 @@ function drawCard(ctx, box, d, t, W) {
   if (role) {
     const roleSize = Math.round(box.h * 0.075);
     ctx.font = `800 ${roleSize}px ${t.font}`;
-    ctx.fillStyle = d.role === "Referencia" ? t.red : t.text2;
+    ctx.fillStyle = d.role === "Reference" ? t.red : t.text2;
     ctx.textAlign = "left";
     ctx.textBaseline = "top";
     ctx.fillText(role, left, y);

@@ -495,7 +495,7 @@ def methodology(mode: str, detrend: bool, ratio: float | None, drivers: int,
                         "as in the segment ranking."),
         "limitations": (
             "Measured over the cache: this method resolves around "
-            f"{resolvable} de los tramos con {drivers} piloto{'s' if drivers != 1 else ''}. "
+            f"{resolvable} of the segments with {drivers} driver{'s' if drivers != 1 else ''}. "
             "The more drivers are compared, the fewer segments have a winner \u2014 between the two "
             "quickest of twenty-two cars the gap is almost always smaller than the error, which is "
             "why the full grid is published as an ambiguity report and not as a map of winners. A "

@@ -60,12 +60,12 @@ async function renderSection(target, { trackChart }, isRace) {
     const tabs = [
       { id: "plan", label: "Estrategia", build: () => strategyCard(stints, trackChart).node },
       longruns && longruns.stints && longruns.stints.length
-        ? { id: "stints", label: "Tandas", build: () => stintsCard(longruns, trackChart) }
+        ? { id: "stints", label: "Stints", build: () => stintsCard(longruns, trackChart) }
         : null,
       degradation
         ? { id: "deg", label: "Degradation", build: () => degradationCard(degradation, trackChart).node }
         : null,
-      pits ? { id: "pits", label: "Paradas", build: () => pitAnalysisBlock(pits, trackChart) } : null,
+      pits ? { id: "pits", label: "Pit stops", build: () => pitAnalysisBlock(pits, trackChart) } : null,
       sim ? { id: "lab", label: "Strategy Lab", build: () => strategyLab(sim, trackChart) } : null,
     ].filter(Boolean);
 
@@ -100,7 +100,7 @@ function strategyCard(data, trackChart) {
   const card = chartCard({
     id: "tyre-strategy",
     title: "Tyre plan",
-    filename: "estrategia-neumaticos",
+    filename: "tyre-strategy",
     methodology: {
       source: "Tyre data from official timing (compound, stint, life) via FastF1.",
       filtering: "Every recorded stint, including single-lap ones.",
@@ -147,7 +147,7 @@ function stintsCard(data, trackChart) {
 
   const card = chartCard({
     id: "long-runs",
-    title: "Tandas largas",
+    title: "Long runs",
     filename: "long-runs",
     methodology: data.methodology,
     context: () => exportContext(),
@@ -170,7 +170,7 @@ function stintsCard(data, trackChart) {
       onChange: (v) => { ui.mode = v; chart.update(spec()); },
     }),
     segmented({
-      label: "Ritmo",
+      label: "Pace",
       options: [
         { value: "raw", label: "Raw", title: "Observed times" },
         { value: "fuel", label: "Corrected", title: "A modelled estimate with the fuel effect removed" },
@@ -179,8 +179,8 @@ function stintsCard(data, trackChart) {
       onChange: (v) => { ui.pace = v; chart.update(spec()); },
     }),
     compounds.length > 1 ? segmented({
-      label: "Compuesto",
-      options: [{ value: "ALL", label: "Todos" },
+      label: "Compound",
+      options: [{ value: "ALL", label: "All" },
         ...compounds.map((c) => ({ value: c, label: compoundShort(c), title: compoundLabel(c) }))],
       value: ui.compound,
       onChange: (v) => { ui.compound = v; chart.update(spec()); },
@@ -256,10 +256,10 @@ function stintsCard(data, trackChart) {
           ], payload.row.sublabel)
           : tipHtml(payload.row.label, payload.row.color, [
             ["Median", lapTime(payload.row.median)],
-            ["Mejor", lapTime(payload.row.best)],
+            ["Best", lapTime(payload.row.best)],
             ["50 % central", `${lapTime(payload.row.p25, 3)} – ${lapTime(payload.row.p75, 3)}`],
             ["Central spread", `${num(payload.row.stats.q3 - payload.row.stats.q1, 3)} s`],
-            ["Vueltas", payload.row.n],
+            ["Laps", payload.row.n],
           ], payload.row.sublabel)),
       });
     }
@@ -405,7 +405,7 @@ function degradationCard(data, trackChart) {
   card.setChart(chart, spec);
   card.setControls([
     segmented({
-      label: "Ritmo",
+      label: "Pace",
       options: [
         { value: "raw", label: "Raw", title: "Observed times" },
         { value: "corrected", label: "Fuel corrected", title: "A modelled estimate" },
@@ -489,12 +489,12 @@ function pitAnalysisBlock(data, trackChart) {
     })),
     axisLabel: "Median pit lane transit (s)",
     format: (v) => `${v.toFixed(1)} s`,
-    deltaFormat: (v) => `mejor ${v.toFixed(1)} s`,
+    deltaFormat: (v) => `best ${v.toFixed(1)} s`,
     tooltip: (row) => tipHtml(row.team, row.color, [
-      ["Mediana", `${num(row.payload.median, 1)} s`],
-      ["Mejor", `${num(row.payload.best, 1)} s`],
+      ["Median", `${num(row.payload.median, 1)} s`],
+      ["Best", `${num(row.payload.best, 1)} s`],
       ["Media", `${num(row.payload.mean, 1)} s`],
-      ["Paradas", row.payload.stops],
+      ["Stops", row.payload.stops],
     ]),
   });
   rankCard.setChart(trackChart(createChart(rankBox, rankSpec())), rankSpec);

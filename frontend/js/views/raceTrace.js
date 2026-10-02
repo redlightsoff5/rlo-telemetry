@@ -3,7 +3,7 @@
    --------------------------------------------------------------------------
    How the race actually went, lap by lap: the gap to whoever was leading, the
    order, and the events that moved both. One chart, one selector, small event
-   toggles — and every point on it is an exact lap you can open in Telemetría.
+   toggles — and every point on it is an exact lap you can open in Telemetry.
 
    Everything here is lap-domain. The timing feed says a lap was run under a
    safety car; it does not say for which metres of it. So a flag is drawn as a
@@ -167,7 +167,7 @@ export function raceTraceCard(trace, { navigate, energyAvailable } = {}) {
       series,
       pointHits: true,
       invertY: !gapMode,
-      xLabel: "Vuelta",
+      xLabel: "Lap",
       yLabel: gapMode ? "Gap (s)" : "Position",
       yFormat: gapMode ? (v) => `${v > 0 ? "+" : ""}${v.toFixed(0)}` : (v) => String(Math.round(v)),
       yTicks: gapMode ? undefined : positionTicks(list),
@@ -227,7 +227,7 @@ export function raceTraceCard(trace, { navigate, energyAvailable } = {}) {
     const flags = [];
     if (ui.events.has("sc") && trace.events.safetyCar?.length) flags.push("SC");
     if (ui.events.has("vsc") && trace.events.virtualSafetyCar?.length) flags.push("VSC");
-    if (ui.events.has("red") && trace.events.redFlag?.length) flags.push("bandera roja");
+    if (ui.events.has("red") && trace.events.redFlag?.length) flags.push("a red flag");
     if (flags.length) {
       bits.push(`The bands mark WHOLE laps under ${flags.join(" / ")}: `
         + "timing says the lap was run that way, not where in the lap.");
@@ -278,7 +278,7 @@ export function raceTraceCard(trace, { navigate, energyAvailable } = {}) {
   /** Compact: a row of abbreviations, pressed when shown. */
   function driverPicker() {
     return el("div.control-group",
-      el("span.micro", {}, "Pilotos"),
+      el("span.micro", {}, "Drivers"),
       el("div.driver-toggles", trace.drivers.map((item) => el("button.tool-btn.driver-toggle", {
         type: "button",
         "aria-pressed": String(ui.selected.has(item.id)),
@@ -368,7 +368,7 @@ export function raceTraceCard(trace, { navigate, energyAvailable } = {}) {
     if (isNum(row.stint)) chips.push(chip(`Stint ${row.stint}`));
     if (row.pitIn) chips.push(chip("PIT IN", "pit"));
     if (row.pitOut) chips.push(chip("PIT OUT", "pit"));
-    if (row.red) chips.push(chip("BANDERA ROJA", "warn"));
+    if (row.red) chips.push(chip("RED FLAG", "warn"));
     else if (row.sc) chips.push(chip("SC", "warn"));
     else if (row.vsc) chips.push(chip("VSC", "warn"));
     else if (row.yellow) chips.push(chip("AMARILLA", "warn"));

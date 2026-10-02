@@ -172,9 +172,9 @@ export function openInEnergy(lapRef, navigate) {
    also says which tab to land on — navigating to "driving" as if it were a
    section reaches nothing. */
 /* Where each analysis actually lives:
-     Frenada  -> braking overview + corner compare, in the Dinámica tab
+     Braking  -> braking overview + corner compare, in the Dynamics tab
      Curvas   -> the same corner-compare card
-     Dinámica -> G-G and the rest of that tab
+     Dynamics -> G-G and the rest of that tab
    Mapping "Frenada" to the driving tab would open a tab that does not contain
    the braking analysis, which is a different kind of wrong answer. */
 const TELEMETRY_TABS = { driving: "dynamics", corners: "dynamics", dynamics: "dynamics" };

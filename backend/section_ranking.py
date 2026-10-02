@@ -832,7 +832,7 @@ def section_ranking_payload(cars: list, excluded: list, corners: list, request: 
     catalogue = segment_catalogue(reference, corners, event_key, cars=cars)
     section = resolve_section(request, catalogue, reference, corners)
     if section["type"] == "range":
-        # A hand-drawn range is not in the catalogue — it is drawn in Telemetría
+        # A hand-drawn range is not in the catalogue — it is drawn in Telemetry
         # — so the selector only learns about that type when one is on screen.
         catalogue = {**catalogue, "types": [*catalogue["types"],
                                             {"type": "range", "label": "Telemetry range",

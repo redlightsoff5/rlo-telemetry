@@ -1381,7 +1381,7 @@ def grade_confidence(sig: LapSignals, dyn: Dynamics, mguk: MgukEstimate,
                        "outside what the regulations allow: the model does not describe "
                        "this lap well.")
     elif residual_share > 0.07:
-        reasons.append(f"Residual del modelo {residual_share * 100:.0f} %.")
+        reasons.append(f"Model residual {residual_share * 100:.0f} %.")
 
     if not store.feasible:
         return {"level": "NONE", "score": 0, "reasons": [store.reason],
@@ -1409,7 +1409,7 @@ def grade_confidence(sig: LapSignals, dyn: Dynamics, mguk: MgukEstimate,
             score -= 1
             reasons.append(f"Deployment uncertainty is \u00b1{rel * 100:.0f} %.")
         elif rel > 0.18:
-            reasons.append(f"Incertidumbre del despliegue ±{rel * 100:.0f} %.")
+            reasons.append(f"Deployment uncertainty ±{rel * 100:.0f} %.")
 
     if store.recharge_excess_mj > 0.01:
         score -= 1
@@ -2341,7 +2341,7 @@ def analyse_lap(car: pd.DataFrame, position: pd.DataFrame | None,
         "calibration": calibration.to_json() if calibration else None,
         "quality": sig.quality,
         "notes": list(sig.notes),
-        "label": "ESTIMADO",
+        "label": "ESTIMATED",
     }
     if not payload["available"]:
         payload["reason"] = (store.reason if not store.feasible
@@ -2889,9 +2889,9 @@ def prepare_session(session, year: int, rnd: int, code: str, event: str | None,
 # eligibility check below cannot drift from what the model actually needs.
 ENERGY_REQUIRED_CHANNELS = ("Speed", "Time", "Distance", "Throttle", "Brake", "nGear", "RPM")
 
-_CHANNEL_ES = {
+_CHANNEL_LABEL = {
     "Speed": "speed", "Time": "time", "Distance": "distance",
-    "Throttle": "acelerador", "Brake": "freno", "nGear": "marcha", "RPM": "RPM",
+    "Throttle": "throttle", "Brake": "brake", "nGear": "gear", "RPM": "RPM",
 }
 
 
@@ -2920,7 +2920,7 @@ def lap_energy_eligibility(lap_row) -> dict:
 
     missing = [c for c in ENERGY_REQUIRED_CHANNELS if c not in car]
     if missing:
-        names = ", ".join(_CHANNEL_ES.get(c, c) for c in missing)
+        names = ", ".join(_CHANNEL_LABEL.get(c, c) for c in missing)
         return {"available": False, "samples": int(len(car)),
                 "reason": f"Missing {names} data"}
 

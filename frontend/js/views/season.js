@@ -69,7 +69,7 @@ function standingsTable(title, rows, showTeam) {
     context: seasonContext,
     head,
     rows: body,
-    meta: [`${rows.length} ${showTeam ? "pilotos" : "equipos"}`],
+    meta: [`${rows.length} ${showTeam ? "drivers" : "teams"}`],
     csv: () => rows.map((r) => ({
       posicion: r.position, nombre: r.name, equipo: r.team, puntos: r.points, victorias: r.wins,
     })),

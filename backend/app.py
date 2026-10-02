@@ -2645,7 +2645,7 @@ def race_engineering():
         if movers:
             mv = max(movers, key=lambda d: d["gained"])
             if mv["gained"] > 0:
-                insights.append(f"Mayor remontada: {mv['driver']} (+{mv['gained']} posiciones ganadas).")
+                insights.append(f"Biggest recovery: {mv['driver']} (+{mv['gained']} places gained).")
         tops = [d for d in drivers if d["topSpeed"] is not None]
         if tops:
             ts = max(tops, key=lambda d: d["topSpeed"])

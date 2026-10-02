@@ -33,15 +33,15 @@ const PHASE_LABEL = ["Brake", "Coast", "Partial", "Full throttle"];
 
 const CHANNELS = [
   { key: "delta", label: "Delta", required: true },
-  { key: "speed", label: "Velocidad", required: true },
-  { key: "throttle", label: "Acelerador" },
-  { key: "brake", label: "Freno" },
-  { key: "gear", label: "Marcha" },
+  { key: "speed", label: "Speed", required: true },
+  { key: "throttle", label: "Throttle" },
+  { key: "brake", label: "Brake" },
+  { key: "gear", label: "Gear" },
   { key: "rpm", label: "RPM" },
   { key: "drs", label: "DRS" },
-  { key: "aLong", label: "G longitudinal" },
-  { key: "aLat", label: "G lateral" },
-  { key: "phase", label: "Fase" },
+  { key: "aLong", label: "Longitudinal g" },
+  { key: "aLat", label: "Lateral g" },
+  { key: "phase", label: "Phase" },
 ];
 
 function readChannels() {
@@ -274,7 +274,7 @@ export function telemetryWorkspace(data, dominance, lift, sel, trackChart, { syn
     channelControl(),
     rangeControl(),
     segmented({
-      label: "Curvas",
+      label: "Corners",
       options: [{ value: "on", label: "Mostrar" }, { value: "off", label: "Ocultar" }],
       value: "on",
       onChange: (value) => {
@@ -284,7 +284,7 @@ export function telemetryWorkspace(data, dominance, lift, sel, trackChart, { syn
     }),
   ]);
   tracesCard.setMeta([
-    `referencia ${reference()?.label || data.reference}`,
+    `reference ${reference()?.label || data.reference}`,
     `${data.drivers.length} laps`,
     "synchronised by distance",
   ]);
@@ -314,8 +314,8 @@ export function telemetryWorkspace(data, dominance, lift, sel, trackChart, { syn
   const mapLegend = el("div.map-legend");
   const mapCard = chartCard({
     id: "track-map",
-    title: "Circuito",
-    filename: "mapa-circuito",
+    title: "Circuit",
+    filename: "circuit-map",
     methodology: dominance?.methodology || data.methodology,
     context: () => exportContext(),
     csv: () => mapCsv(data, dominance, ui.mapMode, subject()),
@@ -326,10 +326,10 @@ export function telemetryWorkspace(data, dominance, lift, sel, trackChart, { syn
   const mapModes = [
     { value: "dominance", label: "Dominance", title: "Who takes least time through each mini-sector" },
     { value: "delta", label: "Delta" },
-    { value: "speed", label: "Velocidad" },
-    { value: "throttle", label: "Acelerador" },
-    { value: "brake", label: "Freno" },
-    { value: "gear", label: "Marcha" },
+    { value: "speed", label: "Speed" },
+    { value: "throttle", label: "Throttle" },
+    { value: "brake", label: "Brake" },
+    { value: "gear", label: "Gear" },
     { value: "liftcoast", label: "Lift & Coast", title: "An estimate of lifting before braking" },
   ].filter((mode) => (mode.value !== "dominance" || dominance)
     // Colouring the circuit by delta needs a lap to take the delta against.
@@ -421,7 +421,7 @@ export function telemetryWorkspace(data, dominance, lift, sel, trackChart, { syn
       el("span.bar", { style: { background: readable(series.color) } }),
       lineKey(series.dashIndex),
       series.label || series.driver,
-      el("span.lap", {}, `V${series.lap}`));
+      el("span.lap", {}, `L${series.lap}`));
     });
     mount(focusBar,
       chips,
@@ -447,7 +447,7 @@ export function telemetryWorkspace(data, dominance, lift, sel, trackChart, { syn
             renderFocusBar();
             redraw();
           },
-        }, "Mostrar todas")));
+        }, "Show all")));
   }
 
   function channelControl() {
@@ -641,17 +641,17 @@ export function telemetryWorkspace(data, dominance, lift, sel, trackChart, { syn
       return;
     }
     if (ui.mapMode === "throttle") {
-      mount(mapLegend, numericScale("Acelerador", 0, 100, "%", speedRamp));
+      mount(mapLegend, numericScale("Throttle", 0, 100, "%", speedRamp));
       return;
     }
     if (ui.mapMode === "gear") {
       const values = (selected?.gear || []).filter(isNum);
-      mount(mapLegend, numericScale("Marcha", Math.min(...values), Math.max(...values), "", speedRamp));
+      mount(mapLegend, numericScale("Gear", Math.min(...values), Math.max(...values), "", speedRamp));
       return;
     }
     if (ui.mapMode === "brake") {
       mount(mapLegend, legendList([
-        { color: "#e2544a", label: `${selected?.label || "serie"} · freno ON` },
+        { color: "#e2544a", label: `${selected?.label || "series"} · brake ON` },
         { color: NEUTRAL, label: "brake OFF" },
       ]));
       return;

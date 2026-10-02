@@ -13,7 +13,7 @@ export const CATEGORY_STYLE = {
   clean:    { label: "Representative lap", opacity: 1,    size: 3.2, ring: false },
   offpace:  { label: "Off the pace",          opacity: 0.34, size: 2.4, ring: false },
   pit:      { label: "Pit in / out lap",  opacity: 0.5,  size: 2.6, ring: true },
-  yellow:   { label: "Bandera amarilla",      opacity: 0.45, size: 2.6, ring: true },
+  yellow:   { label: "Yellow flag",           opacity: 0.45, size: 2.6, ring: true },
   neutral:  { label: "SC / VSC / roja",       opacity: 0.45, size: 2.6, ring: true },
   deleted:  { label: "Deleted lap",        opacity: 0.5,  size: 2.8, ring: true },
 };

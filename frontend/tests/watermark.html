@@ -1,9 +1,9 @@
 <!doctype html>
-<html lang="es">
+<html lang="en">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>RLO·TELEMETRY — conformidad de marca de agua</title>
+<title>RLO·TELEMETRY — watermark conformance</title>
 <link rel="stylesheet" href="/css/tokens.css">
 <link rel="stylesheet" href="/css/base.css">
 <link rel="stylesheet" href="/css/components.css">
@@ -24,7 +24,7 @@
 </style>
 </head>
 <body>
-<h1>Conformidad de marca de agua</h1>
+<h1>Watermark conformance</h1>
 <p class="lede">
   Cada tipo de componente, por cada salida que produce. Una celda pasa cuando
   <code>@RedLightsOff5</code> se dibujó de verdad en ese lienzo, con una opacidad
@@ -32,7 +32,7 @@
   componentes que no producen lienzo. No se inspecciona el código: se lee lo que
   se pintó.
 </p>
-<div id="out">Ejecutando…</div>
+<div id="out">Running…</div>
 
 <script type="module">
 import { run } from "./watermark.js";
@@ -44,7 +44,7 @@ const out = document.getElementById("out");
 const table = document.createElement("table");
 table.className = "wm";
 const head = document.createElement("tr");
-head.innerHTML = "<th>Componente</th>" + result.columns.map((c) => `<th>${c}</th>`).join("");
+head.innerHTML = "<th>Component</th>" + result.columns.map((c) => `<th>${c}</th>`).join("");
 table.append(head);
 for (const row of result.results) {
   const tr = document.createElement("tr");

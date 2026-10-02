@@ -45,7 +45,7 @@ const ESTIMATE_NOTE =
 /* The order recovery sources are always shown in, so two charts never disagree
    about which colour means braking. */
 const MAX_ENERGY_DRIVERS = 4;
-const LAP_RULE_ES = { fastest: "MEJOR", representative: "REPRESENTATIVA", manual: "MANUAL" };
+const LAP_RULE_LABEL = { fastest: "BEST", representative: "REPRESENTATIVE", manual: "MANUAL" };
 
 const SOURCE_ORDER = [
   ["BRAKING_REGEN", "Braking"],
@@ -298,10 +298,10 @@ function energySelectorCard(roster, data, rerender) {
   };
 
   const ruleControl = segmented({
-    label: "Vuelta",
+    label: "Lap",
     options: [
-      { value: "fastest", label: "Mejor" },
-      { value: "representative", label: "Representativa" },
+      { value: "fastest", label: "Best" },
+      { value: "representative", label: "Representative" },
       { value: "manual", label: "Manual" },
     ],
     value: energySel.rule,
@@ -359,7 +359,7 @@ function energySelectorCard(roster, data, rerender) {
       el("strong", {}, d.driver),
       el("span.mono", {}, `V${d.lap}`),
       el("span.micro", {}, d.lapTime || DASH),
-      el("span.tag", {}, LAP_RULE_ES[d.selectionRule] || d.selectionRule || "")))),
+      el("span.tag", {}, LAP_RULE_LABEL[d.selectionRule] || d.selectionRule || "")))),
     unavailable.length
       ? el("p.micro.energy-unavailable", {},
         `${unavailable.length} driver(s) without enough data: `
@@ -432,7 +432,7 @@ function socSemanticsCard(data, drivers) {
   card.setNote("The main chart shows an ESTIMATED SoC in MJ. The trajectory is anchored to the "
     + "highest starting level compatible with the 4 MJ regulatory window: it is an upper bound "
     + "on the reconstructed excursion, not an identified SoC. The feasible interval for that "
-    + "publica arriba, y ΔSoC sigue disponible como magnitud puramente relativa.");
+    + "level is published above, and ΔSoC remains available as a purely relative quantity.");
   return card.node;
 }
 
@@ -531,7 +531,7 @@ function traceCard(data, drivers, ui, rerender, trackChart) {
       { label: "Regulatory taper", color: STATE_COLORS.REGULATORY_TAPER },
       { label: "Clipping", color: STATE_COLORS.CLIPPING },
       { label: "Superclipping", color: STATE_COLORS.SUPERCLIPPING },
-      { label: "Frenada", color: STATE_COLORS.BRAKING_REGEN },
+      { label: "Braking", color: STATE_COLORS.BRAKING_REGEN },
       { label: "Lift & coast", color: STATE_COLORS.LIFT_COAST_REGEN },
       { label: "Gas parcial", color: STATE_COLORS.PARTIAL_THROTTLE_REGEN },
     ])],
@@ -668,14 +668,14 @@ function buildTraceOpts(data, drivers, ui) {
           : null,
       },
       {
-        key: "mguk", kind: "power", label: "Potencia MGU-K estimada",
-        unit: "kW · + despliega / − recupera", h: 170,
+        key: "mguk", kind: "power", label: "Estimated MGU-K power",
+        unit: "kW · + deploys / − recovers", h: 170,
         format: (v) => `${Math.round(v)}`,
         domain: [-380, 380],
         ticks: [-350, -175, 0, 175, 350],
       },
       {
-        key: "speed", kind: "line", label: "Velocidad", unit: "km/h", h: 90,
+        key: "speed", kind: "line", label: "Speed", unit: "km/h", h: 90,
         format: (v) => `${Math.round(v)}`,
       },
       ...(pair ? [
@@ -707,7 +707,7 @@ function buildTraceOpts(data, drivers, ui) {
       }).join("");
       return `<div class="tip-title">${Math.round(reference.trace.distance[index])} m</div>`
         + `<table class="tip-table"><tr><th></th><th>vel</th><th>gas</th><th>MGU-K</th>`
-        + `<th>${usePct ? "SoC" : "ES"}</th><th>estado</th></tr>${rows}</table>`;
+        + `<th>${usePct ? "SoC" : "ES"}</th><th>state</th></tr>${rows}</table>`;
     },
   };
 }
@@ -768,7 +768,7 @@ function breakdownCard(data, drivers, trackChart) {
     id: "energy-breakdown",
     title: "Recovered energy by source",
     meta: [`${drivers.length} car(s)`, "ESTIMATED"],
-    filename: "recuperacion-origen",
+    filename: "recovery-by-source",
     context: exportContext,
     methodology: data.methodology,
     note: "The states are mutually exclusive, so the parts add up exactly to the total "
@@ -1012,7 +1012,7 @@ function evolutionCard(data, ui, rerender, trackChart) {
       points: d.laps.filter((l) => l.available && isNum(l[ui.metric]))
         .map((l) => ({ x: l.lap, y: l[ui.metric], payload: { ...l, driver: d.driver } })),
     })),
-    xLabel: "Vuelta", yLabel: metric.axis,
+    xLabel: "Lap", yLabel: metric.axis,
     format: metric.format, labelEnds: true,
     tooltip: (p) => `<div class="tip-title">${p.payload?.driver || ""} · V${p.payload?.lap}</div>`
       + `<table class="tip-table">`
@@ -1055,7 +1055,7 @@ function evolutionTable(data) {
     CONFIDENCE_LABEL[l.confidence] || DASH,
   ]));
   const head = ["Driver", "L", "Time", "Comp.", "SoC start", "SoC end", "SoC min",
-    "Desp.", "Recup.", "Frenada", "Lift", "Superclip", "Clip %", "Superclip %", "Conf."];
+    "Dep.", "Rec.", "Braking", "Lift", "Superclip", "Clip %", "Superclip %", "Conf."];
 
   return chartCard({
     id: "energy-evolution-table",
@@ -1188,10 +1188,10 @@ function rankingCard(data, drivers, ui, rerender, trackChart) {
     note: metric.lede,
     csv: () => sorted.map((d) => ({
       driver: d.driver, team: d.team, lap: d.lap, time: d.lapTime,
-      desplegada_mj: d.deployedMj, recuperada_mj: d.recoveredMj,
+      deployed_mj: d.deployedMj, recovered_mj: d.recoveredMj,
       clipping_pct: d.clippingPct, superclipping_pct: d.superclipPct,
-      superclip_mj: d.superclipMj, recorte_pct: d.taperPct,
-      soc_final_pct: d.socEndPct, confianza: d.confidence,
+      superclip_mj: d.superclipMj, taper_pct: d.taperPct,
+      soc_end_pct: d.socEndPct, confidence: d.confidence,
     })),
   });
   const host = el("div.chart");
@@ -1238,10 +1238,10 @@ const FINGERPRINT = [
   ["REGULATORY_TAPER", "Regulatory taper"],
   ["CLIPPING", "Clipping"],
   ["SUPERCLIPPING", "Superclipping"],
-  ["BRAKING_REGEN", "Frenada"],
+  ["BRAKING_REGEN", "Braking"],
   ["LIFT_COAST_REGEN", "Lift & coast"],
   ["PARTIAL_THROTTLE_REGEN", "Gas parcial"],
-  ["OTHER_REGEN", "Otra"],
+  ["OTHER_REGEN", "Other"],
   ["NEUTRAL", "Neutro"],
 ];
 

@@ -137,7 +137,7 @@ export const DRIVING_SEGMENTS = [
   { key: "full", label: "A fondo", color: "#46c46a" },
   { key: "partial", label: "Gas parcial", color: "#f5c518" },
   { key: "coast", label: "Coast", color: "#46d5c8" },
-  { key: "brake", label: "Freno", color: "#e2544a" },
+  { key: "brake", label: "Brake", color: "#e2544a" },
 ];
 
 export const SEGMENT_COLOR = Object.fromEntries(DRIVING_SEGMENTS.map((s) => [s.key, s.color]));

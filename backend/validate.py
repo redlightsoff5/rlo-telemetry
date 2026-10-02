@@ -299,7 +299,7 @@ def validate(client, year: int, rnd: int, code: str):
             cs = ask(corner_entry["id"])
             if cs:
                 section = cs["section"]
-                check("corner title", section["title"], f"Curva T{corner_entry['corner']}")
+                check("corner title", section["title"], f"Turn T{corner_entry['corner']}")
                 check("corner metres are the catalogue's",
                       (section["start"], section["end"]), (corner_entry["start"], corner_entry["end"]))
                 check("corner metrics", [m["key"] for m in section["metrics"]],
@@ -352,7 +352,7 @@ def validate(client, year: int, rnd: int, code: str):
             if segment["type"] != "straight":
                 continue
             check(f"{segment['id']} is named for its corners",
-                  segment["name"].startswith("Tramo "), True)
+                  segment["name"].startswith("Section "), True)
             if segment.get("straightness") is None:
                 continue
             check(f"{segment['id']} straightness is a ratio",
@@ -424,7 +424,7 @@ def validate(client, year: int, rnd: int, code: str):
                   round(sum(item["metres"] for item in dom["summary"]), 1),
                   round(m["won"], 1), tol=0.3)
             for item in dom["summary"]:
-                check(f"{item['driver']} corners+tramos = segments",
+                check(f"{item['driver']} corners+sections = segments",
                       item["corners"] + item["straights"], item["segments"])
             # Two and three are offered; one and four are not.
             check("one driver is refused",
@@ -435,7 +435,7 @@ def validate(client, year: int, rnd: int, code: str):
                       client.get(f"/api/v2/segmentdominance?{base}"
                                  f"&drivers={','.join(four)}").status_code, 400)
             resolved = sum(1 for r in rows if r["status"] == "resolved")
-            print(f"  dominance {'/'.join(pair):<11}{resolved} de {len(rows)} tramos con ganador; "
+            print(f"  dominance {'/'.join(pair):<11}{resolved} of {len(rows)} segments with a winner; "
                   f"{m['won']:.0f} + {m['tie']:.0f} + {m['unavailable']:.0f} = {m['lap']:.0f} m")
 
         # ---- the geometry behind the partition ----------------------------- #
@@ -472,7 +472,7 @@ def validate(client, year: int, rnd: int, code: str):
                   matched >= 0.6 * max(1, len(official_d)), True)
             for row in derived_rows:
                 check(f"{row['id']} claims no official corner number",
-                      row["name"].startswith("Curva derivada ") and row["label"].startswith("D"),
+                      row["name"].startswith("Derived corner ") and row["label"].startswith("D"),
                       True)
                 check(f"{row['id']} says derived_geometry",
                       "derived_geometry" in row["provenance"], True)
@@ -489,11 +489,11 @@ def validate(client, year: int, rnd: int, code: str):
         offered = [s for s in catalogue["segments"] if s["rankable"]]
         print(f"  section ranking    {len(sr2['rows'])} drivers; sector sections match the timing feed")
         if derived_rows:
-            print(f"  geometría derivada {len(blind_corners)} curvas deducidas de la traza frente "
+            print(f"  derived geometry  {len(blind_corners)} corners deduced from the trace against "
                   f"a {len(catalogue['corners'])} publicadas; {matched} recuperadas en 120 m")
         print(f"  segment catalogue  {len(catalogue['segments'])} segments "
               f"({len(offered)} rankable) in {len(catalogue['types'])} types; "
-              f"curvas + tramos cubren {sum(p['length'] for p in pieces):.0f} "
+              f"corners + sections cover {sum(p['length'] for p in pieces):.0f} "
               f"of {lap_metres:.0f} m")
 
 

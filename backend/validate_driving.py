@@ -344,7 +344,7 @@ def lift_coast_checks(session, drivers, corners):
             continue
         result = estimate_lift_and_coast(tel, corners)
         if result is None:
-            ok(f"{abbr} lift & coast", "sin canales utilizables")
+            ok(f"{abbr} lift & coast", "no usable channels")
             continue
 
         d = tel["Distance"].to_numpy(dtype=float)
@@ -432,7 +432,7 @@ def dominance_checks(session, drivers):
             continue
         tels.append(tel)
     if skipped:
-        ok("dominance excludes", f"{', '.join(skipped)} (traza de distancia inservible)")
+        ok("dominance excludes", f"{', '.join(skipped)} (unusable distance trace)")
     if len(tels) < 2:
         return
     dom = mini_sector_dominance(tels, 25)
@@ -447,8 +447,8 @@ def dominance_checks(session, drivers):
     check("no tie threshold is published", "threshold" not in dom)
     check("every winner is a real driver index",
           all(0 <= w < len(tels) for w in winners))
-    ok("dominance", f"{len(winners)} mini-sectores, reparto {dom['wins']}, "
-                    f"margen mínimo {min(dom['margin']):.4f} s")
+    ok("dominance", f"{len(winners)} mini-sectors, split {dom['wins']}, "
+                    f"smallest margin {min(dom['margin']):.4f} s")
 
 
 # --------------------------------------------------------------------------- #

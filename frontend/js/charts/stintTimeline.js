@@ -23,7 +23,7 @@ export function stintTimelineSpec(opts) {
         gutterText: rows.map((r) => r.label),
         gutterSize: TYPE.label,
         xTicks: ["000"],
-        xTitle: "Vuelta",
+        xTitle: "Lap",
         left: 14,
         right: 18,
         top: 12,
@@ -44,7 +44,7 @@ export function stintTimelineSpec(opts) {
       }
 
       const tickValues = ticks(1, maxLap, Math.max(3, Math.round(p.w / 70)));
-      g.axisX(x, { values: tickValues, format: (v) => String(Math.round(v)), title: "Vuelta" });
+      g.axisX(x, { values: tickValues, format: (v) => String(Math.round(v)), title: "Lap" });
 
       rows.forEach((row, index) => {
         const y = p.y0 + index * rowH;

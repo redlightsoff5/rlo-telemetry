@@ -178,7 +178,7 @@ function wireControls() {
  * Put the app where the address bar says it is, after Back or Forward.
  *
  * Deliberately incremental: only the part that actually differs is rebuilt, so
- * stepping back from Telemetría to Vueltas inside one session never reloads the
+ * stepping back from Telemetry to Laps inside one session never reloads the
  * session, and stepping back to a different session reuses everything both
  * caches already hold.
  */

@@ -80,9 +80,9 @@ const series = [
 ];
 const panels = [
   { key: "delta", label: "Δ", h: 140 },
-  { key: "speed", label: "Velocidad", h: 160 },
-  { key: "throttle", label: "Acelerador", h: 100 },
-  { key: "brake", label: "Freno", h: 90, type: "fill" },
+  { key: "speed", label: "Speed", h: 160 },
+  { key: "throttle", label: "Throttle", h: 100 },
+  { key: "brake", label: "Brake", h: 90, type: "fill" },
 ];
 
 function drawWith(range) {
