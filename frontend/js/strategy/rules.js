@@ -105,7 +105,7 @@ export function validatePlan(plan, rules) {
   if (!plan || !plan.length) {
     return {
       valid: false, priceable: false, status: "invalid",
-      errors: [err("empty_plan", "Una estrategia necesita al menos una tanda.")],
+      errors: [err("empty_plan", "A strategy needs at least one stint.")],
       blockers: [], warnings: [], stints: [], stops: [],
       sigmaFactors: [], extrapolatedLaps: 0,
     };
@@ -118,19 +118,19 @@ export function validatePlan(plan, rules) {
     const end = Number.isFinite(raw) ? Math.trunc(raw) : null;
     const laps = end == null ? null : end - start + 1;
     if (end == null) {
-      errors.push(err("missing_end", `La tanda ${i + 1} no dice en qué vuelta acaba.`, i));
+      errors.push(err("missing_end", `Stint ${i + 1} does not say which lap it ends on.`, i));
     } else if (laps < STRATEGY_RULES.minStintLaps) {
       errors.push(err("non_positive_stint",
-        `La tanda ${i + 1} acabaría en la vuelta ${end}, antes de empezar `
-        + `(la anterior llega a la ${start - 1}).`, i));
+        `Stint ${i + 1} would end on lap ${end}, before it begins `
+        + `(the previous one runs to ${start - 1}).`, i));
     }
     if (i < plan.length - 1 && end != null) stops.push(end);
 
     let age = Number.isFinite(stint.startAge) ? stint.startAge : 1;
     if (age < 1 || age > STRATEGY_RULES.maxStartAge) {
       errors.push(err("invalid_start_age",
-        `La tanda ${i + 1} empezaría con una vida de neumático de ${g(age)} vueltas, `
-        + "que no es un juego posible.", i));
+        `Stint ${i + 1} would start on a tyre with ${g(age)} laps of life, `
+        + "which is not a possible set.", i));
       age = Math.max(1, Math.min(age, STRATEGY_RULES.maxStartAge));
     }
 
@@ -153,40 +153,40 @@ export function validatePlan(plan, rules) {
 
     if (!name) {
       blockers.push(err("missing_compound",
-        `El timing no dice qué compuesto llevaba la tanda ${i + 1}.`, i));
+        `Timing does not say which compound stint ${i + 1} was on.`, i));
       entry.status = "unsupported";
     } else if (!spec) {
       blockers.push(err("unknown_compound",
-        `No hay ninguna vuelta de ${name} en esta carrera con la que estimar su ritmo.`, i));
+        `There is no lap on ${name} in this race from which to estimate its pace.`, i));
       entry.status = "unsupported";
     } else if (spec.status === "unsupported") {
       blockers.push(err("unsupported_compound",
         (spec.excludedFromFit
-          ? `${name} se rodó, pero no dejó vueltas limpias suficientes para medir su degradación aquí`
-          : `No se midió degradación para ${name} en esta carrera`)
-        + ": una tanda con este compuesto no se puede valorar sin inventar el desgaste.", i));
+          ? `${name} was run, but left too few clean laps to measure its degradation here`
+          : `No degradation was measured for ${name} in this race`)
+        + ": a stint on this compound cannot be priced without inventing the wear.", i));
       entry.status = "unsupported";
     } else if (spec.status === "low_confidence") {
       warnings.push(err("low_confidence_compound",
-        `La degradación de ${name} no se pudo medir por sí sola en esta carrera; `
-        + "se usa una pendiente prestada de los compuestos que sí se midieron.", i));
+        `${name}’s degradation could not be measured on its own in this race; `
+        + "a slope borrowed from the compounds that were measured is used instead.", i));
       entry.status = "low_confidence";
     }
 
     if (entry.status !== "unsupported" && overshoot != null && overshoot > 0) {
       if (overshoot > limit) {
         blockers.push(err("beyond_support",
-          `La tanda ${i + 1} llegaría a ${g(endAge)} vueltas de vida con ${name}, `
-          + `cuando el dato más viejo de esta carrera es ${g(maxSupported)}. `
-          + `Más de ${limit} vueltas por encima no se ha comprobado nunca: `
-          + "el modelo no lo valora en vez de extrapolarlo.", i));
+          `Stint ${i + 1} would reach ${g(endAge)} laps of life on ${name}, `
+          + `when the oldest reading in this race is ${g(maxSupported)}. `
+          + `More than ${limit} laps beyond that has never been checked: `
+          + "the model refuses to price it rather than extrapolate.", i));
         entry.status = "unsupported";
       } else {
         entry.status = "extrapolated";
         entry.sigmaFactor = extrapolationSigmaFactor(overshoot, bands);
         warnings.push(err("extrapolated",
-          `La tanda ${i + 1} pasa ${g(overshoot)} vueltas del neumático más viejo visto `
-          + `con ${name} (${g(maxSupported)}). Se valora, pero con más incertidumbre.`, i));
+          `Stint ${i + 1} runs ${g(overshoot)} laps past the oldest tyre seen `
+          + `on ${name} (${g(maxSupported)}). It is priced, but with more uncertainty.`, i));
       }
     }
 
@@ -198,19 +198,19 @@ export function validatePlan(plan, rules) {
   if (raceLaps && lastEnd != null) {
     if (lastEnd < raceLaps) {
       errors.push(err("distance_short",
-        `El plan acaba en la vuelta ${lastEnd} y la carrera tiene ${raceLaps}.`));
+        `The plan ends on lap ${lastEnd} and the race is ${raceLaps} laps.`));
     } else if (lastEnd > raceLaps) {
       errors.push(err("distance_long",
-        `El plan llega a la vuelta ${lastEnd} y la carrera tiene ${raceLaps}.`));
+        `The plan runs to lap ${lastEnd} and the race is ${raceLaps} laps.`));
     }
   }
 
   if (new Set(stops).size !== stops.length) {
-    errors.push(err("duplicate_stop", "Dos paradas caen en la misma vuelta."));
+    errors.push(err("duplicate_stop", "Two stops fall on the same lap."));
   }
   if (raceLaps && stops.some((lap) => lap >= raceLaps)) {
     errors.push(err("stop_after_finish",
-      "Una parada cae en la última vuelta o después: no queda carrera para aprovecharla."));
+      "A stop falls on the last lap or later: there is no race left to use it."));
   }
 
   /* The tyre rule is on the DRIVER and is waived by fitting a wet-weather
@@ -224,30 +224,30 @@ export function validatePlan(plan, rules) {
   const unclassified = used.filter((c) => compoundClass(c) === null);
   if (rule.applies && !complete) {
     warnings.push(err("incomplete_race",
-      "El coche no llegó al final, así que el requisito de dos compuestos "
-      + "todavía no le era exigible."));
+      "The car did not reach the flag, so the two-compound requirement was not "
+      + "yet binding on it."));
   } else if (rule.applies && !wetUsed) {
     const need = rule.minSlickCompounds || STRATEGY_RULES.minSlickCompounds;
     if (unclassified.length) {
       warnings.push(err("unclassified_compound",
-        `No se sabe si ${[...new Set(unclassified.map(String))].sort().join(", ")} es un `
-        + "compuesto de seco, así que el requisito de dos compuestos no se comprueba."));
+        `It is not known whether ${[...new Set(unclassified.map(String))].sort().join(", ")} is a `
+        + "dry compound, so the two-compound requirement is not checked."));
     } else if (slicks.size < need) {
       errors.push(err("tyre_rule",
-        `Un plan de carrera en seco tiene que usar al menos ${need} compuestos de seco `
-        + `distintos. Este usa ${slicks.size || "uno"}`
+        `A dry-race plan has to use at least ${need} different dry compounds. `
+        + `This one uses ${slicks.size || "one"}`
         + (slicks.size ? ` (${[...slicks].sort().join(", ")}).` : ".")));
     }
   } else if (rule.applies && wetUsed && complete) {
     warnings.push(err("tyre_rule_waived",
-      "Montar intermedios o lluvia exime del requisito de dos compuestos de seco."));
+      "Fitting intermediates or wets waives the two dry compound requirement."));
   }
 
   const hypothetical = plan.filter((s) => !s.observed);
   if (hypothetical.length && hypothetical.some((s) => (s.startAge == null ? 1 : s.startAge) === 1)) {
     warnings.push(err("tyre_sets_unknown",
-      "Una tanda inventada se supone con juego nuevo: los datos públicos no dicen "
-      + "qué juegos le quedaban al piloto."));
+      "An invented stint is assumed to be on a new set: public data does not say "
+      + "which sets the driver had left."));
   }
 
   let status;

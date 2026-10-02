@@ -85,7 +85,7 @@ export function rankingSpec(opts) {
           g.text(row.label, p.x0 - gutterPx + g.s(12), y + barH / 2, {
             size: TYPE.label, weight: 700, mono: true, color: g.t.text2,
           });
-          g.text(row.emptyLabel || "sin dato", p.x0 + g.s(8), y + barH / 2, {
+          g.text(row.emptyLabel || "no data", p.x0 + g.s(8), y + barH / 2, {
             size: TYPE.sub, color: g.t.text2,
           });
           return;

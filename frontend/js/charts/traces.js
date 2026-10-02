@@ -54,7 +54,7 @@ export function tracesSpec(opts) {
       const p = g.reserve({
         yTicks: yTickSamples.concat(["-0.00", "000"]),
         xTicks: ["0000 m"],
-        xTitle: opts.xLabel || "Distancia de vuelta (m)",
+        xTitle: opts.xLabel || "Lap distance (m)",
         // Corner and sector names are drawn a full label band above the first
         // panel, so that band has to be bought before the plot rect is set —
         // otherwise the top row is clipped by the edge of the canvas.
@@ -240,7 +240,7 @@ export function tracesSpec(opts) {
       g.axisX(x, {
         count: Math.max(3, Math.round(p.w / 110)),
         format: (v) => `${Math.round(v)} m`,
-        title: opts.xLabel || "Distancia de vuelta (m)",
+        title: opts.xLabel || "Lap distance (m)",
         grid: false,
       });
 

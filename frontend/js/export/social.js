@@ -20,7 +20,7 @@ export const SOCIAL_FORMATS = {
   "1:1": { w: 1080, h: 1080, label: "Square 1:1 · 1080×1080", scale: 1.45 },
 };
 
-export const DATA_SOURCE = "Datos: FastF1 · timing oficial de F1";
+export const DATA_SOURCE = "Data: FastF1 · official F1 timing";
 export const HANDLE = WATERMARK_HANDLE;
 
 /* ---------------- Download plumbing ---------------- */
@@ -43,7 +43,7 @@ export function downloadCanvas(canvas, filename) {
  *  Browsers throttle back-to-back downloads, so they are staggered. */
 export function downloadCanvases(items, baseName) {
   items.forEach((item, index) => {
-    const suffix = items.length > 1 ? `-${index + 1}de${items.length}` : "";
+    const suffix = items.length > 1 ? `-${index + 1}of${items.length}` : "";
     setTimeout(() => downloadCanvas(item.canvas, `${baseName}${suffix}.png`), index * 350);
   });
 }

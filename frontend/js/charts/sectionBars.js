@@ -34,7 +34,7 @@ export function sectionBarsSpec(opts) {
   const count = rows.length;
   const resolution = Number.isFinite(opts.resolution) ? opts.resolution : 0.1;
   const fmt = opts.format || ((v) => v.toFixed(3));
-  const axisLabel = opts.axisLabel || "Tiempo en el tramo (s)";
+  const axisLabel = opts.axisLabel || "Time in the segment (s)";
   const labels = rows.map((row) => row.label + (row.styleIndex ? ` ${glyphFor(row.styleIndex)}` : ""));
 
   const headerCss = (width) => Math.round(Math.min(Math.max(width * 0.24, 112), 190));
@@ -62,7 +62,7 @@ export function sectionBarsSpec(opts) {
         g.reserve({ top: (headTop + headH) / g.scale + 8 });
         g.frame();
         drawHeader(g, headTop, headH, titleH);
-        g.text(opts.emptyText || "Ningún piloto tiene este tramo medible",
+        g.text(opts.emptyText || "No driver has this segment measurable",
           g.width / 2, (headTop + headH + g.height) / 2, { align: "center", color: g.t.text3 });
         return;
       }
@@ -209,7 +209,7 @@ export function sectionBarsSpec(opts) {
     if (room < g.s(80)) return;
     const fastest = rows[0];
     let line = y + g.s(4);
-    g.text("MÁS RÁPIDO", x, line, { size: TYPE.micro, weight: 700, color: t.text3, baseline: "top" });
+    g.text("FASTEST", x, line, { size: TYPE.micro, weight: 700, color: t.text3, baseline: "top" });
     line += g.s(TYPE.micro) * 1.6;
     if (fastest) {
       // Stepped down until the name and the time fit the room beside the map.
@@ -245,7 +245,7 @@ export function sectionBarsSpec(opts) {
         size: TYPE.sub, weight: 600, color: t.text2, baseline: "top",
       });
       if (hl.bestDriver) {
-        g.text(`  máx ${hl.bestDriver} ${hl.bestValue}`, cx, line + g.s(size) * 0.34, {
+        g.text(`  max ${hl.bestDriver} ${hl.bestValue}`, cx, line + g.s(size) * 0.34, {
           size: TYPE.sub, color: t.text3, baseline: "top",
         });
       }
@@ -271,7 +271,7 @@ export function sectionBarsSpec(opts) {
     const ds = map?.distance || [];
     const usable = xs.map((_, i) => i).filter((i) => Number.isFinite(xs[i]) && Number.isFinite(ys[i]));
     if (usable.length < 3) {
-      g.text("Sin datos de posición", x + w / 2, y + h / 2, {
+      g.text("No position data", x + w / 2, y + h / 2, {
         size: TYPE.sub, color: t.text3, align: "center",
       });
       return;

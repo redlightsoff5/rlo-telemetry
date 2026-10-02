@@ -47,14 +47,14 @@ export function destinationsFor(lapRef, { currentSession, energyAvailable } = {}
   return [
     {
       id: "telemetry",
-      label: "Telemetría",
+      label: "Telemetry",
       // Telemetry takes any lap from any season, as one series or many.
       enabled: true,
       reason: null,
     },
     {
       id: "energy",
-      label: "Energía",
+      label: "Energy",
       enabled: energy === null,
       reason: energy,
     },
@@ -71,7 +71,7 @@ export function destinationsFor(lapRef, { currentSession, energyAvailable } = {}
       const reason = analysisReason(ref, isCurrentSession ? null : currentSession);
       return {
         id,
-        label: { driving: "Frenada", corners: "Curvas", dynamics: "Dinámica" }[id],
+        label: { driving: "Braking", corners: "Corners", dynamics: "Dynamics" }[id],
         tab: TELEMETRY_TABS[id],
         enabled: reason === null,
         reason,
@@ -89,7 +89,7 @@ export function destinationsFor(lapRef, { currentSession, energyAvailable } = {}
 function analysisReason(ref, currentSession) {
   const year = Number(ref.sessionRef.year);
   if (year < TELEMETRY_FIRST_YEAR) {
-    return `No disponible · ${year} no publicó telemetría de coche`;
+    return `Not available · ${year} published no car telemetry`;
   }
   if (!currentSession) return null;
   let anchor;
@@ -103,20 +103,20 @@ function analysisReason(ref, currentSession) {
      geometry and the historical picker pins the event for that reason, so a lap
      from a different circuit would be analysed against a track it never ran. */
   if (ref.sessionRef.eventKey !== anchor) {
-    return `No disponible · el workspace está fijado a ${anchor}, no a ${ref.sessionRef.eventKey}`;
+    return `Not available · the workspace is pinned to ${anchor}, not to ${ref.sessionRef.eventKey}`;
   }
   return null;
 }
 
 function energyReason(ref, energyAvailable) {
   if (Number(ref.sessionRef.year) < ENERGY_FIRST_YEAR) {
-    return `No disponible · temporada ${ref.sessionRef.year} no soportada`;
+    return `Not available · the ${ref.sessionRef.year} season is not supported`;
   }
   if (typeof energyAvailable === "function") {
     const verdict = energyAvailable(ref.driver);
     // The roster is a cheap INPUT check, so consulting it here costs nothing.
     if (verdict && verdict.available === false) {
-      return `No disponible · ${verdict.reason || "faltan datos"}`;
+      return `Not available · ${verdict.reason || "data is missing"}`;
     }
   }
   return null;
@@ -207,7 +207,7 @@ export function openInControl(lapRef, {
   const render = () => {
     const destinations = destinationsFor(lapRef, { currentSession, energyAvailable });
     mount(row,
-      el("span.micro", {}, "Abrir en"),
+      el("span.micro", {}, "Open in"),
       ...destinations.map((destination) => el("button.open-in-btn", {
         type: "button",
         disabled: !destination.enabled,
@@ -218,8 +218,8 @@ export function openInControl(lapRef, {
           ? `${destination.label} · ${lapLabel(lapRef)}`
           : `${destination.label} — ${destination.reason}`,
         "aria-label": destination.enabled
-          ? `Abrir ${lapLabel(lapRef)} en ${destination.label}`
-          : `${destination.label} no disponible: ${destination.reason}`,
+          ? `Open ${lapLabel(lapRef)} in ${destination.label}`
+          : `${destination.label} not available: ${destination.reason}`,
         onclick: () => {
           if (!destination.enabled) return;
           if (onAction && onAction(destination.id, lapRef) === true) return;

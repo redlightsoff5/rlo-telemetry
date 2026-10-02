@@ -49,7 +49,7 @@ export function compoundFilter({ available, selected, onChange, label = "Compues
           list.forEach((c) => state.add(c));
           render(); onChange?.([...state]);
         },
-      }, "Todos"),
+      }, "All"),
       ...list.map((compound) => el("button.chip", {
         type: "button",
         "aria-pressed": String(state.has(compound)),
@@ -167,7 +167,7 @@ function openPicker(anchor, { groups, actions = [], row, onClose }) {
   const list = el("div.combo-list");
   const search = el("input.combo-search", {
     type: "search",
-    placeholder: "Buscar piloto o equipo…",
+    placeholder: "Search driver or team…",
     "aria-label": "Buscar",
     oninput: () => paint(search.value.trim().toLowerCase()),
     onkeydown: (event) => { if (event.key === "Escape") close(); },
@@ -184,7 +184,7 @@ function openPicker(anchor, { groups, actions = [], row, onClose }) {
           group.label),
         items.map((item) => row(item, group, close))));
     }
-    mount(list, blocks.length ? blocks : el("div.combo-empty", {}, "Sin coincidencias"));
+    mount(list, blocks.length ? blocks : el("div.combo-empty", {}, "No matches"));
   };
 
   const pop = el("div.combo-pop", { role: "dialog" },
@@ -304,7 +304,7 @@ export function searchableSelect({ label, groups, value, onChange, id }) {
  * "Seleccionar todos" really does mean all of them: there is no cap here,
  * because a cap is a decision about what the reader is allowed to look at.
  */
-export function searchableMulti({ label, groups, selected, onChange, id, addLabel = "Añadir" }) {
+export function searchableMulti({ label, groups, selected, onChange, id, addLabel = "Add" }) {
   const chosen = new Set(selected || []);
   const row = el("div.token-row");
   let open = null;
@@ -343,7 +343,7 @@ export function searchableMulti({ label, groups, selected, onChange, id, addLabe
             emit();
           },
         },
-        { label: "Limpiar", onClick: () => { chosen.clear(); paint(); emit(); } },
+        { label: "Clear", onClick: () => { chosen.clear(); paint(); emit(); } },
       ],
       row: (item, group) => el("button.combo-item", {
         type: "button",
@@ -375,7 +375,7 @@ export function searchableMulti({ label, groups, selected, onChange, id, addLabe
 export function groupByTeam(drivers) {
   const groups = new Map();
   for (const d of drivers) {
-    const key = d.team || "Sin equipo";
+    const key = d.team || "No team";
     if (!groups.has(key)) groups.set(key, { label: key, color: d.color, items: [] });
     groups.get(key).items.push({
       value: d.driver,

@@ -74,7 +74,7 @@ export function dominanceMapSpec(opts) {
       const plotTop = top + g.s(4);
       const plotBottom = g.height - legendH - g.s(6);
       if (!usable.length || !bounds || plotBottom - plotTop < g.s(60)) {
-        g.text(opts.emptyText || "Sin datos de posición para dibujar el circuito",
+        g.text(opts.emptyText || "No position data to draw the circuit",
           g.width / 2, (plotTop + plotBottom) / 2, { align: "center", color: t.text3 });
         drawLegend(g, g.height - legendH);
         return;
@@ -146,14 +146,14 @@ export function dominanceMapSpec(opts) {
         });
         void stop;
       }
-      g.text("el líder se separa", left, cursor + barH + g.s(3), {
+      g.text("the leader breaks clear", left, cursor + barH + g.s(3), {
         size: TYPE.micro, color: t.text3, baseline: "top",
       });
-      g.text("casi toda la parrilla empatada", left + barW, cursor + barH + g.s(3), {
+      g.text("almost the whole grid tied", left + barW, cursor + barH + g.s(3), {
         size: TYPE.micro, color: t.text3, baseline: "top", align: "right",
       });
       cursor += line;
-      key(g, left, cursor + line * 0.4, UNAVAILABLE_COLOR, "sin datos suficientes",
+      key(g, left, cursor + line * 0.4, UNAVAILABLE_COLOR, "not enough data",
         UNAVAILABLE_DASH);
       return;
     }
@@ -163,8 +163,8 @@ export function dominanceMapSpec(opts) {
       color: colors[item.driver] || TIE_COLOR,
       text: `${item.driver}${item.segments != null ? ` · ${item.segments}` : ""}`,
       dash: null,
-    })), { color: TIE_COLOR, text: "empate técnico", dash: null },
-    { color: UNAVAILABLE_COLOR, text: "sin datos", dash: UNAVAILABLE_DASH }];
+    })), { color: TIE_COLOR, text: "technical tie", dash: null },
+    { color: UNAVAILABLE_COLOR, text: "no data", dash: UNAVAILABLE_DASH }];
     for (const entry of entries) {
       const w = g.measure([entry.text], TYPE.micro, 600) + g.s(26);
       if (x + w > g.width - left && x > left) {

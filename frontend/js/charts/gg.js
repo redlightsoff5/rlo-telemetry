@@ -86,7 +86,7 @@ export function ggSpec(opts) {
       const edge = (text, ex, ey, align, baseline) => g.text(text, ex, ey, {
         size: TYPE.micro, weight: 700, color: g.t.text, align, baseline,
       });
-      edge("ACELERACIÓN", cx, cy - size / 2 - g.s(5), "center", "bottom");
+      edge("ACCELERATION", cx, cy - size / 2 - g.s(5), "center", "bottom");
       edge("FRENADA", cx, cy + size / 2 + g.s(13), "center", "middle");
       edge("IZQUIERDA", cx - size / 2, cy - size / 2 - g.s(5), "left", "bottom");
       edge("DERECHA", cx + size / 2, cy - size / 2 - g.s(5), "right", "bottom");

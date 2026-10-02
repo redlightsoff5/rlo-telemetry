@@ -39,7 +39,7 @@ export function stackedSpec(opts) {
         left: 14,
         right: 14,
         xTicks: ["100 %"],
-        xTitle: opts.valueLabel || "% de la vuelta",
+        xTitle: opts.valueLabel || "% of the lap",
         top: 14 + legendH,
       });
       g.frame();
@@ -68,7 +68,7 @@ export function stackedSpec(opts) {
       g.axisX(x, {
         values: [0, 25, 50, 75, 100],
         format: (v) => `${Math.round(v)} %`,
-        title: opts.valueLabel || "% de la vuelta",
+        title: opts.valueLabel || "% of the lap",
       });
 
       // Two lines of identity need room for two lines. Below that the second
@@ -96,7 +96,7 @@ export function stackedSpec(opts) {
           g.rect(p.x0, top, p.w, h, {
             fill: "rgba(255,255,255,0.03)", stroke: g.t.border, radius: g.s(3),
           });
-          g.text(row.missingLabel || "Sin dato", p.x0 + g.s(10), y + barH / 2, {
+          g.text(row.missingLabel || "No data", p.x0 + g.s(10), y + barH / 2, {
             size: TYPE.sub, weight: 600, color: g.t.text2,
           });
           return;

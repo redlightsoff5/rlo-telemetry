@@ -21,9 +21,9 @@ export function emptyState(headline, detail, action) {
 
 export function errorState(message, retry) {
   return el("div.state.error",
-    el("div.headline", {}, "No se pudo cargar este análisis"),
+    el("div.headline", {}, "This analysis could not be loaded"),
     el("div.detail", {}, humanise(message)),
-    retry ? el("button.btn.btn-ghost", { type: "button", onclick: retry }, "Reintentar") : null,
+    retry ? el("button.btn.btn-ghost", { type: "button", onclick: retry }, "Try again") : null,
     sign());
 }
 
@@ -31,10 +31,10 @@ export function errorState(message, retry) {
 export function humanise(message) {
   const text = String(message || "");
   if (/^HTTP 5|Error 5|Internal Server/i.test(text)) {
-    return "El servidor no pudo completar el análisis. Vuelve a intentarlo en unos segundos.";
+    return "The server could not complete the analysis. Try again in a few seconds.";
   }
   if (/Failed to fetch|NetworkError/i.test(text)) {
-    return "No hay conexión con el servidor. Comprueba tu red y reintenta.";
+    return "There is no connection to the server. Check your network and try again.";
   }
   return text || "Error desconocido.";
 }

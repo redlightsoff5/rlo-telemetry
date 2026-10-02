@@ -56,7 +56,7 @@ export function radarSpec({ axes, entries, tooltip }) {
         });
       });
 
-      g.text("percentil respecto a toda la parrilla · 100 = mejor del campo", cx, p.y1 + g.s(14), {
+      g.text("percentile against the whole grid · 100 = best in the field", cx, p.y1 + g.s(14), {
         size: 10, color: g.t.text2, align: "center",
       });
     },

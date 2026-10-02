@@ -203,9 +203,9 @@ export class ChartCard {
     if (this.opts.methodology) {
       tools.push(el("button.tool-btn", {
         type: "button",
-        title: "Cómo se calcula",
+        title: "How it is calculated",
         onclick: () => openMethodology(this.opts.title, this.opts.methodology),
-      }, "ⓘ Método"));
+      }, "ⓘ Method"));
     }
     if (this.specFactory || this.tableFactory) {
       tools.push(el("button.tool-btn", {
@@ -256,7 +256,7 @@ export class ChartCard {
         el("h3", {}, this.opts.title || ""),
         el("div.meta", { style: { marginLeft: "auto", marginRight: "12px" } },
           (this.meta || []).map((m) => el("span", {}, m))),
-        el("button.close-x", { type: "button", "aria-label": "Cerrar", onclick: close }, "✕")),
+        el("button.close-x", { type: "button", "aria-label": "Close", onclick: close }, "✕")),
       el("div.panel-body", { style: { padding: "12px" } }, extras, host));
     const overlay = el("div.overlay", {
       onclick: (event) => { if (event.target === overlay) close(); },
@@ -285,7 +285,7 @@ export class ChartCard {
     const panel = el("div.panel.expand-panel", { role: "dialog", "aria-modal": "true" },
       el("header.panel-head",
         el("h3", {}, this.opts.title || ""),
-        el("button.close-x", { type: "button", "aria-label": "Cerrar", onclick: close }, "✕")),
+        el("button.close-x", { type: "button", "aria-label": "Close", onclick: close }, "✕")),
       el("div.panel-body", { style: { padding: "12px" } }, img));
     const overlay = el("div.overlay", {
       onclick: (event) => { if (event.target === overlay) close(); },
@@ -304,12 +304,12 @@ export class ChartCard {
     const items = [];
     const image = this.exportable;
 
-    items.push(el("div.micro.group-label", {}, "Imagen"));
+    items.push(el("div.micro.group-label", {}, "Image"));
     items.push(el("button", {
       type: "button",
       disabled: !image,
       onclick: () => { this._closeMenu(); this._exportPNG(); },
-    }, "PNG alta resolución"));
+    }, "High-resolution PNG"));
     for (const [key, fmt] of Object.entries(SOCIAL_FORMATS)) {
       items.push(el("button", {
         type: "button",
@@ -319,11 +319,11 @@ export class ChartCard {
     }
 
     items.push(el("div.sep"));
-    items.push(el("div.micro.group-label", {}, "Datos"));
+    items.push(el("div.micro.group-label", {}, "Data"));
     items.push(el("button", {
       type: "button",
       disabled: !this.opts.csv,
-      title: this.opts.csv ? "Datos de la vista actual" : "Sin datos tabulables",
+      title: this.opts.csv ? "The data behind the current view" : "Nothing tabular to export",
       onclick: () => { this._closeMenu(); this._exportCSV(); },
     }, "CSV"));
 
@@ -453,15 +453,15 @@ export function exportMeta(meta) {
 
 /* ---------------- Methodology panel ---------------- */
 const METHOD_FIELDS = [
-  ["source", "Fuente"],
-  ["filtering", "Filtrado"],
-  ["calculation", "Cálculo"],
+  ["source", "Source"],
+  ["filtering", "Filtering"],
+  ["calculation", "Calculation"],
   // Optional, and only the Strategy Lab fills it in so far: which rules a
   // proposed plan has to satisfy before anything prices it. It sits before the
   // assumptions because "what was refused" is part of reading the number.
-  ["validation", "Reglas y validación"],
-  ["assumptions", "Supuestos"],
-  ["limitations", "Limitaciones"],
+  ["validation", "Rules and validation"],
+  ["assumptions", "Assumptions"],
+  ["limitations", "Limitations"],
 ];
 
 export function openMethodology(title, methodology) {
@@ -471,9 +471,9 @@ export function openMethodology(title, methodology) {
     body.append(el("h4", {}, label), el("p", {}, methodology[key]));
   }
   if (!body.childElementCount) {
-    body.append(el("p", {}, "No hay detalle metodológico disponible para este gráfico."));
+    body.append(el("p", {}, "There is no methodological detail available for this chart."));
   }
-  openPanel(`Método · ${title || ""}`.trim(), body);
+  openPanel(`Method · ${title || ""}`.trim(), body);
 }
 
 export function openPanel(title, bodyNode) {
@@ -482,7 +482,7 @@ export function openPanel(title, bodyNode) {
   const panel = el("div.panel", { role: "dialog", "aria-modal": "true", "aria-label": title },
     el("header.panel-head",
       el("h3", {}, title),
-      el("button.close-x", { type: "button", "aria-label": "Cerrar", onclick: close }, "✕")),
+      el("button.close-x", { type: "button", "aria-label": "Close", onclick: close }, "✕")),
     bodyNode);
   const overlay = el("div.overlay", {
     onclick: (event) => { if (event.target === overlay) close(); },

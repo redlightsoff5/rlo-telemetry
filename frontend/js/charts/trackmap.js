@@ -36,7 +36,7 @@ export function trackMapSpec(opts) {
       const p = g.plot;
       g.frame();
       if (xs.length < 3) {
-        g.text("Sin datos de posición", g.width / 2, g.height / 2, { align: "center", color: g.t.text3 });
+        g.text("No position data", g.width / 2, g.height / 2, { align: "center", color: g.t.text3 });
         return;
       }
 

@@ -41,7 +41,7 @@ export function waterfallSpec(opts) {
       });
       g.frame();
       if (!steps.length) {
-        g.text("Sin balance energético", g.width / 2, g.height / 2,
+        g.text("No energy balance", g.width / 2, g.height / 2,
           { align: "center", color: g.t.text3 });
         return;
       }

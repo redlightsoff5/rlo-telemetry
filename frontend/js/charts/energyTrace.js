@@ -64,7 +64,7 @@ export function energyTraceSpec(opts) {
       const p = g.reserve({
         yTicks: ["-350", "100 %", "0.00"],
         xTicks: ["0000 m"],
-        xTitle: opts.xLabel || "Distancia de vuelta (m)",
+        xTitle: opts.xLabel || "Lap distance (m)",
         top: 8,
         topLabels: LABEL_BAND + TYPE.micro * 1.6,
         right: 16,
@@ -72,7 +72,7 @@ export function energyTraceSpec(opts) {
       });
       g.frame();
       if (!distance.length || !panels.length) {
-        g.text("Sin datos de energía", g.width / 2, g.height / 2,
+        g.text("No energy data", g.width / 2, g.height / 2,
           { align: "center", color: g.t.text3 });
         return;
       }
@@ -180,7 +180,7 @@ export function energyTraceSpec(opts) {
       g.axisX(x, {
         format: (v) => `${Math.round(v)}`,
         count: Math.max(4, Math.round(p.w / (110 * g.scale))),
-        title: opts.xLabel || "Distancia de vuelta (m)",
+        title: opts.xLabel || "Lap distance (m)",
         grid: false,
       });
 

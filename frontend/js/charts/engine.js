@@ -57,7 +57,7 @@ export function resetTheme() { themeCache = null; }
    too small to read. */
 export const TYPE = {
   title: 16,        // chart title, when a chart draws its own
-  axisTitle: 12.5,  // "Tiempo por vuelta", "Distancia de vuelta (m)"
+  axisTitle: 12.5,  // "Lap time", "Lap distance (m)"
   tick: 11.5,       // axis numbers
   annotation: 12,   // quadrant captions, reference-line labels
   label: 11.5,      // row identities, series names
@@ -191,7 +191,7 @@ class Graphics {
    * Reserve space for the chart's furniture and return the plot rectangle.
    *
    * Fixed margins are a guess that happens to hold for one circuit and one
-   * language. "Tiempo por vuelta" needs more left margin than "%", "1:12.949"
+   * language. "Lap time" needs more left margin than "%", "1:12.949"
    * needs more than "7", and an export at 1.7x type scale needs more than the
    * screen does. So the margins are MEASURED from the strings that will
    * actually be drawn, every time, at whatever size is in force.
