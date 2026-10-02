@@ -1,5 +1,5 @@
 /* ==========================================================================
-   DINÁMICA
+   DYNAMICS
    --------------------------------------------------------------------------
    What the car is doing to the driver, and where the driver takes it from.
    Braking first, because it is where laps are won and where the differences
@@ -27,8 +27,8 @@ import { loadingCard } from "./driving.js";
 import { availabilityFor } from "../analysisModel.js";
 import { DASH, num, isNum, readable } from "../format.js";
 
-const DERIVED_NOTE = "Estimación derivada de la telemetría pública de velocidad y trayectoria. "
-  + "No representa datos de sensores IMU internos del coche.";
+const DERIVED_NOTE = "An estimate derived from public speed and position telemetry. "
+  + "It does not represent the car's internal IMU sensor data.";
 
 /**
  * @param {object} o
@@ -62,9 +62,9 @@ function renderBraking(slot, analysis, trackChart) {
   if (!available.length) {
     mount(slot, el("section.card",
       el("header.card-head", el("div.head-text", el("h3", {}, "Braking overview"))),
-      el("div.card-body", emptyState("No disponible",
+      el("div.card-body", emptyState("Not available",
         unavailable.map((item) => `${item.label}: ${item.reason}`).join(" · ")
-          || "Sin datos de frenada para las vueltas seleccionadas."))));
+          || "No braking data for the selected laps."))));
     return;
   }
 
@@ -90,30 +90,30 @@ function renderBraking(slot, analysis, trackChart) {
 
   const METRICS = {
     brakePoint: {
-      label: "Distancia",
-      title: "Distancia de frenada",
-      axis: "Metros antes de la referencia de curva",
-      lede: "Cuántos metros antes de la curva se toca el freno. Más corto es frenar más tarde.",
+      label: "Distance",
+      title: "Braking distance",
+      axis: "Metres before the corner reference",
+      lede: "How many metres before the corner the brake is touched. Shorter means braking later.",
       format: (v) => `${Math.round(v)} m`,
       zeroBased: true,
       derived: false,
     },
     apex: {
-      label: "V. mínima",
-      title: "Velocidad mínima en curva",
-      axis: "Velocidad mínima (km/h)",
-      lede: "La velocidad más baja alcanzada dentro de la curva.",
+      label: "Min speed",
+      title: "Minimum corner speed",
+      axis: "Minimum speed (km/h)",
+      lede: "The lowest speed reached inside the corner.",
       format: (v) => `${Math.round(v)} km/h`,
       zeroBased: false,
       derived: false,
     },
     peakDecel: {
-      label: "Deceleración",
-      title: "Deceleración máxima sostenida",
-      axis: "Deceleración máxima sostenida (g)",
-      lede: "La deceleración más alta que la frenada mantuvo durante al menos 0,25 s, "
-        + "derivada de la velocidad. No es la muestra más profunda: a ~8 Hz una sola "
-        + "muestra puede estar varios g fuera.",
+      label: "Deceleration",
+      title: "Peak sustained deceleration",
+      axis: "Peak sustained deceleration (g)",
+      lede: "The highest deceleration the braking event held for at least 0.25 s, derived "
+        + "from speed. It is not the deepest sample: at ~8 Hz a single sample can be "
+        + "several g out.",
       format: (v) => `${v.toFixed(1)} g`,
       zeroBased: true,
       derived: true,
@@ -125,11 +125,11 @@ function renderBraking(slot, analysis, trackChart) {
     title: "Braking overview",
     filename: "braking-overview",
     methodology: {
-      source: "Telemetría de velocidad y posición de la vuelta seleccionada de cada piloto (FastF1).",
-      filtering: "Se busca el primer toque de freno que alimenta cada curva, cortando en un hueco real de acelerador para no confundirlo con la frenada de la curva anterior.",
-      calculation: "Distancia de frenada = metros entre el inicio de la frenada y la referencia de curva. Velocidad mínima = mínimo dentro de la ventana de la curva. Deceleración máxima sostenida = el nivel más profundo que la derivada de la velocidad mantiene durante al menos 0,25 s (máximo móvil sobre la ventana, y después el mínimo de ese), expresado en g. Un pico aislado de una muestra no produce ningún valor.",
-      assumptions: "La referencia de curva es la que publica FastF1 para el circuito, igual para todos los pilotos.",
-      limitations: "Valores derivados, no telemetría del equipo. Cuando la señal no permite calcular una métrica con fiabilidad no se muestra ningún valor: no se estima ni se rellena con cero.",
+      source: "Speed and position telemetry from each driver's selected lap (FastF1).",
+      filtering: "The first brake application feeding each corner is found, cut at a real throttle gap so it is not confused with the previous corner's braking.",
+      calculation: "Braking distance = metres between the start of braking and the corner reference. Minimum speed = the lowest inside the corner window. Peak sustained deceleration = the deepest level the speed derivative holds for at least 0.25 s (a rolling maximum over the window, then the minimum of that), in g. An isolated single-sample spike produces no value at all.",
+      assumptions: "The corner reference is the one FastF1 publishes for the circuit, the same for every driver.",
+      limitations: "Derived values, not team telemetry. When the signal does not allow a metric to be computed reliably, no value is shown: it is neither estimated nor filled with a zero.",
     },
     context: () => exportContext(),
     csv: () => data.corners.flatMap((corner, i) => data.drivers.map((d) => ({
@@ -152,9 +152,9 @@ function renderBraking(slot, analysis, trackChart) {
       toggle.setAttribute("aria-expanded", String(!open));
       detail.classList.toggle("open", !open);
       toggle.firstChild.textContent = open ? "▶" : "▼";
-      toggle.lastChild.textContent = open ? "Ver detalle técnico" : "Ocultar el detalle";
+      toggle.lastChild.textContent = open ? "Show technical detail" : "Hide the detail";
     },
-  }, el("span.caret", {}, "▶"), el("span", {}, "Ver detalle técnico"));
+  }, el("span.caret", {}, "▶"), el("span", {}, "Show technical detail"));
 
   mount(detail, brakingTable(data));
   card.setBody(box, legend(), toggle, detail);
@@ -163,7 +163,7 @@ function renderBraking(slot, analysis, trackChart) {
   card.setChart(chart, spec);
   card.setControls([
     segmented({
-      label: "Métrica",
+      label: "Metric",
       options: Object.entries(METRICS).map(([value, m]) => ({ value, label: m.label, title: m.title })),
       value: ui.metric,
       onChange: (v) => { ui.metric = v; chart.update(spec()); },
@@ -185,7 +185,7 @@ function renderBraking(slot, analysis, trackChart) {
     el("div.section-head",
       el("div",
         el("h2", {}, "Frenada"),
-        el("p.lede", {}, "Quién frena más tarde, quién lleva más velocidad al vértice y con qué deceleración.")),
+        el("p.lede", {}, "Who brakes latest, who carries more speed to the apex and with what deceleration.")),
       el("div.rule")),
     card.node);
 
@@ -225,7 +225,7 @@ function renderBraking(slot, analysis, trackChart) {
     ]);
     card.setNote([
       metric.lede,
-      dropped ? `${dropped} ${dropped === 1 ? "curva queda" : "curvas quedan"} fuera del gráfico porque ningún piloto tiene una lectura fiable; siguen en el detalle técnico.` : null,
+      dropped ? `${dropped} ${dropped === 1 ? "corner is" : "corners are"} left off the chart because no driver has a reliable reading; they are still in the technical detail.` : null,
       metric.derived ? DERIVED_NOTE : null,
     ].filter(Boolean).join(" "));
 
@@ -234,7 +234,7 @@ function renderBraking(slot, analysis, trackChart) {
         height: () => 180,
         draw(g) {
           g.frame();
-          g.text("Sin lecturas fiables para esta métrica", g.width / 2, g.height / 2,
+          g.text("No reliable readings for this metric", g.width / 2, g.height / 2,
             { align: "center", color: g.t.text2 });
         },
       };
@@ -249,10 +249,10 @@ function renderBraking(slot, analysis, trackChart) {
         const { corner, driver, row: c } = entry.payload;
         return tipHtml(`T${corner} · ${driver.driver}`, driver.color, [
           ["Distancia de frenada", isNum(c?.brakePoint) ? `${Math.round(c.brakePoint)} m` : DASH],
-          ["Velocidad de entrada", isNum(c?.entry) ? `${Math.round(c.entry)} km/h` : DASH],
-          ["Velocidad mínima", isNum(c?.apex) ? `${Math.round(c.apex)} km/h` : DASH],
-          ["Deceleración pico", isNum(c?.peakDecel) ? `${c.peakDecel.toFixed(1)} g` : DASH],
-        ], "Derivado de velocidad y trayectoria");
+          ["Entry speed", isNum(c?.entry) ? `${Math.round(c.entry)} km/h` : DASH],
+          ["Minimum speed", isNum(c?.apex) ? `${Math.round(c.apex)} km/h` : DASH],
+          ["Peak deceleration", isNum(c?.peakDecel) ? `${c.peakDecel.toFixed(1)} g` : DASH],
+        ], "Derived from speed and position");
       },
     });
   }
@@ -266,9 +266,9 @@ function renderBraking(slot, analysis, trackChart) {
 /** The technical table, unchanged, kept behind a disclosure. */
 function brakingTable(data) {
   const head = [
-    { label: "Curva", sticky: true },
+    { label: "Corner", sticky: true },
     ...data.drivers.flatMap((d) => [
-      { label: `${d.driver} frenada` }, { label: `${d.driver} v. mín` }, { label: `${d.driver} decel.` },
+      { label: `${d.driver} braking` }, { label: `${d.driver} min speed` }, { label: `${d.driver} decel.` },
     ]),
   ];
   const cell = (value, format) => (isNum(value) ? el("td", {}, format(value)) : el("td.none", {}, DASH));
@@ -296,40 +296,40 @@ function brakingTable(data) {
 const CORNER_ZOOM_PAD_M = 60;
 
 const CORNER_COLUMNS = [
-  { key: "entrySpeed", label: "Entrada", unit: "km/h", digits: 0,
-    title: "Velocidad en el primer metro de la ventana de curva" },
-  { key: "minSpeed", label: "Mínima", unit: "km/h", digits: 0,
-    title: "Velocidad más baja dentro de la ventana" },
-  { key: "exitSpeed", label: "Salida", unit: "km/h", digits: 0,
-    title: "Velocidad en el último metro de la ventana" },
-  { key: "brakeStart", label: "Frenada", unit: "m", digits: 0,
-    title: "Metros ANTES de la referencia de curva en los que empieza la frenada que alimenta la mínima" },
-  { key: "brakeSeconds", label: "Dur. freno", unit: "s", digits: 2,
-    title: "Tiempo con el pedal de freno pisado en esa frenada" },
-  { key: "throttleAt", label: "Gas", unit: "m", digits: 0,
-    title: "Metros respecto a la referencia de curva donde el acelerador cruza el 20 % y lo mantiene 15 m" },
-  { key: "fullThrottleAt", label: "Gas 100 %", unit: "m", digits: 0,
-    title: "Lo mismo, en el umbral del 99 %" },
-  { key: "windowSeconds", label: "Ventana", unit: "s", digits: 3,
-    title: "Tiempo en atravesar la ventana de curva" },
+  { key: "entrySpeed", label: "Entry", unit: "km/h", digits: 0,
+    title: "Speed at the first metre of the corner window" },
+  { key: "minSpeed", label: "Minimum", unit: "km/h", digits: 0,
+    title: "The lowest speed inside the window" },
+  { key: "exitSpeed", label: "Exit", unit: "km/h", digits: 0,
+    title: "Speed at the last metre of the window" },
+  { key: "brakeStart", label: "Braking", unit: "m", digits: 0,
+    title: "Metres BEFORE the corner reference at which the braking feeding the minimum begins" },
+  { key: "brakeSeconds", label: "Brake time", unit: "s", digits: 2,
+    title: "Time with the brake pedal pressed during that braking event" },
+  { key: "throttleAt", label: "Throttle", unit: "m", digits: 0,
+    title: "Metres relative to the corner reference where the throttle crosses 20 % and holds it for 15 m" },
+  { key: "fullThrottleAt", label: "Throttle 100 %", unit: "m", digits: 0,
+    title: "The same, at the 99 % threshold" },
+  { key: "windowSeconds", label: "Window", unit: "s", digits: 3,
+    title: "Time taken to cross the corner window" },
   { key: "deltaSeconds", label: "Δ ref", unit: "s", digits: 3,
-    title: "Tiempo de ventana menos el de la misma ventana en la serie de referencia" },
+    title: "Window time minus the same window's time in the reference series" },
 ];
 
 function renderCornerTable(slot, analysis, { sync, onShowTelemetry }) {
   const { available, unavailable } = availabilityFor(analysis, "cornerTable");
   const head = el("div.section-head",
     el("div",
-      el("h2", {}, "Curvas"),
-      el("p.lede", {}, "Cada curva medida sobre una ventana que no se solapa con ninguna otra, "
-        + "así que los tiempos se pueden sumar sin contar dos veces el mismo metro.")),
+      el("h2", {}, "Corners"),
+      el("p.lede", {}, "Each corner measured over a window that overlaps no other, so the "
+        + "times can be added up without counting the same metre twice.")),
     el("div.rule"));
 
   if (!available.length) {
     mount(slot, head, el("section.card", el("div.card-body",
-      emptyState("Sin tabla de curvas",
+      emptyState("No corner table",
         unavailable.map((item) => `${item.label}: ${item.reason}`).join(" · ")
-          || "Esta comparación no trae geometría de curvas."))));
+          || "This comparison carries no corner geometry."))));
     return;
   }
 
@@ -341,46 +341,46 @@ function renderCornerTable(slot, analysis, { sync, onShowTelemetry }) {
 
   const card = chartCard({
     id: "corner-table",
-    title: "Tabla de curvas",
-    filename: "tabla-curvas",
+    title: "Corner table",
+    filename: "corner-table",
     context: () => exportContext(),
     methodology: {
-      source: "Telemetría FastF1 de cada vuelta exactamente identificada, sobre la geometría de "
-        + "curvas de la sesión de referencia.",
+      source: "FastF1 telemetry from each exactly identified lap, over the reference session's "
+        + "corner geometry.",
       filtering: analysis.methodology?.cornerTable
-        || "Ventanas de curva que no se solapan, definidas por la geometría de referencia.",
-      calculation: "Entrada y salida son la velocidad en el primer y el último metro de la ventana. "
-        + "La mínima es la más baja dentro de ella. El inicio de frenada usa la misma detección "
-        + "validada que el análisis de frenada. El delta resta el tiempo de ventana de la serie de "
-        + "referencia.",
-      assumptions: "Las ventanas salen de la geometría de la serie de referencia y se aplican al eje "
-        + "de distancia propio de cada serie, igual que en el análisis de frenada. Las diferencias "
-        + "de trazado entre temporadas las informa el bloque de compatibilidad.",
-      limitations: "Cuando la mínima cae en el borde de la ventana no hay vértice medible dentro de "
-        + "ella y las medidas definidas «después del vértice» no se publican. Una curva sin evento "
-        + "de frenada detectado no tiene inicio de frenada: eso es un dato que falta, no un cero.",
+        || "Non-overlapping corner windows, defined by the reference geometry.",
+      calculation: "Entry and exit are the speed at the first and last metre of the window. The "
+        + "minimum is the lowest inside it. The braking start uses the same validated detection "
+        + "as the braking analysis. The delta subtracts the window time of the reference "
+        + "series.",
+      assumptions: "The windows come from the reference series' geometry and are applied to each "
+        + "series' own distance axis, exactly as in the braking analysis. Layout differences "
+        + "between seasons are reported by the compatibility block.",
+      limitations: "When the minimum falls on the edge of the window there is no measurable apex "
+        + "inside it, and the measurements defined \u201cafter the apex\u201d are not published. A "
+        + "corner with no detected braking event has no braking start: that is missing data, not a zero.",
     },
     csv: () => available.flatMap((series) => rowsOf(series).map((row) => ({
-      serie_id: series.id,
-      temporada: series.year ?? "",
-      evento: series.event || "",
-      sesion: series.session || "",
-      piloto: series.driver,
-      vuelta: series.lap ?? "",
-      curva: row.label,
-      ventana_inicio_m: row.start,
-      ventana_fin_m: row.end,
-      entrada_kmh: row.entrySpeed ?? "",
-      minima_kmh: row.minSpeed ?? "",
-      salida_kmh: row.exitSpeed ?? "",
-      vertice_en_ventana: row.apexInWindow,
-      inicio_frenada_m_antes: row.brakeStart ?? "",
-      duracion_freno_s: row.brakeSeconds ?? "",
-      suelta_freno_m: row.brakeRelease ?? "",
-      gas_20pct_m: row.throttleAt ?? "",
-      gas_99pct_m: row.fullThrottleAt ?? "",
-      tiempo_ventana_s: row.windowSeconds ?? "",
-      delta_vs_referencia_s: row.deltaSeconds ?? "",
+      series_id: series.id,
+      season: series.year ?? "",
+      event: series.event || "",
+      session: series.session || "",
+      driver: series.driver,
+      lap: series.lap ?? "",
+      corner: row.label,
+      window_start_m: row.start,
+      window_end_m: row.end,
+      entry_kmh: row.entrySpeed ?? "",
+      minimum_kmh: row.minSpeed ?? "",
+      exit_kmh: row.exitSpeed ?? "",
+      apex_in_window: row.apexInWindow,
+      braking_start_m_before: row.brakeStart ?? "",
+      brake_time_s: row.brakeSeconds ?? "",
+      brake_release_m: row.brakeRelease ?? "",
+      throttle_20pct_m: row.throttleAt ?? "",
+      throttle_99pct_m: row.fullThrottleAt ?? "",
+      window_time_s: row.windowSeconds ?? "",
+      delta_vs_reference_s: row.deltaSeconds ?? "",
     }))),
   });
 
@@ -389,7 +389,7 @@ function renderCornerTable(slot, analysis, { sync, onShowTelemetry }) {
   if (comparing) {
     card.setControls([
       segmented({
-        label: "Serie",
+        label: "Series",
         options: available.map((series) => ({
           value: series.id,
           label: series.fullLabel || series.label || series.driver,
@@ -410,16 +410,16 @@ function renderCornerTable(slot, analysis, { sync, onShowTelemetry }) {
     card.setMeta([
       `${rows.length} curvas`,
       series.fullLabel || series.label || series.driver,
-      comparing ? `Δ vs ${(available[0].fullLabel || available[0].label)}` : "serie única",
+      comparing ? `Δ vs ${(available[0].fullLabel || available[0].label)}` : "single series",
     ].filter(Boolean));
     card.setNote(comparing
-      ? "El delta compara la MISMA ventana en las dos series. Una celda vacía es una medida que "
-        + "esta vuelta no soporta, nunca un cero."
-      : "Una sola vuelta: las medidas absolutas están todas; sólo el delta necesita una segunda serie.");
+      ? "The delta compares the SAME window across both series. An empty cell is a measurement "
+        + "this lap does not support, never a zero."
+      : "A single lap: every absolute measurement is there; only the delta needs a second series.");
 
     mount(body, dataTable({
       head: [
-        { label: "Curva", sticky: true, title: "Pulsa una fila para llevar la telemetría a esa curva" },
+        { label: "Corner", sticky: true, title: "Click a row to take the telemetry to that corner" },
         ...columns.map((column) => ({
           label: `${column.label}${column.unit ? ` (${column.unit})` : ""}`,
           title: column.title,
@@ -433,7 +433,7 @@ function renderCornerTable(slot, analysis, { sync, onShowTelemetry }) {
     const selected = ui.corner === row.label;
     const label = el("td.col-driver.corner-cell", {
       class: selected ? "is-selected" : "",
-      title: `${row.start}–${row.end} m${row.apexInWindow ? "" : " · sin vértice dentro de la ventana"}`,
+      title: `${row.start}–${row.end} m${row.apexInWindow ? "" : " · no apex inside the window"}`,
     }, el("button.corner-pick", {
       type: "button",
       onclick: () => focusCorner(row),
@@ -461,18 +461,18 @@ function renderCornerTable(slot, analysis, { sync, onShowTelemetry }) {
   function reasonForCell(row, column, series) {
     if (column.key === "deltaSeconds") {
       return series.id === analysis.referenceSeriesId
-        ? "Esta es la serie de referencia"
-        : "Una de las dos ventanas no se pudo medir";
+        ? "This is the reference series"
+        : "One of the two windows could not be measured";
     }
     if (column.key === "brakeStart" || column.key === "brakeSeconds") {
-      return "No se detectó ningún evento de frenada en esta ventana";
+      return "No braking event was detected in this window";
     }
     if (column.key === "throttleAt" || column.key === "fullThrottleAt") {
       return row.apexInWindow
-        ? "El acelerador no cruza el umbral y lo mantiene dentro de la ventana"
-        : "La mínima cae en el borde de la ventana: no hay vértice desde el que medir";
+        ? "The throttle does not cross the threshold and hold it inside the window"
+        : "The minimum falls on the edge of the window: there is no apex to measure from";
     }
-    return "Medida no disponible en esta vuelta";
+    return "Measurement not available on this lap";
   }
 
   /** Point the shared telemetry range at one corner. Nothing else moves. */
@@ -487,21 +487,21 @@ function renderCornerTable(slot, analysis, { sync, onShowTelemetry }) {
     if (typeof sync?.focusDistance === "function") {
       sync.focusDistance((Number(row.start) + Number(row.end)) / 2);
     }
-    card.setNote(`Telemetría centrada en T${row.label} · ${row.start}–${row.end} m. `
-      + "La selección de vueltas y la referencia no cambian.");
+    card.setNote(`Telemetry centred on T${row.label} · ${row.start}–${row.end} m. `
+      + "The lap selection and the reference do not change.");
     if (onShowTelemetry) {
       card.setControls([
         ...(comparing ? [seriesControl()] : []),
         el("button.btn.btn-ghost", {
           type: "button", onclick: () => onShowTelemetry(),
-        }, `Ver T${row.label} en Comparación`),
+        }, `See T${row.label} in Comparison`),
       ]);
     }
   }
 
   function seriesControl() {
     return segmented({
-      label: "Serie",
+      label: "Series",
       options: available.map((series) => ({
         value: series.id,
         label: series.fullLabel || series.label || series.driver,
@@ -513,7 +513,7 @@ function renderCornerTable(slot, analysis, { sync, onShowTelemetry }) {
 }
 
 /* ========================================================================== */
-/* Dónde se gana el tiempo — deterministic, from the segment partition         */
+/* Where the time is won — deterministic, from the segment partition          */
 /* ========================================================================== */
 function renderTimeGain(slot, analysis) {
   const regions = analysis.timeGain || [];
@@ -528,32 +528,32 @@ function renderTimeGain(slot, analysis) {
 
   const card = chartCard({
     id: "time-gain",
-    title: "Dónde se gana el tiempo",
-    filename: "donde-se-gana-el-tiempo",
+    title: "Where the time is won",
+    filename: "where-the-time-is-won",
     context: () => exportContext(),
     methodology: {
-      source: "Tiempos de tránsito de cada serie sobre la partición de la vuelta en curvas y enlaces.",
+      source: "Transit times for each series over the lap's partition into corners and links.",
       filtering: analysis.methodology?.timeGain
-        || "Tramos que cubren toda la vuelta sin solaparse; los consecutivos con el mismo ganador se agrupan.",
-      calculation: "En cada tramo gana la serie con menos tiempo y el margen es la diferencia con la "
-        + "SEGUNDA, no con la referencia — así el resultado no cambia de significado según cuál sea "
-        + "la referencia. Los márgenes de los tramos agrupados se suman.",
-      assumptions: "Los tramos salen de la geometría de curvas de la serie de referencia.",
-      limitations: "Describe DÓNDE se ganó el tiempo, no por qué. Un tramo que alguna serie no cubre "
-        + "no se adjudica a nadie y corta la agrupación. Por debajo de 5 ms la diferencia es del "
-        + "interpolado, no del piloto, y no se publica.",
+        || "Segments covering the whole lap without overlapping; consecutive ones with the same winner are grouped.",
+      calculation: "Each segment is won by the series with the lowest time, and the margin is the "
+        + "gap to the SECOND, not to the reference \u2014 so the result does not change meaning "
+        + "with whichever series is the reference. Margins of grouped segments are summed.",
+      assumptions: "The segments come from the reference series' corner geometry.",
+      limitations: "It describes WHERE the time was won, not why. A segment some series does not cover "
+        + "is awarded to nobody and breaks the grouping. Below 5 ms the difference comes from "
+        + "the interpolation, not from the driver, and is not published.",
     },
     csv: () => regions.map((region, index) => ({
-      puesto: index + 1,
+      rank: index + 1,
       region: region.label,
-      serie_id: region.seriesId,
-      piloto: byId.get(region.seriesId)?.driver || "",
-      temporada: byId.get(region.seriesId)?.year ?? "",
-      vuelta: byId.get(region.seriesId)?.lap ?? "",
-      gana_s: region.seconds,
-      inicio_m: region.startDistance,
-      fin_m: region.endDistance,
-      tramos: region.segments.join(" + "),
+      series_id: region.seriesId,
+      driver: byId.get(region.seriesId)?.driver || "",
+      season: byId.get(region.seriesId)?.year ?? "",
+      lap: byId.get(region.seriesId)?.lap ?? "",
+      gains_s: region.seconds,
+      start_m: region.startDistance,
+      end_m: region.endDistance,
+      segments: region.segments.join(" + "),
     })),
   });
 
@@ -564,7 +564,7 @@ function renderTimeGain(slot, analysis) {
       el("span.bar", { style: { background: readable(series?.color) } }),
       el("strong.region", {}, region.label),
       el("span.who", {}, nameOf(region.seriesId)),
-      el("span.mono.gain", {}, `gana ${region.seconds.toFixed(3)} s`),
+      el("span.mono.gain", {}, `gains ${region.seconds.toFixed(3)} s`),
       el("span.micro.where", {}, `${Math.round(region.startDistance)}–${Math.round(region.endDistance)} m`)));
   }
 
@@ -576,28 +576,28 @@ function renderTimeGain(slot, analysis) {
       bits.push(`Vmax: ${who} ${signed(entry.topSpeedDelta, 1)} km/h`);
     }
     if (isNum(entry.meanMinSpeedDelta)) {
-      bits.push(`Vmín media: ${who} ${signed(entry.meanMinSpeedDelta, 1)} km/h`);
+      bits.push(`Mean min speed: ${who} ${signed(entry.meanMinSpeedDelta, 1)} km/h`);
     }
     if (entry.brakingZonesComparable > 0) {
-      bits.push(`Frenada: ${who} frena más tarde en ${entry.brakesLaterIn}/${entry.brakingZonesComparable} `
-        + "zonas comparables");
+      bits.push(`Braking: ${who} brakes later in ${entry.brakesLaterIn}/${entry.brakingZonesComparable} `
+        + "comparable zones");
     }
     if (bits.length) facts.append(el("div.gain-fact", {}, bits.join(" · ")));
   }
 
   card.setBody(
-    regions.length ? list : emptyState("Sin diferencias publicables",
-      "Ninguna región supera el umbral de 5 ms."),
+    regions.length ? list : emptyState("No publishable differences",
+      "No region clears the 5 ms threshold."),
     facts);
   card.setMeta([
-    `${regions.length} ${regions.length === 1 ? "región" : "regiones"}`,
+    `${regions.length} ${regions.length === 1 ? "region" : "regions"}`,
     summary ? `vs ${nameOf(summary.referenceSeriesId)}` : null,
   ].filter(Boolean));
-  card.setNote("Dónde, no por qué. El margen es contra la segunda serie más rápida en cada tramo, "
-    + "y los tramos no se solapan, así que una misma ganancia no aparece dos veces.");
+  card.setNote("Where, not why. The margin is against the second fastest series in each segment, "
+    + "and the segments do not overlap, so the same gain never appears twice.");
   mount(slot,
     el("div.section-head",
-      el("div", el("h2", {}, "Dónde se gana el tiempo")),
+      el("div", el("h2", {}, "Where the time is won")),
       el("div.rule")),
     card.node);
 }
@@ -613,14 +613,14 @@ function ggBlock(compare, trackChart) {
   const withG = (compare.drivers || []).filter((d) => d.aLong && d.aLat);
   const head = el("div.section-head",
     el("div",
-      el("h2", {}, ["Fuerzas G ", el("span.badge-derived", {}, "Derivado")]),
-      el("p.lede", {}, "Cuánto y en qué dirección acelera el coche, derivado de la velocidad y de la curvatura de la trazada.")),
+      el("h2", {}, ["G forces ", el("span.badge-derived", {}, "Derived")]),
+      el("p.lede", {}, "How hard and in which direction the car accelerates, derived from speed and from the curvature of the line.")),
     el("div.rule"));
 
   if (!withG.length) {
     return el("div", head, el("section.card", el("div.card-body",
-      emptyState("Sin datos de posición",
-        "Las vueltas seleccionadas no traen trayectoria utilizable, así que no se puede derivar la aceleración lateral."))));
+      emptyState("No position data",
+        "The selected laps carry no usable path, so lateral acceleration cannot be derived."))));
   }
 
   /* Selection is by STABLE SERIES ID. Keying it by driver abbreviation made
@@ -631,25 +631,25 @@ function ggBlock(compare, trackChart) {
 
   const card = chartCard({
     id: "gg-diagram",
-    title: "Diagrama G-G",
-    filename: "diagrama-gg",
+    title: "G-G diagram",
+    filename: "gg-diagram",
     methodology: {
-      source: "Canales de velocidad y posición de las vueltas seleccionadas (FastF1).",
-      filtering: "Se usan las mismas vueltas que la comparación de canales; no se carga telemetría adicional.",
-      calculation: "G longitudinal = derivada de la velocidad respecto al tiempo, dividida por g. G lateral = v² · curvatura / g, donde la curvatura sale de la trazada registrada. La posición es ruidosa y se deriva dos veces, así que se suaviza antes y después; la longitudinal sólo lleva un suavizado ligero para no aplanar los picos de frenada.",
-      assumptions: "Positivo en el eje vertical es aceleración; negativo, frenada. El eje horizontal es giro a izquierda o derecha según el signo de la curvatura.",
-      limitations: DERIVED_NOTE + " Los valores se recortan a ±6 g: por encima de eso la señal es ruido, no física.",
+      source: "Speed and position channels from the selected laps (FastF1).",
+      filtering: "The same laps as the channel comparison are used; no extra telemetry is loaded.",
+      calculation: "Longitudinal g = the derivative of speed with respect to time, divided by g. Lateral g = v\u00b2 \u00b7 curvature / g, with the curvature taken from the recorded line. Position is noisy and is differentiated twice, so it is smoothed before and after; the longitudinal channel takes only a light smoothing so braking peaks are not flattened.",
+      assumptions: "Positive on the vertical axis is acceleration; negative is braking. The horizontal axis is a left or right turn according to the sign of the curvature.",
+      limitations: DERIVED_NOTE + " Values are clipped at \u00b16 g: above that the signal is noise, not physics.",
     },
     context: () => exportContext(),
     csv: () => shown().flatMap((d) => compare.distance.map((dist, i) => ({
-      serie_id: d.id,
-      piloto: d.driver,
-      temporada: d.year ?? "",
-      vuelta: d.lap ?? "",
-      distancia_m: dist,
+      series_id: d.id,
+      driver: d.driver,
+      season: d.year ?? "",
+      lap: d.lap ?? "",
+      distance_m: dist,
       g_longitudinal: d.aLong[i],
       g_lateral: d.aLat[i],
-      velocidad_kmh: d.speed[i],
+      speed_kmh: d.speed[i],
     }))),
   });
 
@@ -660,10 +660,10 @@ function ggBlock(compare, trackChart) {
   if (withG.length > 1) {
     card.setControls([
       segmented({
-        label: "Vueltas",
+        label: "Laps",
         options: [
           ...withG.slice(0, 3).map((d) => ({ value: d.id, label: seriesLabel(d), title: seriesLabel(d) })),
-          { value: "__all", label: `Todas (${withG.length})` },
+          { value: "__all", label: `All (${withG.length})` },
         ],
         value: "__all",
         onChange: (v) => {
@@ -687,22 +687,22 @@ function ggBlock(compare, trackChart) {
   function spec() {
     const list = shown();
     card.setMeta([
-      `${list.length} ${list.length === 1 ? "vuelta" : "vueltas"}`,
-      `${compare.distance.length} muestras por vuelta`,
-      "derivado",
+      `${list.length} ${list.length === 1 ? "lap" : "laps"}`,
+      `${compare.distance.length} samples per lap`,
+      "derived",
     ]);
-    card.setNote("Cada punto es un instante de la vuelta. La nube dibuja el sobre de lo que el coche llegó a hacer.");
+    card.setNote("Each point is one instant of the lap. The cloud traces the envelope of what the car actually did.");
     return ggSpec({
       series: list.map((d) => ({
         id: d.id, label: seriesLabel(d), color: d.color,
         x: d.aLat, y: d.aLong, speed: d.speed, distance: compare.distance,
       })),
       tooltip: ({ series: s, index }) => tipHtml(s.label, s.color, [
-        ["Distancia", `${Math.round(s.distance[index])} m`],
-        ["G lateral", `${num(s.x[index], 2)} g`],
-        ["G longitudinal", `${num(s.y[index], 2)} g`],
-        ["Velocidad", `${Math.round(s.speed[index])} km/h`],
-      ], "Derivado · no es telemetría IMU"),
+        ["Distance", `${Math.round(s.distance[index])} m`],
+        ["Lateral g", `${num(s.x[index], 2)} g`],
+        ["Longitudinal g", `${num(s.y[index], 2)} g`],
+        ["Speed", `${Math.round(s.speed[index])} km/h`],
+      ], "Derived \u00b7 not IMU telemetry"),
     });
   }
 

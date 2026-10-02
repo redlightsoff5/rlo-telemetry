@@ -56,15 +56,15 @@ assert.match(workspaceSrc, /const normalized = normalizeRange\(next, lapDistance
 /* ---- selecting a corner changes the view, never the question ------------- */
 assert.doesNotMatch(cornerBlock, /telemetryComparison|referenceSeriesId\s*=|setReference|lapRef\s*=/,
   "picking a corner must not touch the selected laps or the reference");
-assert.match(cornerBlock, /no cambian/, "and the card says so");
+assert.match(cornerBlock, /do not change/, "and the card says so");
 
 /* ---- identity ------------------------------------------------------------ */
 assert.match(cornerBlock, /seriesById = new Map\(available\.map\(\(item\) => \[item\.id, item\]\)\)/,
   "series are held by stable ID");
 assert.doesNotMatch(cornerBlock, /\[item\.driver, item\]|\[series\.driver, series\]/,
   "never keyed by driver: three Alonso laps share an abbreviation");
-assert.match(cornerBlock, /serie_id: series\.id/, "the export carries the identity");
-for (const field of ["temporada", "evento", "sesion", "piloto", "vuelta", "curva"]) {
+assert.match(cornerBlock, /series_id: series\.id/, "the export carries the identity");
+for (const field of ["season", "event", "session", "driver", "lap", "corner"]) {
   assert.match(cornerBlock, new RegExp(`${field}:`), `the export carries ${field}`);
 }
 /* Units belong in the column names, so a CSV cell is never ambiguous. */
@@ -77,15 +77,15 @@ assert.match(cornerBlock, /const comparing = available\.length > 1/,
   "comparison is a mode, not a requirement");
 assert.match(cornerBlock, /comparing \|\| column\.key !== "deltaSeconds"/,
   "only the delta column needs a second series");
-assert.match(cornerBlock, /serie única/, "and the card says it is showing one lap");
+assert.match(cornerBlock, /single series/, "and the card says it is showing one lap");
 
 /* ---- missing is missing -------------------------------------------------- */
 assert.match(cornerBlock, /if \(!isNum\(value\)\)/, "a non-number is not printed as one");
 assert.match(cornerBlock, /td\.none/, "it renders as the absent marker");
 assert.match(cornerBlock, /function reasonForCell/, "and the cell says why it is empty");
-assert.match(cornerBlock, /No se detectó ningún evento de frenada/,
+assert.match(cornerBlock, /No braking event was detected/,
   "a corner taken without braking says so");
-assert.match(cornerBlock, /no hay vértice desde el que medir/,
+assert.match(cornerBlock, /there is no apex to measure from/,
   "a window whose slowest point is on its edge says so");
 assert.doesNotMatch(cornerBlock, /\|\| 0\b|\?\? 0\b/, "no missing value falls back to zero");
 
@@ -94,14 +94,14 @@ assert.match(gainBlock, /analysis\.timeGain/, "the regions come from the service
 assert.doesNotMatch(gainBlock, /reduce|sort\(/,
   "the browser does not re-rank or re-aggregate what the service determined");
 assert.match(gainBlock, /regions\.slice\(0, 3\)/, "the headline is the top three");
-assert.match(gainBlock, /gana \$\{region\.seconds\.toFixed\(3\)\} s/,
+assert.match(gainBlock, /gains \$\{region\.seconds\.toFixed\(3\)\} s/,
   "phrased as gaining time IN a place");
-assert.doesNotMatch(gainBlock, /porque|debido a|causa/, "never phrased as a cause");
-assert.match(gainBlock, /Dónde, no por qué/, "and it says that outright");
-assert.match(gainBlock, /frena más tarde en \$\{entry\.brakesLaterIn\}\/\$\{entry\.brakingZonesComparable\}/,
+assert.doesNotMatch(gainBlock, /because|due to|caused by/, "never phrased as a cause");
+assert.match(gainBlock, /Where, not why/, "and it says that outright");
+assert.match(gainBlock, /brakes later in \$\{entry\.brakesLaterIn\}\/\$\{entry\.brakingZonesComparable\}/,
   "the braking claim is a count of measured zones, with its denominator");
 assert.match(gainBlock, /Vmax:/);
-assert.match(gainBlock, /Vmín media:/);
+assert.match(gainBlock, /Mean min speed:/);
 
 /* ---- the model carries the new fields ------------------------------------ */
 const modelSrc = await read("../js/analysisModel.js");

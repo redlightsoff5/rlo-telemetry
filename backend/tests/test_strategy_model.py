@@ -421,14 +421,14 @@ class Uncertainty(unittest.TestCase):
         lab = source("js", "views", "strategy.js").split("function strategyLab")[1]
         self.assertNotIn("final < -0.05", lab)
         self.assertIn("total < -band", lab)
-        self.assertIn("igual dentro de la incertidumbre del modelo", lab)
+        self.assertIn("the same within the model's uncertainty", lab)
 
     def test_the_raw_modelled_difference_is_still_shown(self):
         """Hiding the number would be its own dishonesty; it is labelled, not
         removed."""
         lab = source("js", "views", "strategy.js").split("function strategyLab")[1]
-        self.assertIn("diferencia modelada: ", lab)
-        self.assertIn("banda del modelo: ", lab)
+        self.assertIn("modelled difference: ", lab)
+        self.assertIn("model band: ", lab)
         self.assertIn("csv: () => cumulative()", source("js", "views", "strategy.js"))
 
     def test_monte_carlo_was_not_reached_for(self):

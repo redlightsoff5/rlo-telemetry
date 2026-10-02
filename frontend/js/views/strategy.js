@@ -1043,7 +1043,7 @@ function strategyLab(model, trackChart) {
       el("div", {}, el("b", {}, claim)),
       priced
         ? el("div.filter-summary", { style: { marginTop: "var(--s-2)" } },
-          el("span", {}, ["diferencia modelada: ",
+          el("span", {}, ["modelled difference: ",
             el("b", {}, `${final > 0 ? "+" : "−"}${Math.abs(final).toFixed(1)} s`)]),
           isNum(b.band)
             ? el("span", {}, ["model band: ", el("b", {}, `±${b.band.toFixed(1)} s`)])
@@ -1051,7 +1051,7 @@ function strategyLab(model, trackChart) {
           el("span", {}, ["pace: ", el("b", {}, `${b.pace > 0 ? "+" : "−"}${Math.abs(b.pace).toFixed(1)} s`)]),
           el("span", {}, ["stops: ", el("b", {}, `${b.pit > 0 ? "+" : "−"}${Math.abs(b.pit).toFixed(1)} s`)]),
           el("span", {}, `${b.stops} vs ${b.realStops} stops`),
-          el("span", {}, `coste ${ui.pitLoss} s`),
+          el("span", {}, `pit loss ${ui.pitLoss} s`),
           check.status === "extrapolated"
             ? el("span", {}, `band widened ×${Math.max(...check.sigmaFactors).toFixed(2)}`)
             : null)

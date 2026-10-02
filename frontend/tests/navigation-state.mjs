@@ -274,6 +274,6 @@ assert.doesNotMatch(ggBlockSrc.split("function spec()")[1] || "", /id: d\.driver
   "the chart series identity is never the driver abbreviation");
 assert.match(ggBlockSrc, /id: d\.id, label: seriesLabel\(d\)/,
   "the abbreviation survives only as part of a readable label");
-assert.match(ggBlockSrc, /serie_id: d\.id/, "and the export carries the identity too");
+assert.match(ggBlockSrc, /series_id: d\.id/, "and the export carries the identity too");
 
 console.log(`navigation state: ${checks} checks passed`);
