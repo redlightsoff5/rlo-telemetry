@@ -1,5 +1,5 @@
 /* ==========================================================================
-   DOMINIO DEL CIRCUITO — the client half
+   CIRCUIT DOMINANCE — the client half
    --------------------------------------------------------------------------
    Two questions over the same canonical partition the segment ranking uses:
 
@@ -21,9 +21,9 @@
 /* The three things a segment can be, and they are never merged. "Equally fast"
    and "not measured" are different sentences and get different colours. */
 export const STATUS = {
-  resolved: { key: "resolved", label: "Ganado", short: "resuelto" },
-  tie: { key: "tie", label: "Empate técnico", short: "empate" },
-  unavailable: { key: "unavailable", label: "Sin datos", short: "sin datos" },
+  resolved: { key: "resolved", label: "Won", short: "resolved" },
+  tie: { key: "tie", label: "Technical tie", short: "tie" },
+  unavailable: { key: "unavailable", label: "No data", short: "no data" },
 };
 
 /* Neutral greys, deliberately not a driver colour and deliberately not each
@@ -40,11 +40,11 @@ export const UNAVAILABLE_DASH = [5, 5];
  * most of the grid is inside the uncertainty.
  */
 export const CONTESTED_SCALE = [
-  { at: 0.0, color: "#7ce8d6", label: "el líder se separa" },
+  { at: 0.0, color: "#7ce8d6", label: "the leader breaks clear" },
   { at: 0.25, color: "#4bb8c9" },
   { at: 0.5, color: "#3d81b0" },
   { at: 0.75, color: "#3b5391" },
-  { at: 1.0, color: "#2f2f6b", label: "casi toda la parrilla empatada" },
+  { at: 1.0, color: "#2f2f6b", label: "almost the whole grid tied" },
 ];
 
 const numberOf = (value) => (value === null || value === undefined || value === "" ? NaN : Number(value));
@@ -106,9 +106,9 @@ export function segmentStyle(row, { mode = "selected", colors = {} } = {}) {
 /* ---- filters --------------------------------------------------------------- */
 
 export const FILTERS = [
-  { value: "all", label: "Todo el circuito" },
-  { value: "corner", label: "Sólo curvas" },
-  { value: "straight", label: "Sólo tramos" },
+  { value: "all", label: "The whole circuit" },
+  { value: "corner", label: "Corners only" },
+  { value: "straight", label: "Sections only" },
 ];
 
 /** The segments a filter selects, in lap order. "all" is the whole canonical
@@ -220,8 +220,8 @@ export function contestedLabel(row) {
   const count = numberOf(row.indistinguishable);
   const drivers = numberOf(row.comparable ?? row.drivers);
   if (!Number.isFinite(count) || !Number.isFinite(drivers) || drivers < 2) return DASH;
-  if (count === 0) return `${row.nominal} solo`;
-  return `${count + 1} de ${drivers} indistinguibles`;
+  if (count === 0) return `${row.nominal} alone`;
+  return `${count + 1} of ${drivers} indistinguishable`;
 }
 
 /* ---- the handoff to the segment ranking ------------------------------------ */
@@ -247,37 +247,37 @@ export function rankingChoice(row) {
 export function csvRows(payload, segments) {
   const list = segments || payload?.segments || [];
   const common = {
-    modo: payload?.mode === "field" ? "parrilla completa" : "pilotos seleccionados",
-    pilotos: (payload?.summary || []).map((item) => item.driver).join(" ") || "",
-    vuelta_m: payload?.metres?.lap ?? "",
+    mode: payload?.mode === "field" ? "full field" : "selected drivers",
+    drivers: (payload?.summary || []).map((item) => item.driver).join(" ") || "",
+    lap_m: payload?.metres?.lap ?? "",
     sigmas: payload?.sigmas ?? "",
-    tendencia_quitada: payload?.trend?.applied ? "si" : "no",
-    geometria: payload?.segmentGeometry?.source === "derived"
+    trend_removed: payload?.trend?.applied ? "yes" : "no",
+    geometry: payload?.segmentGeometry?.source === "derived"
       ? "derived_geometry" : (payload?.segmentGeometry?.source || ""),
   };
   return list.map((row) => ({
     ...common,
-    tramo: row.name,
-    id_tramo: row.id,
-    tipo: row.type,
-    inicio_m: row.start,
-    fin_m: row.end,
-    longitud_m: row.length,
-    estado: (STATUS[row.status] || STATUS.unavailable).short,
-    ganador: row.status === "resolved" ? row.winner : "",
+    segment: row.name,
+    segment_id: row.id,
+    type: row.type,
+    start_m: row.start,
+    end_m: row.end,
+    length_m: row.length,
+    status: (STATUS[row.status] || STATUS.unavailable).short,
+    winner: row.status === "resolved" ? row.winner : "",
     nominal_p1: row.nominal || "",
-    tiempo_p1_s: row.seconds ?? "",
-    segundo: row.runnerUp || "",
-    tiempo_p2_s: row.runnerUpSeconds ?? "",
-    margen_s: row.margin ?? "",
-    incertidumbre_s: row.uncertainty ?? "",
-    umbral_2u_s: row.threshold ?? "",
-    suelo_alineacion_s: row.alignmentFloor ?? "",
-    indistinguibles: row.indistinguishable ?? "",
-    pilotos_validos: row.drivers ?? "",
-    fraccion_disputada: row.contested ?? "",
-    vueltas_p1: row.laps ?? "",
-    motivo: row.reason || "",
+    time_p1_s: row.seconds ?? "",
+    runner_up: row.runnerUp || "",
+    time_p2_s: row.runnerUpSeconds ?? "",
+    margin_s: row.margin ?? "",
+    uncertainty_s: row.uncertainty ?? "",
+    threshold_2u_s: row.threshold ?? "",
+    alignment_floor_s: row.alignmentFloor ?? "",
+    indistinguishable: row.indistinguishable ?? "",
+    valid_drivers: row.drivers ?? "",
+    contested_fraction: row.contested ?? "",
+    laps_p1: row.laps ?? "",
+    reason: row.reason || "",
   }));
 }
 
@@ -287,25 +287,25 @@ export function csvRows(payload, segments) {
 export function geometryNotice(payload) {
   const geometry = payload?.segmentGeometry;
   if (!geometry || geometry.source !== "derived") return null;
-  return `Geometría derivada · confianza baja. Este circuito no publica tabla de curvas, así `
-    + `que las ${geometry.corners} curvas están deducidas de la curvatura de la vuelta de `
-    + "referencia. Se llaman «curva derivada N» y no llevan número oficial: son los giros de "
-    + "esta vuelta, no las curvas del trazado, y sus límites no coinciden con los de una tabla "
-    + "oficial. Por eso el dominio por pilotos no se ofrece aquí.";
+  return "Derived geometry \u00b7 low confidence. This circuit publishes no corner table, so "
+    + `the ${geometry.corners} corners are deduced from the curvature of the reference lap. `
+    + "They are called \u201cderived corner N\u201d and carry no official number: they are the "
+    + "turns of this lap, not the corners of the layout, and their boundaries do not match an "
+    + "official table\u2019s. That is why per-driver dominance is not offered here.";
 }
 
 /** The one-line explanation of why the comparison stops at three. */
-export const WHY_THREE = "El mapa limita la comparación a 3 pilotos porque, con más, "
-  + "la mayoría de tramos queda dentro de la incertidumbre.";
+export const WHY_THREE = "The map limits the comparison to 3 drivers because, with more, "
+  + "most segments fall inside the uncertainty.";
 
 /** The short version of the method, for the card note. */
 export function methodNote(payload) {
   const trend = payload?.trend?.applied
-    ? "corregida la evolución de pista"
-    : "sin corrección de tendencia";
+    ? "track evolution corrected"
+    : "no trend correction";
   const sigmas = payload?.sigmas ?? 2;
-  return `Mediana de las vueltas limpias de cada piloto (${trend}); gana el tramo quien saque al `
-    + `segundo más de ${sigmas}× la incertidumbre de esa comparación.`;
+  return `The median of each driver’s clean laps (${trend}); a segment is won by whoever beats `
+    + `the second by more than ${sigmas}× the uncertainty of that comparison.`;
 }
 
 export { round as roundMetre };

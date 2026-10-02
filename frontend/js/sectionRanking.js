@@ -1,8 +1,8 @@
 /* ==========================================================================
-   RANKING POR TRAMO — the client half
+   SEGMENT RANKING — the client half
    --------------------------------------------------------------------------
    The server measures and the server decides what a segment IS: the catalogue
-   of sectors, corners, tramos and named sections arrives whole, with the
+   of sectors, corners, segments and named sections arrives whole, with the
    metres, the name, the provenance and the speeds worth reading in each kind.
    This module only decides how that answer is turned into a selection, a
    title, a set of bars and a CSV. It imports nothing that touches the DOM, so
@@ -21,10 +21,10 @@ export const FALLBACK_RESOLUTION_S = 0.1;
 /* The speeds a row can carry, when the server does not say which ones this
    kind of segment is read for (an older payload). */
 const DEFAULT_METRICS = [
-  { key: "entrySpeed", label: "Entrada", unit: "km/h" },
-  { key: "minSpeed", label: "Mínima", unit: "km/h" },
+  { key: "entrySpeed", label: "Entry", unit: "km/h" },
+  { key: "minSpeed", label: "Minimum", unit: "km/h" },
   { key: "maxSpeed", label: "Vmax", unit: "km/h" },
-  { key: "exitSpeed", label: "Salida", unit: "km/h" },
+  { key: "exitSpeed", label: "Exit", unit: "km/h" },
 ];
 
 const round = (value) => Math.round(Number(value));
@@ -32,15 +32,15 @@ const round = (value) => Math.round(Number(value));
    would tell in large type. Absent stays absent. */
 const numberOf = (value) => (value === null || value === undefined || value === "" ? NaN : Number(value));
 
-/** "Curva T20", "Tramo T3 → T4", "Sector 2" — always the server's own name. */
+/** "Turn T20", "Section T3 → T4", "Sector 2" — always the server's own name. */
 export function sectionTitle(section) {
-  if (!section) return "Tramo";
+  if (!section) return "Section";
   if (section.title) return section.title;
   if (section.name) return section.name;
   if (section.type === "sector") return `Sector ${section.number}`;
-  if (section.type === "corner") return `Curva T${section.corner}`;
-  if (section.type === "group") return `Sección T${section.from}–T${section.to}`;
-  return `Sección ${round(section.start)} m – ${round(section.end)} m`;
+  if (section.type === "corner") return `Turn T${section.corner}`;
+  if (section.type === "group") return `Section T${section.from}–T${section.to}`;
+  return `Section ${round(section.start)} m – ${round(section.end)} m`;
 }
 
 /** The corners a segment contains, as the telemetry range bar writes them. */
@@ -57,16 +57,16 @@ export function sectionCaption(section) {
   if (!section) return "";
   const parts = [`${round(section.start)}–${round(section.end)} m`, `${round(section.length)} m`];
   const corners = cornersLabel(section);
-  if (section.type === "range" && corners) parts.push(`contiene ${corners}`);
+  if (section.type === "range" && corners) parts.push(`contains ${corners}`);
   if (section.type === "named" && section.cornerLabel) parts.push(section.cornerLabel);
   // Carried into the chart caption, so a PNG saved on its own still says it.
-  if (section.derived) parts.push("geometría derivada");
+  if (section.derived) parts.push("derived geometry");
   // A piece between two corners is named for those corners, never for how
   // straight it is — the name has to be as stable as their numbers. The
   // measurement goes here instead, where a number belongs.
   const straightness = numberOf(section.straightness);
   if (section.type === "straight" && Number.isFinite(straightness)) {
-    parts.push(`rectitud ${straightness.toFixed(2)}`);
+    parts.push(`straightness ${straightness.toFixed(2)}`);
   }
   return parts.join(" · ");
 }
@@ -283,59 +283,59 @@ export function barLayout({ plotWidth, count, valueWidth, labelWidth, lineHeight
 export function csvRows(payload) {
   const section = payload?.section || {};
   const common = {
-    tramo: sectionTitle(section),
-    tipo_tramo: section.type || "",
-    id_tramo: section.id || "",
-    inicio_m: section.start ?? "",
-    fin_m: section.end ?? "",
-    longitud_m: section.length ?? "",
-    procedencia: section.provenance || "",
+    segment: sectionTitle(section),
+    segment_type: section.type || "",
+    segment_id: section.id || "",
+    start_m: section.start ?? "",
+    end_m: section.end ?? "",
+    length_m: section.length ?? "",
+    provenance: section.provenance || "",
     // "official" or "derived": a CSV read away from the page must still say
     // whether its corners are the circuit's or were deduced from one lap.
-    geometria: payload?.segmentGeometry?.source === "derived"
+    geometry: payload?.segmentGeometry?.source === "derived"
       ? "derived_geometry" : (payload?.segmentGeometry?.source || ""),
-    regla_vuelta: payload?.rule || "",
-    resolucion_s: payload?.resolution ?? "",
+    lap_rule: payload?.rule || "",
+    resolution_s: payload?.resolution ?? "",
   };
   const ranked = (payload?.rows || []).map((row) => ({
     ...common,
-    posicion: row.rank,
-    piloto: row.driver,
-    nombre: row.name || row.driver,
-    equipo: row.team || "",
-    vuelta: row.lap ?? "",
-    tiempo_vuelta: row.lapTime || "",
-    tiempo_tramo_s: row.seconds,
+    position: row.rank,
+    driver: row.driver,
+    name: row.name || row.driver,
+    team: row.team || "",
+    lap: row.lap ?? "",
+    lap_time: row.lapTime || "",
+    segment_time_s: row.seconds,
     delta_s: row.delta,
-    indistinguible_de_p1: row.withinResolution ? "si" : "no",
-    entrada_kmh: row.entrySpeed ?? "",
-    minima_kmh: row.minSpeed ?? "",
-    maxima_kmh: row.maxSpeed ?? "",
-    salida_kmh: row.exitSpeed ?? "",
-    ganancia_kmh: row.speedGain ?? "",
-    fuente_tiempo: row.timeSource === "timing" ? "timing oficial" : "telemetria",
-    alineacion: row.alignment,
-    motivo_exclusion: "",
+    indistinguishable_from_p1: row.withinResolution ? "yes" : "no",
+    entry_kmh: row.entrySpeed ?? "",
+    minimum_kmh: row.minSpeed ?? "",
+    maximum_kmh: row.maxSpeed ?? "",
+    exit_kmh: row.exitSpeed ?? "",
+    speed_gain_kmh: row.speedGain ?? "",
+    time_source: row.timeSource === "timing" ? "official timing" : "telemetry",
+    alignment: row.alignment,
+    exclusion_reason: "",
   }));
   const left = (payload?.excluded || []).map((item) => ({
     ...common,
-    posicion: "",
-    piloto: item.driver,
-    nombre: item.name || item.driver,
-    equipo: item.team || "",
-    vuelta: item.lap ?? "",
-    tiempo_vuelta: "",
-    tiempo_tramo_s: "",
+    position: "",
+    driver: item.driver,
+    name: item.name || item.driver,
+    team: item.team || "",
+    lap: item.lap ?? "",
+    lap_time: "",
+    segment_time_s: "",
     delta_s: "",
-    indistinguible_de_p1: "",
-    entrada_kmh: "",
-    minima_kmh: "",
-    maxima_kmh: "",
-    salida_kmh: "",
-    ganancia_kmh: "",
-    fuente_tiempo: "",
-    alineacion: "",
-    motivo_exclusion: item.reason,
+    indistinguishable_from_p1: "",
+    entry_kmh: "",
+    minimum_kmh: "",
+    maximum_kmh: "",
+    exit_kmh: "",
+    speed_gain_kmh: "",
+    time_source: "",
+    alignment: "",
+    exclusion_reason: item.reason,
   }));
   return [...ranked, ...left];
 }

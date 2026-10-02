@@ -203,8 +203,8 @@ export function availabilityForSeries(series) {
       : {
           available: false,
           reason: key === "delta"
-            ? "El delta necesita una segunda vuelta con la que comparar"
-            : "Canal no disponible para la vuelta de origen",
+            ? "The delta needs a second lap to compare against"
+            : "Channel not available on the source lap",
         }];
   }));
 }

@@ -219,7 +219,7 @@ function renderBraking(slot, analysis, trackChart) {
     const dropped = data.corners.length - corners.length;
     card.setTitle(metric.title);
     card.setMeta([
-      `${corners.length} curvas`,
+      `${corners.length} corners`,
       list.map((d) => d.driver).join(" vs "),
       metric.derived ? "derivado" : null,
     ]);
@@ -248,7 +248,7 @@ function renderBraking(slot, analysis, trackChart) {
       tooltip: (entry) => {
         const { corner, driver, row: c } = entry.payload;
         return tipHtml(`T${corner} · ${driver.driver}`, driver.color, [
-          ["Distancia de frenada", isNum(c?.brakePoint) ? `${Math.round(c.brakePoint)} m` : DASH],
+          ["Braking distance", isNum(c?.brakePoint) ? `${Math.round(c.brakePoint)} m` : DASH],
           ["Entry speed", isNum(c?.entry) ? `${Math.round(c.entry)} km/h` : DASH],
           ["Minimum speed", isNum(c?.apex) ? `${Math.round(c.apex)} km/h` : DASH],
           ["Peak deceleration", isNum(c?.peakDecel) ? `${c.peakDecel.toFixed(1)} g` : DASH],
@@ -408,7 +408,7 @@ function renderCornerTable(slot, analysis, { sync, onShowTelemetry }) {
     const rows = rowsOf(series);
     const columns = CORNER_COLUMNS.filter((column) => comparing || column.key !== "deltaSeconds");
     card.setMeta([
-      `${rows.length} curvas`,
+      `${rows.length} corners`,
       series.fullLabel || series.label || series.driver,
       comparing ? `Δ vs ${(available[0].fullLabel || available[0].label)}` : "single series",
     ].filter(Boolean));

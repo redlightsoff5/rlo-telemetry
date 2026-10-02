@@ -285,8 +285,8 @@ export function telemetryWorkspace(data, dominance, lift, sel, trackChart, { syn
   ]);
   tracesCard.setMeta([
     `referencia ${reference()?.label || data.reference}`,
-    `${data.drivers.length} vueltas`,
-    "sincronizadas por distancia",
+    `${data.drivers.length} laps`,
+    "synchronised by distance",
   ]);
   // The long form: with two laps of one driver on screen, the short label
   // names both of them.
@@ -628,16 +628,16 @@ export function telemetryWorkspace(data, dominance, lift, sel, trackChart, { syn
       const hi = rate.length ? Math.max(...rate) : 0;
       mount(mapLegend,
         legendList([
-          { color: "#46d5c8", label: `${selected?.label || "serie"} gana` },
-          { color: NEUTRAL, label: "sin cambio" },
-          { color: "#e2544a", label: `${reference()?.label || "REF"} gana` },
+          { color: "#46d5c8", label: `${selected?.label || "series"} gains` },
+          { color: NEUTRAL, label: "no change" },
+          { color: "#e2544a", label: `${reference()?.label || "REF"} gains` },
         ]),
-        numericScale("Δ local", lo, hi, "s/muestra", (value) => deltaRamp(value - 0.5, 0.5)));
+        numericScale("Local Δ", lo, hi, "s/sample", (value) => deltaRamp(value - 0.5, 0.5)));
       return;
     }
     if (ui.mapMode === "speed") {
       const values = (selected?.speed || []).filter(isNum);
-      mount(mapLegend, numericScale("Velocidad", Math.min(...values), Math.max(...values), "km/h", speedRamp));
+      mount(mapLegend, numericScale("Speed", Math.min(...values), Math.max(...values), "km/h", speedRamp));
       return;
     }
     if (ui.mapMode === "throttle") {
@@ -652,14 +652,14 @@ export function telemetryWorkspace(data, dominance, lift, sel, trackChart, { syn
     if (ui.mapMode === "brake") {
       mount(mapLegend, legendList([
         { color: "#e2544a", label: `${selected?.label || "serie"} · freno ON` },
-        { color: NEUTRAL, label: "freno OFF" },
+        { color: NEUTRAL, label: "brake OFF" },
       ]));
       return;
     }
     const zones = liftZones.filter((zone) => zone.id === selected?.id);
     mount(mapLegend, legendList([
-      { color: selected?.color, label: `${selected?.label || "serie"} · ${zones.length} eventos` },
-      { color: NEUTRAL, label: "sin lift detectado" },
+      { color: selected?.color, label: `${selected?.label || "series"} · ${zones.length} events` },
+      { color: NEUTRAL, label: "no lift detected" },
     ]));
   }
 
@@ -723,8 +723,8 @@ export function telemetryWorkspace(data, dominance, lift, sel, trackChart, { syn
     const zoomBy = (factor) => setRange(zoomRange(currentRange(), lapDistance, factor, 0.5));
     return el("div.control-group.range-control",
       el("span.micro", {}, "Zoom"),
-      button("−", "Alejar el rango visible", () => zoomBy(ZOOM_STEP)),
-      button("+", "Acercar el rango visible", () => zoomBy(1 / ZOOM_STEP)),
+      button("−", "Zoom the visible range out", () => zoomBy(ZOOM_STEP)),
+      button("+", "Zoom the visible range in", () => zoomBy(1 / ZOOM_STEP)),
       resetRangeButton,
       rankRangeButton,
       rangeLabelNode);

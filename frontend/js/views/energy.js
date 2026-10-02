@@ -48,12 +48,12 @@ const MAX_ENERGY_DRIVERS = 4;
 const LAP_RULE_ES = { fastest: "MEJOR", representative: "REPRESENTATIVA", manual: "MANUAL" };
 
 const SOURCE_ORDER = [
-  ["BRAKING_REGEN", "Frenada"],
+  ["BRAKING_REGEN", "Braking"],
   ["LIFT_COAST_REGEN", "Lift & coast"],
-  ["PARTIAL_THROTTLE_REGEN", "Gas parcial"],
+  ["PARTIAL_THROTTLE_REGEN", "Partial throttle"],
   ["SUPERCLIPPING", "Superclipping"],
-  ["OTHER_REGEN", "Otra"],
-  ["SUB_THRESHOLD", "Bajo umbral"],
+  ["OTHER_REGEN", "Other"],
+  ["SUB_THRESHOLD", "Below threshold"],
 ];
 
 const CONFIDENCE_LABEL = { HIGH: "high", MEDIUM: "medium", LOW: "low", NONE: "no confidence" };
@@ -159,7 +159,7 @@ function mountRankingLauncher(slot, trackChart) {
       // Contained on purpose: a failed ranking must leave the selected-lap
       // analysis exactly as it was.
       mount(host, plainCard("Energy ranking",
-        emptyState("No disponible", error.message)));
+        emptyState("Not available", error.message)));
       return;
     }
     // A ranking that resolves after the session changed is stale and is dropped
@@ -381,10 +381,10 @@ function socSemanticsCard(data, drivers) {
   const soc = first?.soc || {};
   const windowMj = soc.windowMj ?? data.model?.windowMj;
   const rows = [
-    ["Ventana reglamentaria ΔSoC", windowMj != null ? `${Number(windowMj).toFixed(2)} MJ` : DASH,
+    ["Regulatory ΔSoC window", windowMj != null ? `${Number(windowMj).toFixed(2)} MJ` : DASH,
      "Article C5.2.9 — the maximum difference between the highest and lowest SoC. It is not the battery capacity."],
-    ["SoC absoluto", soc.absolute
-      ? `${Number(soc.startMj).toFixed(2)} MJ al inicio`
+    ["Absolute SoC", soc.absolute
+      ? `${Number(soc.startMj).toFixed(2)} MJ at the start`
       : "not observable from public data",
      soc.absolute
        ? "The window constraints pin the level on this lap."
@@ -392,7 +392,7 @@ function socSemanticsCard(data, drivers) {
     // The convention the main chart is drawn against, stated where the rest of
     // the SoC vocabulary is defined rather than buried in a chart note.
     ["Estimated SoC · upper anchor", (!soc.absolute && soc.estimatedStartMj != null)
-      ? `parte de ${Number(soc.estimatedStartMj).toFixed(2)} MJ`
+      ? `starts from ${Number(soc.estimatedStartMj).toFixed(2)} MJ`
       : (soc.absolute ? "level pinned by the constraints" : DASH),
      soc.estimatedAnchorNote
        || "The main chart draws a level in MJ; when the window does not pin the starting point, it is anchored to the highest starting level compatible with it."],
@@ -452,7 +452,7 @@ function summaryCards(data, drivers) {
       el("div.esum-body",
         row(soc.absolute ? "SoC at start" : "SoC at start (rel.)", percentage(soc.startPct) + band),
         row("Minimum SoC", percentage(soc.minPct)),
-        row("SoC final", percentage(soc.endPct)),
+        row("Final SoC", percentage(soc.endPct)),
         el("div.esum-sep"),
         row("Desplegada", mj(d.deployment.totalMj)),
         row("Recuperada", mj(d.recovery.totalMj)),
@@ -462,9 +462,9 @@ function summaryCards(data, drivers) {
         el("div.esum-sep"),
         row("Clipping", pct(d.clipping.lapTimePct)),
         row("Superclipping", pct(d.superclipping.lapTimePct)),
-        row("Recorte reglam.", pct(d.taper.lapTimePct))),
+        row("Regulatory taper", pct(d.taper.lapTimePct))),
       el("footer.esum-foot",
-        el("span.badge.badge-est", {}, "ESTIMADO"),
+        el("span.badge.badge-est", {}, "ESTIMATED"),
         el("span.micro", {}, `confianza ${CONFIDENCE_LABEL[d.confidence.level] || "?"}`),
         soc.absolute ? null : el("span.micro", { title: soc.reason }, "· nivel relativo")));
   });
@@ -524,11 +524,11 @@ function traceCard(data, drivers, ui, rerender, trackChart) {
   const card = chartCard({
     id: "energy-trace",
     title: "Estimated ES state and MGU-K power",
-    exportTitle: "SoC y MGU-K estimados",
-    meta: [`${drivers.length} coche(s)`, "distancia sincronizada", "ESTIMADO"],
+    exportTitle: "Estimated SoC and MGU-K",
+    meta: [`${drivers.length} car(s)`, "synchronised by distance", "ESTIMATED"],
     controls: [unitToggle, legend([
-      { label: "Despliegue", color: STATE_COLORS.DEPLOY },
-      { label: "Recorte reglamentario", color: STATE_COLORS.REGULATORY_TAPER },
+      { label: "Deployment", color: STATE_COLORS.DEPLOY },
+      { label: "Regulatory taper", color: STATE_COLORS.REGULATORY_TAPER },
       { label: "Clipping", color: STATE_COLORS.CLIPPING },
       { label: "Superclipping", color: STATE_COLORS.SUPERCLIPPING },
       { label: "Frenada", color: STATE_COLORS.BRAKING_REGEN },
@@ -718,20 +718,20 @@ function waterfallCard(data, drivers, trackChart) {
   const b = d.balance;
   const specFor = (driver) => {
     const bal = driver.balance;
-    const steps = [{ label: "ES inicio", value: bal.startMj ?? 0, kind: "start", color: "#7f8794" }];
+    const steps = [{ label: "ES start", value: bal.startMj ?? 0, kind: "start", color: "#7f8794" }];
     for (const [key, label] of SOURCE_ORDER) {
       const value = bal.bySource?.[key];
       if (!isNum(value) || value < 0.005) continue;
       steps.push({ label, value, kind: "rise", color: stateColor(key) });
     }
-    steps.push({ label: "Despliegue", value: bal.deployedMj, kind: "fall", color: STATE_COLORS.DEPLOY });
-    steps.push({ label: "ES final", value: bal.endMj ?? 0, kind: "end", color: "#7f8794" });
+    steps.push({ label: "Deployment", value: bal.deployedMj, kind: "fall", color: STATE_COLORS.DEPLOY });
+    steps.push({ label: "ES end", value: bal.endMj ?? 0, kind: "end", color: "#7f8794" });
     return waterfallSpec({
       steps,
       unit: "MJ",
       format: (v) => v.toFixed(2),
       note: bal.closes
-        ? `Cierra: residual ${Math.abs(bal.residualMj ?? 0).toFixed(3)} MJ`
+        ? `It closes: residual ${Math.abs(bal.residualMj ?? 0).toFixed(3)} MJ`
         : `Does NOT close: residual ${(bal.residualMj ?? 0).toFixed(3)} MJ — low-confidence model`,
       tooltip: (p) => `<div class="tip-title">${p.label}</div>${(p.delta ?? p.to).toFixed(3)} MJ`,
     });
@@ -767,7 +767,7 @@ function breakdownCard(data, drivers, trackChart) {
   const card = chartCard({
     id: "energy-breakdown",
     title: "Recovered energy by source",
-    meta: [`${drivers.length} coche(s)`, "ESTIMADO"],
+    meta: [`${drivers.length} car(s)`, "ESTIMATED"],
     filename: "recuperacion-origen",
     context: exportContext,
     methodology: data.methodology,
@@ -837,24 +837,24 @@ function mapCard(data, drivers, ui, rerender, trackChart) {
       : `${d.driver} · energy state`,
     tooltip: ({ index }) => `<div class="tip-title">${Math.round(d.map.distance[index])} m</div>`
       + `<table class="tip-table">`
-      + `<tr><th>Velocidad</th><td>${fmt(d.map.speed[index], 0, " km/h")}</td></tr>`
+      + `<tr><th>Speed</th><td>${fmt(d.map.speed[index], 0, " km/h")}</td></tr>`
       + `<tr><th>MGU-K</th><td>${fmt(d.map.mgukKw[index], 0, " kW")}</td></tr>`
-      + `<tr><th>Estado</th><td style="color:${stateColor(d.map.state[index])}">`
+      + `<tr><th>State</th><td style="color:${stateColor(d.map.state[index])}">`
       + `${data.stateLabels[d.map.state[index]] || DASH}</td></tr></table>`,
   });
 
   const items = ui.mapMode === "clipping"
-    ? [["CLIPPING", "Clipping"], ["SUPERCLIPPING", "Superclipping"], ["REGULATORY_TAPER", "Recorte reglamentario"]]
-    : SOURCE_ORDER.slice(0, 5).concat([["DEPLOY", "Despliegue"], ["REGULATORY_TAPER", "Recorte reglam."], ["CLIPPING", "Clipping"]]);
+    ? [["CLIPPING", "Clipping"], ["SUPERCLIPPING", "Superclipping"], ["REGULATORY_TAPER", "Regulatory taper"]]
+    : SOURCE_ORDER.slice(0, 5).concat([["DEPLOY", "Deployment"], ["REGULATORY_TAPER", "Regulatory taper"], ["CLIPPING", "Clipping"]]);
 
   const card = chartCard({
     id: "energy-map",
     title: ui.mapMode === "clipping" ? "Where clipping appears" : "Circuit energy map",
     exportTitle: ui.mapMode === "clipping"
       ? `Clipping on track · ${d.driver}` : `Energy on track · ${d.driver}`,
-    meta: [d.driver, `Vuelta ${d.lap}`, "ESTIMADO"],
+    meta: [d.driver, `Lap ${d.lap}`, "ESTIMATED"],
     controls: [modeControl, legend(items.map(([key, label]) => ({ label, color: stateColor(key) })))],
-    filename: `mapa-energia-${d.driver}`,
+    filename: `energy-map-${d.driver}`,
     context: exportContext,
     methodology: data.methodology,
     note: "The regulatory taper is where article C5.2.8 lowers the ceiling with speed. "
@@ -877,7 +877,7 @@ function sectorCard(data, drivers) {
   if (!withSectors.length) return null;
   const labels = withSectors[0].sectors.map((s) => s.label);
 
-  const head = ["Piloto", ...labels.flatMap((l) => [`${l} desp.`, `${l} recup.`]), "SoC final"];
+  const head = ["Driver", ...labels.flatMap((l) => [`${l} dep.`, `${l} rec.`]), "Final SoC"];
   const rows = withSectors.map((d) => [
     el("td.driver", { style: { color: readable(d.color) } }, d.driver),
     ...d.sectors.flatMap((s) => [fmtMj(s.deployMj), fmtMj(s.recoverMj)]),
@@ -887,7 +887,7 @@ function sectorCard(data, drivers) {
   return chartCard({
     id: "energy-sectors",
     title: "Energy by sector",
-    meta: ["ESTIMADO", `${withSectors.length} coche(s)`],
+    meta: ["ESTIMATED", `${withSectors.length} car(s)`],
     filename: "energy-by-sector",
     context: exportContext,
     methodology: data.methodology,
@@ -983,7 +983,7 @@ async function loadRaceEvolution(slot, trackChart) {
     data = await api.energyRace(state.base, "", 24);
   } catch (error) {
     mount(slot, plainCard("Lap-by-lap energy evolution",
-      emptyState("No disponible", error.message)));
+      emptyState("Not available", error.message)));
     return;
   }
   const ui = { metric: "socEndPct" };
@@ -1023,7 +1023,7 @@ function evolutionCard(data, ui, rerender, trackChart) {
   const card = chartCard({
     id: "energy-evolution",
     title: `Lap-by-lap evolution · ${metric.label}`,
-    meta: [`${data.drivers.length} coche(s)`, "ESTIMADO"],
+    meta: [`${data.drivers.length} car(s)`, "ESTIMATED"],
     controls: [segmented({
       label: "Metric",
       options: Object.entries(EVOLUTION_METRICS).map(([value, m]) => ({ value, label: m.label })),
@@ -1060,7 +1060,7 @@ function evolutionTable(data) {
   return chartCard({
     id: "energy-evolution-table",
     title: "Lap by lap",
-    meta: [`${rows.length} vueltas`, "ESTIMADO"],
+    meta: [`${rows.length} laps`, "ESTIMATED"],
     filename: "energy-lap-by-lap",
     context: exportContext,
     methodology: data.methodology,
@@ -1166,7 +1166,7 @@ function rankingCard(data, drivers, ui, rerender, trackChart) {
     tooltip: (p) => `<div class="tip-title">${p.label}</div>`
       + `<table class="tip-table">`
       + `<tr><th>${metric.label}</th><td>${metric.format(p.value ?? 0)}</td></tr>`
-      + `<tr><th>Vuelta</th><td>${p.payload.lap} · ${p.payload.lapTime}</td></tr>`
+      + `<tr><th>Lap</th><td>${p.payload.lap} · ${p.payload.lapTime}</td></tr>`
       + `<tr><th>Confianza</th><td>${CONFIDENCE_LABEL[p.payload.confidence]}</td></tr></table>`,
   });
 
@@ -1175,7 +1175,7 @@ function rankingCard(data, drivers, ui, rerender, trackChart) {
     title: `Ranking · ${metric.label}`,
     exportTitle: `${metric.label} · ${data.sessionLabel || ""}`.trim(),
     meta: [`${sorted.length} drivers`, "each driver's best lap",
-      ui.metric === "taperPct" ? "OFICIAL" : "ESTIMADO"],
+      ui.metric === "taperPct" ? "OFFICIAL" : "ESTIMATED"],
     controls: [segmented({
       label: "Metric",
       options: Object.entries(RANK_METRICS).map(([value, m]) => ({ value, label: m.label })),
@@ -1234,8 +1234,8 @@ function fingerprintCard(data, drivers, trackChart) {
 }
 
 const FINGERPRINT = [
-  ["DEPLOY", "Despliegue"],
-  ["REGULATORY_TAPER", "Recorte reglam."],
+  ["DEPLOY", "Deployment"],
+  ["REGULATORY_TAPER", "Regulatory taper"],
   ["CLIPPING", "Clipping"],
   ["SUPERCLIPPING", "Superclipping"],
   ["BRAKING_REGEN", "Frenada"],

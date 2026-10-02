@@ -71,7 +71,7 @@ async function request(path, options = {}) {
   try {
     data = await response.json();
   } catch {
-    throw new ApiError("El servidor devolvió una respuesta que no se pudo leer.", response.status);
+    throw new ApiError("The server returned a response that could not be read.", response.status);
   }
   if (!response.ok) throw new ApiError(data?.error || `Error ${response.status}`, response.status);
   return data;

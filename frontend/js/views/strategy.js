@@ -123,10 +123,10 @@ function strategyCard(data, trackChart) {
   const spec = () => stintTimelineSpec({
     rows, totalLaps,
     tooltip: ({ row, stint }) => tipHtml(row.label, compoundColor(stint.compound), [
-      ["Compuesto", compoundLabel(stint.compound)],
-      ["Vueltas", `${stint.startLap} – ${stint.endLap}`],
+      ["Compound", compoundLabel(stint.compound)],
+      ["Laps", `${stint.startLap} – ${stint.endLap}`],
       ["Length", `${stint.laps} laps`],
-      ["Tanda", stint.stint == null ? DASH : stint.stint],
+      ["Stint", stint.stint == null ? DASH : stint.stint],
     ]),
   });
   card.setChart(trackChart(createChart(box, spec())), spec);
@@ -148,13 +148,13 @@ function stintsCard(data, trackChart) {
   const card = chartCard({
     id: "long-runs",
     title: "Tandas largas",
-    filename: "tandas-largas",
+    filename: "long-runs",
     methodology: data.methodology,
     context: () => exportContext(),
     csv: () => visible().flatMap((s) => pointsFor(s).map((p) => ({
       piloto: s.driver, equipo: s.team, tanda: s.stint, compuesto: s.compound,
       lap: p.lap, tyreLife: p.age, time: p.seconds,
-      modo: ui.pace === "fuel" ? "corregido por combustible" : "bruto",
+      mode: ui.pace === "fuel" ? "fuel corrected" : "raw",
     }))),
   });
 
@@ -172,7 +172,7 @@ function stintsCard(data, trackChart) {
     segmented({
       label: "Ritmo",
       options: [
-        { value: "raw", label: "Bruto", title: "Tiempos observados" },
+        { value: "raw", label: "Raw", title: "Observed times" },
         { value: "fuel", label: "Corrected", title: "A modelled estimate with the fuel effect removed" },
       ],
       value: ui.pace,
@@ -209,7 +209,7 @@ function stintsCard(data, trackChart) {
     const stints = visible();
     card.setMeta([
       `${stints.length} stints`, `min. ${data.minLaps} laps`,
-      ui.pace === "fuel" ? "corregido (modelado)" : "observado",
+      ui.pace === "fuel" ? "corrected (modelled)" : "observed",
     ]);
     card.setNote(ui.pace === "fuel"
       ? `Modelled: the fuel effect is removed assuming ${num(data.fuel.coefficient, 3)} s per lap of load (${data.fuel.source}). It is not an observed time.`
@@ -250,12 +250,12 @@ function stintsCard(data, trackChart) {
         deltaFormat: (v) => (v === 0 ? DASH : delta(v)),
         tooltip: (payload) => (payload.kind === "lap"
           ? tipHtml(payload.row.label, payload.row.color, [
-            ["Vuelta", payload.point.payload.lap],
+            ["Lap", payload.point.payload.lap],
             ["Tyre life", `${payload.point.payload.age}`],
-            ["Tiempo", lapTime(payload.point.value)],
+            ["Time", lapTime(payload.point.value)],
           ], payload.row.sublabel)
           : tipHtml(payload.row.label, payload.row.color, [
-            ["Mediana", lapTime(payload.row.median)],
+            ["Median", lapTime(payload.row.median)],
             ["Mejor", lapTime(payload.row.best)],
             ["50 % central", `${lapTime(payload.row.p25, 3)} – ${lapTime(payload.row.p75, 3)}`],
             ["Central spread", `${num(payload.row.stats.q3 - payload.row.stats.q1, 3)} s`],
@@ -289,14 +289,14 @@ function stintsCard(data, trackChart) {
       xFormat: (v) => String(Math.round(v)),
       tooltip: ({ point }) => {
         const s = point.payload.stint;
-        return tipHtml(`${s.driver} · tanda ${s.stint}`, s.color, [
-          ["Vuelta", point.payload.lap],
+        return tipHtml(`${s.driver} · stint ${s.stint}`, s.color, [
+          ["Lap", point.payload.lap],
           ["Tyre life", `${point.payload.age}`],
-          ["Tiempo", lapTime(point.value)],
-          ["Compuesto", compoundLabel(s.compound)],
+          ["Time", lapTime(point.value)],
+          ["Compound", compoundLabel(s.compound)],
           ["Degradation", s.degradation != null ? `${delta(s.degradation, 3)} s/lap` : DASH],
-          ["Muestras", s.laps],
-        ], ui.pace === "fuel" ? "Corregido por combustible (modelado)" : null);
+          ["Samples", s.laps],
+        ], ui.pace === "fuel" ? "Fuel corrected (modelled)" : null);
       },
     });
   }
@@ -320,8 +320,8 @@ function stintTable(data) {
 
   const card = chartCard({
     id: "stint-detail",
-    title: "Detalle de tandas",
-    filename: "detalle-tandas",
+    title: "Stint detail",
+    filename: "stint-detail",
     methodology: data.methodology,
     context: () => exportContext(),
     csv: () => data.stints.map((s) => ({
@@ -407,7 +407,7 @@ function degradationCard(data, trackChart) {
     segmented({
       label: "Ritmo",
       options: [
-        { value: "raw", label: "Bruto", title: "Tiempos observados" },
+        { value: "raw", label: "Raw", title: "Observed times" },
         { value: "corrected", label: "Fuel corrected", title: "A modelled estimate" },
       ],
       value: ui.mode,
@@ -436,9 +436,9 @@ function degradationCard(data, trackChart) {
     });
 
     card.setMeta([
-      `${groups.length} compuestos`,
-      `${groups.reduce((a, g) => a + g.points.length, 0)} vueltas`,
-      ...groups.map((g) => `${g.label} ${g.slope != null ? delta(g.slope, 3) : DASH} s/v (n=${g.n})`),
+      `${groups.length} compounds`,
+      `${groups.reduce((a, g) => a + g.points.length, 0)} laps`,
+      ...groups.map((g) => `${g.label} ${g.slope != null ? delta(g.slope, 3) : DASH} s/lap (n=${g.n})`),
     ]);
     card.setNote(ui.mode === "corrected"
       ? `Modelled: ${num(data.fuel.coefficient, 3)} s is subtracted for every lap still to come (${data.fuel.source}). Without this correction the car getting lighter can mask real degradation and make the slope look negative.`
@@ -453,13 +453,13 @@ function degradationCard(data, trackChart) {
       format: (v) => lapTime(v, 1),
       xFormat: (v) => String(Math.round(v)),
       tooltip: ({ stint, point }) => tipHtml(compoundLabel(point.payload.compound), stint.color, [
-        ["Piloto", point.payload.driver],
-        ["Vuelta", point.payload.lap],
+        ["Driver", point.payload.driver],
+        ["Lap", point.payload.lap],
         ["Tyre life", `${Math.round(point.x)} laps`],
-        ["Tiempo", lapTime(point.value)],
-        ["Pendiente", stint.slope != null ? `${delta(stint.slope, 3)} s/vuelta` : DASH],
-        ["Muestras", stint.n],
-      ], ui.mode === "corrected" ? "Corregido por combustible (modelado)" : null),
+        ["Time", lapTime(point.value)],
+        ["Slope", stint.slope != null ? `${delta(stint.slope, 3)} s/lap` : DASH],
+        ["Samples", stint.n],
+      ], ui.mode === "corrected" ? "Fuel corrected (modelled)" : null),
     });
   }
 }
@@ -473,7 +473,7 @@ function pitAnalysisBlock(data, trackChart) {
   const rankCard = chartCard({
     id: "pit-teams",
     title: "Pit lane transit, by team",
-    filename: "paradas-equipos",
+    filename: "pit-teams",
     methodology: data.methodology,
     context: () => exportContext(),
     csv: () => data.teams.map((t) => ({
@@ -498,7 +498,7 @@ function pitAnalysisBlock(data, trackChart) {
     ]),
   });
   rankCard.setChart(trackChart(createChart(rankBox, rankSpec())), rankSpec);
-  rankCard.setMeta([`${data.stops.length} paradas`, `${data.teams.length} equipos`]);
+  rankCard.setMeta([`${data.stops.length} stops`, `${data.teams.length} teams`]);
   rankCard.setNote(data.unavailable.stationary);
   wrap.append(rankCard.node);
 
@@ -519,7 +519,7 @@ function pitAnalysisBlock(data, trackChart) {
   const stopsCard = chartCard({
     id: "pit-stops",
     title: "Every stop",
-    filename: "paradas",
+    filename: "pit-stops",
     methodology: data.methodology,
     context: () => exportContext(),
     csv: () => data.stops.map((s) => ({
@@ -566,7 +566,7 @@ function pitAnalysisBlock(data, trackChart) {
     ]);
     const duelCard = chartCard({
       id: "pit-duels",
-      title: "Undercut y overcut",
+      title: "Undercut and overcut",
       filename: "undercut-overcut",
       methodology: {
         source: "Lap-by-lap positions and pit laps from official timing.",
@@ -652,20 +652,20 @@ function pitLossDetail(model) {
     historical: "not enough green-flag stops · circuit historical median",
     low_confidence: "insufficient green-flag stops · default value",
     default: "no usable green-flag stops · default value",
-  }[pit.status] || `${pit.samples ?? 0} paradas`;
+  }[pit.status] || `${pit.samples ?? 0} stops`;
 
   const state = (key, name) => {
     const r = pit.regimes?.[key];
     if (!r) return null;
     return el("span.pit-regime", { class: r.status === "measured" ? "is-on" : "" },
-      `${name}: ${r.status === "measured" ? `${num(r.seconds, 1)} s (${r.samples})` : "no disponible"}`);
+      `${name}: ${r.status === "measured" ? `${num(r.seconds, 1)} s (${r.samples})` : "not available"}`);
   };
 
   return el("div.pit-loss-detail",
     el("span.micro", {}, regimeLabel),
     isNum(pit.spread) ? el("span.micro", {}, `spread ${num(pit.spread, 1)} s`) : null,
     el("span.pit-regimes",
-      state("green", "Verde"), state("sc", "SC"), state("vsc", "VSC")));
+      state("green", "Green"), state("sc", "SC"), state("vsc", "VSC")));
 }
 
 /* What a plan's problems look like on screen. Errors, blockers and warnings are
@@ -685,9 +685,9 @@ function planIssues(check) {
       el("ul", {}, unique(items).map((i) => el("li", {}, i.message))))
     : null);
   const parts = [
-    block("is-error", "Reglas incumplidas", check.errors),
+    block("is-error", "Rules broken", check.errors),
     block("is-blocked", "No evidence to price it", check.blockers),
-    block("is-warn", "Con reservas", check.warnings),
+    block("is-warn", "With caveats", check.warnings),
   ].filter(Boolean);
   return parts.length ? el("div.plan-issues", parts) : null;
 }
@@ -736,12 +736,12 @@ function strategyLab(model, trackChart) {
       validation: `A plan goes through a single validation layer before it is priced: distance covered, positive non-overlapping stints, stop sequence, possible tyre life, available compounds, model support and ${model.rules?.tyreRule?.applies ? "the two-compound dry rule (this race carries it)" : "the two-compound rule (it does not apply here)"}. An invalid plan is explained; it is never quietly repaired.`,
     },
     context: () => exportContext(),
-    csv: () => cumulative().map((v, i) => ({ vuelta: i + 1, deltaAcumulado: v })),
+    csv: () => cumulative().map((v, i) => ({ lap: i + 1, cumulativeDelta: v })),
   });
 
   card.setControls([
     segmented({
-      label: "Comparar contra",
+      label: "Compare against",
       options: drivers.slice(0, 8).map((d) => ({
         value: d.driver, label: `${d.driver}${d.position ? ` P${d.position}` : ""}`,
         title: canPrice(d)
@@ -756,10 +756,10 @@ function strategyLab(model, trackChart) {
   card.setBody(
     el("div", { style: { display: "flex", flexDirection: "column", gap: "var(--s-4)" } },
       el("div",
-        el("div.micro", { style: { marginBottom: "var(--s-2)" } }, "Estrategia real"),
+        el("div.micro", { style: { marginBottom: "var(--s-2)" } }, "The real strategy"),
         realRow),
       el("div",
-        el("div.micro", { style: { marginBottom: "var(--s-2)" } }, "Tu estrategia alternativa"),
+        el("div.micro", { style: { marginBottom: "var(--s-2)" } }, "Your alternative strategy"),
         editor,
         el("div", {
           style: {
@@ -983,7 +983,7 @@ function strategyLab(model, trackChart) {
       return el("span.chip", { "aria-pressed": "true",
         title: used ? `Used set: started with ${num(s.startAge, 0)} laps of life` : "New set" },
         el("span.swatch", { style: { background: compoundColor(s.compound) } }),
-        `${compoundShort(s.compound)} · V${from}–${s.endLap}${used ? ` · usado (${num(s.startAge, 0)}v)` : ""}`);
+        `${compoundShort(s.compound)} · L${from}–${s.endLap}${used ? ` · used (${num(s.startAge, 0)}L)` : ""}`);
     }));
 
     /* The end lap is no longer clamped and the stints after it are no longer
@@ -994,7 +994,7 @@ function strategyLab(model, trackChart) {
       const min = i === 0 ? 2 : ui.plan[i - 1].endLap + 1;
       const bad = check.errors.concat(check.blockers).some((e) => e.stint === i);
       return el("div.stint-row", { class: bad ? "is-invalid" : "" },
-        el("span.idx", { style: { borderLeftColor: compoundColor(stint.compound) } }, `Tanda ${i + 1}`),
+        el("span.idx", { style: { borderLeftColor: compoundColor(stint.compound) } }, `Stint ${i + 1}`),
         el("select", {
           onchange: (e) => {
             stint.compound = e.target.value;
@@ -1068,24 +1068,24 @@ function strategyLab(model, trackChart) {
         ? el("div.micro", { style: { marginTop: "var(--s-2)" } },
           `No measurable degradation data for ${unpriceable.map(compoundShort).join(", ")} in this race: they are not offered as an option.`)
         : null,
-      el("span.badge-derived", { style: { marginTop: "var(--s-2)", display: "inline-block" } }, "modelado"));
+      el("span.badge-derived", { style: { marginTop: "var(--s-2)", display: "inline-block" } }, "modelled"));
 
     chart.update(deltaSpec());
     const priceableDrivers = drivers.filter(canPrice).length;
     card.setMeta([
-      `${laps} vueltas`,
+      `${laps} laps`,
       driver && driver.complete === false ? "the car did not finish the race" : null,
       priceableDrivers < drivers.length
-        ? `${priceableDrivers} de ${drivers.length} estrategias reales valorables`
+        ? `${priceableDrivers} of ${drivers.length} real strategies can be priced`
         : null,
-      `parada ${ui.pitLoss} ± ${num(model.pitLossSigma, 1)} s`,
-      isNum(model.stintSigma) ? `error ${num(model.stintSigma, 1)} s/tanda` : null,
+      `pit loss ${ui.pitLoss} ± ${num(model.pitLossSigma, 1)} s`,
+      isNum(model.stintSigma) ? `error ${num(model.stintSigma, 1)} s/stint` : null,
       ...compounds.map((c) => {
         const spec = model.compounds[c];
         const mark = spec.fallbackUsed ? " ~" : "";
         const reach = published[c] && published[c].maxSupportedAge;
-        return `${compoundShort(c)} ${delta(spec.slope, 3)} s/v${mark}`
-          + (isNum(reach) ? ` · hasta ${num(reach, 0)}v` : "");
+        return `${compoundShort(c)} ${delta(spec.slope, 3)} s/lap${mark}`
+          + (isNum(reach) ? ` · up to ${num(reach, 0)} laps` : "");
       }),
     ].filter(Boolean));
   }
@@ -1107,19 +1107,19 @@ function strategyLab(model, trackChart) {
     const final = values[values.length - 1];
     return linesSpec({
       series: [{
-        id: "delta", label: "Δ acumulado", highlight: true,
+        id: "delta", label: "Cumulative Δ", highlight: true,
         color: final <= 0 ? "#46c46a" : "#e2544a",
         points: values.map((y, i) => ({ x: i + 1, y })),
       }],
-      yLabel: "Δ acumulado vs estrategia real (s)",
-      xLabel: "Vuelta",
+      yLabel: "Cumulative Δ vs the real strategy (s)",
+      xLabel: "Lap",
       yFormat: (v) => `${v > 0 ? "+" : ""}${v.toFixed(0)}`,
       xFormat: (v) => String(Math.round(v)),
       zeroLine: true,
-      tooltip: ({ x }) => tipHtml(`Vuelta ${x}`, final <= 0 ? "#46c46a" : "#e2544a", [
-        ["Δ acumulado", `${values[x - 1] > 0 ? "+" : ""}${num(values[x - 1], 2)} s`],
+      tooltip: ({ x }) => tipHtml(`Lap ${x}`, final <= 0 ? "#46c46a" : "#e2544a", [
+        ["Cumulative Δ", `${values[x - 1] > 0 ? "+" : ""}${num(values[x - 1], 2)} s`],
         ["Reading", values[x - 1] < 0 ? "your plan is gaining" : "your plan is losing"],
-      ], "Modelado"),
+      ], "Modelled"),
     });
   }
 }

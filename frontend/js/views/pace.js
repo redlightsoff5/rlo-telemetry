@@ -140,10 +140,10 @@ function paceDistributionCard(data, trackChart) {
     segmented({
       label: "Orden",
       options: [
-        { value: "median", label: "Mediana" },
-        { value: "best", label: "Mejor vuelta" },
-        { value: "name", label: "Piloto" },
-        { value: "team", label: "Equipo" },
+        { value: "median", label: "Median" },
+        { value: "best", label: "Best lap" },
+        { value: "name", label: "Driver" },
+        { value: "team", label: "Team" },
       ],
       value: ui.sort,
       onChange: (v) => { ui.sort = v; refresh(); },
@@ -158,7 +158,7 @@ function paceDistributionCard(data, trackChart) {
       onChange: (v) => { ui.scope = v; refresh(); },
     }),
     segmented({
-      label: "Vueltas individuales",
+      label: "Individual laps",
       options: [
         { value: "off", label: "Ocultar" },
         { value: "on", label: "Show", title: "Every lap as a point, coloured by compound" },
@@ -275,7 +275,7 @@ function paceDistributionCard(data, trackChart) {
     const specRows = rows.map((row) => ({
       id: row.id,
       label: row.label,
-      sublabel: ui.view === "teams" ? `${row.teamMates} · ${row.n} v` : `${row.n} vueltas`,
+      sublabel: ui.view === "teams" ? `${row.teamMates} · ${row.n} l` : `${row.n} laps`,
       color: row.color,
       styleIndex: row.styleIndex,
       team: row.team,
@@ -292,8 +292,8 @@ function paceDistributionCard(data, trackChart) {
 
     card.setMeta([
       `${state.meta?.sessionLabel || state.session}`,
-      `${rows.reduce((a, r) => a + r.n, 0)} vueltas`,
-      ui.compounds.length === available.length ? "todos los compuestos" : ui.compounds.map(compoundShort).join("+"),
+      `${rows.reduce((a, r) => a + r.n, 0)} laps`,
+      ui.compounds.length === available.length ? "every compound" : ui.compounds.map(compoundShort).join("+"),
       ui.scope === "clean" ? "representative only" : "every lap",
     ]);
     card.setNote(outside
@@ -303,7 +303,7 @@ function paceDistributionCard(data, trackChart) {
         : "Sorted by median. The gap on the right is measured against the session's best median, not against the fastest lap."));
 
     mount(legendBox, spreadLegend({
-      bestLabel: "mejor vuelta",
+      bestLabel: "best lap",
       compounds: ui.laps ? available : null,
     }));
 
@@ -317,8 +317,8 @@ function paceDistributionCard(data, trackChart) {
       format: (v) => (ui.axis === "delta" ? (v === 0 ? "0" : delta(v, v % 1 === 0 ? 0 : 1)) : lapTime(v, 1)),
       deltaFormat: (v) => (v === 0 ? DASH : delta(v)),
       reference: ui.axis === "delta"
-        ? { value: 0, label: "mejor vuelta" }
-        : { value: data.sessionBest, label: "mejor vuelta" },
+        ? { value: 0, label: "best lap" }
+        : { value: data.sessionBest, label: "best lap" },
       tooltip: (payload) => (payload.kind === "lap" ? lapTooltip(payload) : rowTooltip(payload)),
     });
   }
@@ -330,30 +330,30 @@ function paceDistributionCard(data, trackChart) {
   function lapTooltip({ row, point }) {
     const lap = point.payload;
     const rows = [
-      ["Vuelta", lap.lap ?? DASH],
-      ["Tiempo", lapTime(lap.seconds)],
+      ["Lap", lap.lap ?? DASH],
+      ["Time", lapTime(lap.seconds)],
       ["Δ session best", delta(lap.seconds - data.sessionBest)],
-      ["Compuesto", lap.compound ? compoundLabel(lap.compound) : DASH],
+      ["Compound", lap.compound ? compoundLabel(lap.compound) : DASH],
       ["Tyre life", isNum(lap.tyreAge) ? `${Math.round(lap.tyreAge)} laps` : DASH],
     ];
     if (lap.personalBest != null) rows.push(["Personal best", lap.personalBest ? "Yes" : "No"]);
     const flags = [];
-    if (lap.neutral) flags.push("SC / VSC / roja");
-    if (lap.yellow) flags.push("Bandera amarilla");
-    if (lap.deleted) flags.push("Vuelta anulada");
+    if (lap.neutral) flags.push("SC / VSC / red");
+    if (lap.yellow) flags.push("Yellow flag");
+    if (lap.deleted) flags.push("Deleted lap");
     if (lap.category && lap.category !== "clean") flags.push(CATEGORY_STYLE[lap.category]?.label);
-    return tipHtml(row.label, row.color, rows, flags.filter(Boolean).join(" · ") || "Pista verde");
+    return tipHtml(row.label, row.color, rows, flags.filter(Boolean).join(" · ") || "Green track");
   }
 
   function rowTooltip({ row }) {
     const r = row.raw;
     return tipHtml(row.label, row.color, [
-      ["Mediana", lapTime(r.median)],
-      ["Δ vs mejor mediana", r.deltaMedian === 0 ? "referencia" : delta(r.deltaMedian)],
-      ["Mejor vuelta", lapTime(r.best)],
-      ["50 % central", `${lapTime(r.p25, 3)} – ${lapTime(r.p75, 3)}`],
+      ["Median", lapTime(r.median)],
+      ["Δ vs best median", r.deltaMedian === 0 ? "reference" : delta(r.deltaMedian)],
+      ["Best lap", lapTime(r.best)],
+      ["Middle 50 %", `${lapTime(r.p25, 3)} – ${lapTime(r.p75, 3)}`],
       ["Central spread", `${num(r.spread, 3)} s`],
-      ["Vueltas", r.n],
+      ["Laps", r.n],
     ], row.sublabel);
   }
 }
@@ -361,7 +361,7 @@ function paceDistributionCard(data, trackChart) {
 /** The three marks, explained once, in the same words in every spread chart. */
 export function spreadLegend({ bestLabel = "best", compounds = null, spreadLabel = "middle 50 % of the laps" } = {}) {
   return legend([
-    { color: "#f2f5f8", label: "● mediana", round: true },
+    { color: "#f2f5f8", label: "● median", round: true },
     { color: "#f2f5f8", label: `◆ ${bestLabel}` },
     { color: "#aab3c0", label: `— ${spreadLabel}`, line: true },
     ...(compounds || []).map((c) => ({ color: compoundColor(c), label: compoundLabel(c), round: true })),
@@ -423,7 +423,7 @@ function consistencyCard(data, trackChart) {
     if (!rows.length) {
       return {
         height: () => 200,
-        draw(g) { g.frame(); g.text("Sin muestras suficientes", g.width / 2, g.height / 2, { align: "center", color: g.t.text3 }); },
+        draw(g) { g.frame(); g.text("Not enough samples", g.width / 2, g.height / 2, { align: "center", color: g.t.text3 }); },
       };
     }
     return scatterSpec({
@@ -436,7 +436,7 @@ function consistencyCard(data, trackChart) {
       // flipped, to put the more consistent cars at the top.
       invertY: true,
       xLabel: "Pace deficit (s)",
-      xSubLabel: "← menor es mejor",
+      xSubLabel: "← lower is better",
       yLabel: "Pace variation (s)",
       ySubLabel: "↑ mayor consistencia",
       xFormat: (v) => delta(v, 1),
@@ -445,7 +445,7 @@ function consistencyCard(data, trackChart) {
         x: axes.peakMedian, y: axes.consistencyMedian,
         corners: {
           topLeft: "quick + consistent",
-          topRight: "consistente",
+          topRight: "consistent",
           bottomLeft: "quick + variable",
           bottomRight: "variable",
         },
@@ -453,7 +453,7 @@ function consistencyCard(data, trackChart) {
       tooltip: (point) => {
         const r = point.payload;
         return tipHtml(r.label, r.color, [
-          ["Mejor vuelta", lapTime(r.best)],
+          ["Best lap", lapTime(r.best)],
           ["Mediana", lapTime(r.median)],
           ["Pace deficit", delta(r.peak)],
           ["Pace variation", `${num(r.consistency, 3)} s`],
@@ -492,15 +492,15 @@ function progressionCard(data, trackChart) {
     context: () => exportContext(),
     csv: () => visibleSeries().flatMap((s) => s.laps.map((l) => ({
       driver: s.driver, lap: l.lap, minute: l.minute, time: l.seconds,
-      compuesto: l.compound || "", categoria: l.category,
+      compound: l.compound || "", category: l.category,
     }))),
   });
 
   const box = el("div.chart");
   card.setBody(box, legend([
-    { color: "#f2f5f8", label: "vuelta representativa", round: true },
+    { color: "#f2f5f8", label: "representative lap", round: true },
     { color: "#838b96", label: "off the pace / pit / flag", round: true },
-    { color: "#e10600", label: "mejor vuelta acumulada", line: true },
+    { color: "#e10600", label: "running best lap", line: true },
     { color: "#46d5c8", label: "track evolution", line: true, dash: true },
   ]));
 
@@ -569,7 +569,7 @@ function progressionCard(data, trackChart) {
     }
 
     card.setMeta([
-      `${series.length} pilotos`,
+      `${series.length} drivers`,
       `${series.reduce((a, s) => a + s.laps.length, 0)} vueltas`,
       evo ? `evolution ${delta(-evo.improvementSec, 2)} s` : null,
     ]);
@@ -624,17 +624,17 @@ async function loadTruePace(slot, trackChart) {
     },
     context: () => exportContext(),
     csv: () => data.drivers.map((d) => ({
-      piloto: d.driver, equipo: d.team, ritmoCorregido: d.truePace,
-      medianaBruta: d.rawMedian, diferencia: d.gap, vueltas: d.laps,
+      driver: d.driver, team: d.team, correctedPace: d.truePace,
+      rawMedian: d.rawMedian, gap: d.gap, laps: d.laps,
     })),
   });
 
   const box = el("div.chart");
   card.setBody(box);
   card.setMeta([
-    `${data.drivers.length} pilotos`,
+    `${data.drivers.length} drivers`,
     `${num(data.fuelPerLap, 3)} s/lap of fuel`,
-    `${data.totalLaps} vueltas`,
+    `${data.totalLaps} laps`,
   ]);
   card.setNote("A modelled estimate: it is not a time anyone set. It is for comparing cars, not for reading a lap time.");
 
@@ -645,12 +645,12 @@ async function loadTruePace(slot, trackChart) {
     })),
     axisLabel: "Fuel-corrected pace",
     format: (v) => lapTime(v, 3),
-    deltaFormat: (v) => (v === 0 ? "referencia" : delta(v)),
+    deltaFormat: (v) => (v === 0 ? "reference" : delta(v)),
     tooltip: (row) => tipHtml(row.label, row.color, [
-      ["Ritmo corregido", lapTime(row.payload.truePace)],
-      ["Mediana bruta", lapTime(row.payload.rawMedian)],
-      ["Diferencia al mejor", delta(row.payload.gap)],
-      ["Vueltas usadas", row.payload.laps],
+      ["Corrected pace", lapTime(row.payload.truePace)],
+      ["Raw median", lapTime(row.payload.rawMedian)],
+      ["Gap to the best", delta(row.payload.gap)],
+      ["Laps used", row.payload.laps],
     ], "Modelled metric"),
   });
   const chart = trackChart(createChart(box, truePaceSpec()));
@@ -695,13 +695,13 @@ function longRunCard(data, trackChart) {
   const card = chartCard({
     id: "long-runs",
     title: "Long runs — pace and degradation",
-    filename: "tandas-largas",
+    filename: "long-runs",
     methodology: data.methodology,
     context: () => exportContext(),
     csv: () => visible().flatMap((s) => pointsFor(s).map((p) => ({
-      piloto: s.driver, equipo: s.team, tanda: s.stint, compuesto: s.compound,
+      driver: s.driver, team: s.team, stint: s.stint, compound: s.compound,
       lap: p.lap, tyreLife: p.age, time: p.seconds,
-      modo: ui.pace === "fuel" ? "corregido por combustible" : "bruto",
+      mode: ui.pace === "fuel" ? "fuel corrected" : "raw",
     }))),
   });
 
@@ -712,10 +712,10 @@ function longRunCard(data, trackChart) {
 
   card.setControls([
     segmented({
-      label: "Modo",
+      label: "Mode",
       options: [
-        { value: "trace", label: "Trazado de tanda" },
-        { value: "summary", label: "Resumen" },
+        { value: "trace", label: "Stint trace" },
+        { value: "summary", label: "Summary" },
       ],
       value: ui.mode,
       onChange: (v) => { ui.mode = v; chart.update(spec()); },
@@ -723,7 +723,7 @@ function longRunCard(data, trackChart) {
     segmented({
       label: "Ritmo",
       options: [
-        { value: "raw", label: "Bruto", title: "Tiempos observados" },
+        { value: "raw", label: "Raw", title: "Observed times" },
         { value: "fuel", label: "Fuel corrected", title: "A modelled estimate" },
       ],
       value: ui.pace,
@@ -900,7 +900,7 @@ function longRunTable(data) {
 
   return tableCard({
     id: "long-run-detail",
-    title: "Detalle de tandas",
+    title: "Stint detail",
     filename: "detalle-tandas",
     methodology: data.methodology,
     context: () => exportContext(),

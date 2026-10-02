@@ -254,7 +254,7 @@ async function loadSectionRanking(slot, trackChart) {
 
   async function load({ scroll = false } = {}) {
     const mine = ++token;
-    if (ui.payload) card.setMeta([...(card.meta || []).filter((m) => m !== "cargando…"), "cargando…"]);
+    if (ui.payload) card.setMeta([...(card.meta || []).filter((m) => m !== "loading…"), "loading…"]);
     let payload;
     try {
       payload = await api.sectionRanking(state.base, sectionQuery(ui.choice) || {}, ui.rule);
@@ -264,7 +264,7 @@ async function loadSectionRanking(slot, trackChart) {
       // keeps the controls, so the reader can pick another one.
       if (ui.payload) {
         mount(status, emptyState("That segment cannot be measured", error.message));
-        card.setMeta((card.meta || []).filter((m) => m !== "cargando…"));
+        card.setMeta((card.meta || []).filter((m) => m !== "loading…"));
       } else {
         card.setBody(emptyState("Segment ranking not available", error.message));
       }
@@ -471,7 +471,7 @@ async function loadDominance(slot, trackChart, mode, openRanking, seed = []) {
 
   async function load() {
     const mine = ++token;
-    if (ui.payload) card.setMeta([...(card.meta || []).filter((m) => m !== "cargando…"), "cargando…"]);
+    if (ui.payload) card.setMeta([...(card.meta || []).filter((m) => m !== "loading…"), "loading…"]);
     let payload;
     try {
       payload = await api.segmentDominance(state.base, field ? [] : ui.drivers);
@@ -479,9 +479,9 @@ async function loadDominance(slot, trackChart, mode, openRanking, seed = []) {
       if (mine !== token) return;
       if (ui.payload) {
         mount(status, emptyState("Could not be computed", error.message));
-        card.setMeta((card.meta || []).filter((m) => m !== "cargando…"));
+        card.setMeta((card.meta || []).filter((m) => m !== "loading…"));
       } else {
-        card.setBody(emptyState(field ? "Parrilla completa no disponible"
+        card.setBody(emptyState(field ? "Full field not available"
           : "Circuit dominance not available", error.message));
       }
       return;
@@ -512,7 +512,7 @@ async function loadDominance(slot, trackChart, mode, openRanking, seed = []) {
       }),
     ]);
     card.setMeta([
-      field ? `${data.counts.drivers} pilotos` : ui.drivers.join(" vs "),
+      field ? `${data.counts.drivers} drivers` : ui.drivers.join(" vs "),
       `${sums.resolved} of ${sums.segments} segments with a winner`,
       `${Math.round(sums.wonMetres)} m de ${Math.round(sums.metres)} adjudicados`,
       data.trend.applied ? "track evolution corrected" : null,
@@ -563,12 +563,12 @@ async function loadDominance(slot, trackChart, mode, openRanking, seed = []) {
         const line = tableRow(row);
         return tipHtml(row.name, row.status === "resolved"
           ? (colors[row.winner] || null) : null, [
-          ["Estado", line.statusLabel],
+          ["Status", line.statusLabel],
           ["Quickest (nominal)", `${line.nominal || DASH} ${line.nominalSeconds} s`],
-          ["Segundo", row.runnerUp ? `${row.runnerUp} ${line.margin} s` : DASH],
-          ["Incertidumbre (1σ)", `${line.uncertainty} s`],
-          field ? ["Indistinguibles de P1", contestedLabel(row)] : null,
-          ["Longitud", `${Math.round(row.length)} m`],
+          ["Runner-up", row.runnerUp ? `${row.runnerUp} ${line.margin} s` : DASH],
+          ["Uncertainty (1σ)", `${line.uncertainty} s`],
+          field ? ["Indistinguishable from P1", contestedLabel(row)] : null,
+          ["Length", `${Math.round(row.length)} m`],
         ].filter(Boolean), row.reason || "Click to see the full ranking for this segment");
       },
     });
@@ -648,7 +648,7 @@ function segmentTable(rows, onOpen) {
       { label: "Quickest", title: "The lowest number, which is not the same as a winner" },
       { label: "Margen (s)" },
       { label: "Uncert. (s)", title: "1σ of this comparison on this segment" },
-      { label: "Estado" },
+      { label: "Status" },
     ],
     rows: rows.map((row) => {
       const line = tableRow(row);
@@ -850,9 +850,9 @@ function sectorDistributionCard(data, trackChart) {
       onChange: (v) => { ui.sector = v; chart.update(spec()); },
     }),
     segmented({
-      label: "Sectores individuales",
+      label: "Individual sectors",
       options: [
-        { value: "off", label: "Ocultar" },
+        { value: "off", label: "Hide" },
         { value: "on", label: "Show", title: "Every timed sector as a point" },
       ],
       value: "off",
@@ -897,7 +897,7 @@ function sectorDistributionCard(data, trackChart) {
       return { height: () => 180, draw(g) { g.frame(); g.text("No data for this sector", g.width / 2, g.height / 2, { align: "center", color: g.t.text3 }); } };
     }
     return spreadSpec({
-      rows: rows.map((r) => ({ ...r, sublabel: `${r.n} vueltas`, value: num(r.median, 3) })),
+      rows: rows.map((r) => ({ ...r, sublabel: `${r.n} laps`, value: num(r.median, 3) })),
       showPoints: ui.laps,
       valueLabel: `Sector ${ui.sector} time (s)`,
       format: (v) => num(v, 2),
@@ -1108,7 +1108,7 @@ function speedConsistencyCard(data, trackChart) {
     segmented({
       label: "Lecturas individuales",
       options: [
-        { value: "off", label: "Ocultar" },
+        { value: "off", label: "Hide" },
         { value: "on", label: "Show", title: "Every reading in the session as a point" },
       ],
       value: "off",
@@ -1266,7 +1266,7 @@ function speedRankingCard(data, trackChart) {
     const ch = data.channels[ui.channel];
     card.setMeta([ch?.label, ui.stat === "max" ? "maximum reading" : "median reading", `${list.length} drivers`]);
     if (!list.length) {
-      return { height: () => 160, draw(g) { g.frame(); g.text("Sin lecturas", g.width / 2, g.height / 2, { align: "center", color: g.t.text3 }); } };
+      return { height: () => 160, draw(g) { g.frame(); g.text("No readings", g.width / 2, g.height / 2, { align: "center", color: g.t.text3 }); } };
     }
     return rankingSpec({
       rows: list,
@@ -1323,7 +1323,7 @@ async function loadThrottle(slot, trackChart) {
   card.setChart(chart, spec);
   card.setControls([
     segmented({
-      label: "Vuelta usada",
+      label: "Lap used",
       options: [
         { value: "fastest", label: "Clean fastest lap" },
         { value: "median", label: "Median lap" },
@@ -1331,12 +1331,12 @@ async function loadThrottle(slot, trackChart) {
       value: mode,
       onChange: async (v) => {
         mode = v;
-        card.setMeta(["actualizando…"]);
+        card.setMeta(["updating…"]);
         try {
           data = await api.throttle(state.base, mode);
           chart.update(spec());
         } catch (error) {
-          card.setBody(emptyState("No disponible", error.message));
+          card.setBody(emptyState("Not available", error.message));
         }
       },
     }),
@@ -1346,7 +1346,7 @@ async function loadThrottle(slot, trackChart) {
   function spec() {
     card.setMeta([
       mode === "fastest" ? "each driver's clean fastest lap" : "the lap closest to their median",
-      `${data.rows.length} pilotos`,
+      `${data.rows.length} drivers`,
       "umbral ≥ 99 %",
     ]);
     card.setNote("Weighted by the real time between telemetry samples, not by the number of samples.");
@@ -1479,11 +1479,11 @@ function speedProfileCard(data, trackChart) {
         const r = point.payload;
         return tipHtml(r.team, r.color, [
           ["Average speed", isNum(r.avgLapSpeed) ? `${num(r.avgLapSpeed, 1)} km/h` : DASH],
-          ["Speed Trap mediana", `${num(r.speedTrapMedian, 1)} km/h`],
+          ["Median speed trap", `${num(r.speedTrapMedian, 1)} km/h`],
           ["Max speed trap", `${num(r.speedTrapMax, 1)} km/h`],
           ["Median lap", lapTime(r.lapSeconds)],
-          ["n", `${r.n} vueltas`],
-        ], `Indicador comparativo · ${r.drivers.join(" / ")}`);
+          ["n", `${r.n} laps`],
+        ], `A comparative indicator · ${r.drivers.join(" / ")}`);
       },
     });
   }

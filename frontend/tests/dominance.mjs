@@ -32,29 +32,29 @@ const {
 /* A lap of 1000 m in five pieces: two won, one tied, one won by the other
    driver, one too short to measure. They add up to the lap on purpose. */
 const SEGMENTS = [
-  { id: "straight:meta-1", type: "straight", name: "Tramo meta → T1", label: "meta → T1",
+  { id: "straight:meta-1", type: "straight", name: "Section finish → T1", label: "finish → T1",
     start: 0, end: 300, length: 300, status: "resolved", winner: "VER", nominal: "VER",
     seconds: 7.412, runnerUp: "NOR", runnerUpSeconds: 7.56, margin: 0.148,
     uncertainty: 0.031, threshold: 0.062, alignmentFloor: 0.004,
     indistinguishable: 0, drivers: 2, contested: 0.0, laps: 6 },
-  { id: "corner:1", type: "corner", name: "Curva T1", label: "T1",
+  { id: "corner:1", type: "corner", name: "Turn T1", label: "T1",
     start: 300, end: 500, length: 200, status: "tie", winner: null, nominal: "NOR",
     seconds: 3.114, runnerUp: "VER", runnerUpSeconds: 3.121, margin: 0.007,
     uncertainty: 0.02, threshold: 0.04, alignmentFloor: 0.003,
     indistinguishable: 1, drivers: 2, contested: 0.5, laps: 6 },
-  { id: "corner:2", type: "corner", name: "Curva T2", label: "T2",
+  { id: "corner:2", type: "corner", name: "Turn T2", label: "T2",
     start: 500, end: 700, length: 200, status: "resolved", winner: "NOR", nominal: "NOR",
     seconds: 4.2, runnerUp: "VER", runnerUpSeconds: 4.35, margin: 0.15,
     uncertainty: 0.03, threshold: 0.06, alignmentFloor: 0.002,
     indistinguishable: 0, drivers: 2, contested: 0.0, laps: 6 },
-  { id: "straight:2-3", type: "straight", name: "Tramo T2 → T3", label: "T2 → T3",
+  { id: "straight:2-3", type: "straight", name: "Section T2 → T3", label: "T2 → T3",
     start: 700, end: 980, length: 280, status: "resolved", winner: "VER", nominal: "VER",
     seconds: 6.0, runnerUp: "NOR", runnerUpSeconds: 6.2, margin: 0.2,
     uncertainty: 0.02, threshold: 0.04, alignmentFloor: 0.002,
     indistinguishable: 0, drivers: 2, contested: 0.0, laps: 6 },
-  { id: "corner:3", type: "corner", name: "Curva T3", label: "T3",
+  { id: "corner:3", type: "corner", name: "Turn T3", label: "T3",
     start: 980, end: 1000, length: 20, status: "unavailable", winner: null, nominal: null,
-    reason: "Mide 20 m: por debajo del mínimo de 40 m que se puede medir" },
+    reason: "It is 20 m long: below the 40 m minimum that can be measured" },
 ];
 const PAYLOAD = {
   mode: "selected", sigmas: 2, segments: SEGMENTS,
@@ -64,7 +64,7 @@ const PAYLOAD = {
   ],
   counts: { segments: 5, resolved: 3, tie: 1, unavailable: 1, drivers: 2, withoutSegments: 0 },
   metres: { lap: 1000, won: 780, tie: 200, unavailable: 20, resolvedShare: 78 },
-  trend: { applied: true, ratio: 0.72, term: "número de vuelta" },
+  trend: { applied: true, ratio: 0.72, term: "lap number" },
 };
 
 /* ---- 1. a colour is a claim, and is only made where one was earned ------- */
@@ -157,10 +157,10 @@ assert.equal(tied.statusLabel, STATUS.tie.label);
 const gone = tableRow(SEGMENTS[4]);
 assert.equal(gone.winner, null);
 assert.equal(gone.margin, "—", "nothing to compare, so no margin is printed");
-assert.match(gone.reason, /por debajo del mínimo/);
+assert.match(gone.reason, /below the 40 m minimum/);
 
-assert.equal(contestedLabel(SEGMENTS[0]), "VER solo");
-assert.equal(contestedLabel(SEGMENTS[1]), "2 de 2 indistinguibles");
+assert.equal(contestedLabel(SEGMENTS[0]), "VER alone");
+assert.equal(contestedLabel(SEGMENTS[1]), "2 of 2 indistinguishable");
 assert.equal(contestedLabel(SEGMENTS[4]), "—");
 /* Nobody left to compare against is not "everybody tied". */
 assert.equal(contestedLabel({ ...SEGMENTS[1], comparable: 1 }), "—");
@@ -185,23 +185,23 @@ for (const row of SEGMENTS) {
 /* ---- 7. the file out says what the screen says --------------------------- */
 const csv = csvRows(PAYLOAD, all);
 assert.equal(csv.length, 5, "every segment, including the ones nobody won");
-assert.equal(csv[0].ganador, "VER");
-assert.equal(csv[1].ganador, "", "a tie has no winner in the file either");
+assert.equal(csv[0].winner, "VER");
+assert.equal(csv[1].winner, "", "a tie has no winner in the file either");
 assert.equal(csv[1].nominal_p1, "NOR", "and still carries the nominal fastest");
-assert.equal(csv[1].estado, STATUS.tie.short);
-assert.equal(csv[4].estado, STATUS.unavailable.short);
-assert.equal(csv[0].incertidumbre_s, 0.031);
-assert.equal(csv[0].fraccion_disputada, 0);
-assert.equal(csv[0].tendencia_quitada, "si");
+assert.equal(csv[1].status, STATUS.tie.short);
+assert.equal(csv[4].status, STATUS.unavailable.short);
+assert.equal(csv[0].uncertainty_s, 0.031);
+assert.equal(csv[0].contested_fraction, 0);
+assert.equal(csv[0].trend_removed, "yes");
 const keys = Object.keys(csv[0]);
 assert.ok(csv.every((row) => Object.keys(row).join() === keys.join()), "one header for every row");
 const filtered = csvRows(PAYLOAD, filterSegments(SEGMENTS, "straight"));
 assert.equal(filtered.length, 2, "the file is what the filter shows");
 
-assert.match(methodNote(PAYLOAD), /Mediana de las vueltas limpias/);
-assert.match(methodNote(PAYLOAD), /corregida la evolución de pista/);
-assert.match(methodNote({ ...PAYLOAD, trend: { applied: false } }), /sin corrección/);
-assert.match(WHY_THREE, /3 pilotos/);
+assert.match(methodNote(PAYLOAD), /median of each driver’s clean laps/);
+assert.match(methodNote(PAYLOAD), /track evolution corrected/);
+assert.match(methodNote({ ...PAYLOAD, trend: { applied: false } }), /no trend correction/);
+assert.match(WHY_THREE, /3 drivers/);
 
 /* ---- 7b. a derived partition says so, every time ------------------------- */
 /* A circuit FastF1 has no corner table for still gets a map, read off the
@@ -212,21 +212,21 @@ assert.equal(geometryNotice({ segmentGeometry: { source: "official", corners: 14
 assert.equal(geometryNotice({}), null);
 assert.equal(geometryNotice(null), null);
 const derivedNote = geometryNotice({ segmentGeometry: { source: "derived", corners: 12 } });
-assert.match(derivedNote, /12 curvas/, "it says how many were found");
-assert.match(derivedNote, /deducidas/, "and that they were deduced");
-assert.match(derivedNote, /no llevan número oficial/,
+assert.match(derivedNote, /12 corners/, "it says how many were found");
+assert.match(derivedNote, /deduced/, "and that they were deduced");
+assert.match(derivedNote, /no official number/,
   "and that they are not the circuit's numbered corners");
-assert.match(derivedNote, /confianza baja/, "it states the confidence, not just the source");
-assert.match(derivedNote, /dominio por pilotos no se ofrece/,
+assert.match(derivedNote, /low confidence/, "it states the confidence, not just the source");
+assert.match(derivedNote, /per-driver dominance is not offered/,
   "and says why the driver map is missing, instead of leaving it to be discovered");
 
 /* The CSV carries the provenance: a file read away from the page must still say
    whether its corners are the circuit's or were deduced from one lap. */
 const derivedCsv = csvRows({ ...PAYLOAD, segmentGeometry: { source: "derived", corners: 12 } }, all);
-assert.ok(derivedCsv.every((row) => row.geometria === "derived_geometry"),
+assert.ok(derivedCsv.every((row) => row.geometry === "derived_geometry"),
   "every row of a derived export says derived_geometry");
 const officialCsv = csvRows({ ...PAYLOAD, segmentGeometry: { source: "official", corners: 14 } }, all);
-assert.ok(officialCsv.every((row) => row.geometria === "official"));
+assert.ok(officialCsv.every((row) => row.geometry === "official"));
 
 /* And so does the exported image: the provenance rides in the chart caption. */
 

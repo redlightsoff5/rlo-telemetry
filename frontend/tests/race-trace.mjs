@@ -105,18 +105,18 @@ for (const guard of [/isNum\(row\.position\)/, /isNum\(row\.lapSeconds\)/,
 }
 assert.match(chipsBlock, /isNum\(row\.lapsDown\) && row\.lapsDown > 0/,
   "being a lap down is stated explicitly, not left to be read off the seconds");
-assert.match(chipsBlock, /abajo/, "and it is said in words beside the time gap");
-assert.match(chipsBlock, /ABANDONO/, "a retirement is stated on the lap it happened");
+assert.match(chipsBlock, /\} down`/, "and it is said in words beside the time gap");
+assert.match(chipsBlock, /RETIRED/, "a retirement is stated on the lap it happened");
 assert.doesNotMatch(chipsBlock, /\|\| 0\b|\?\? 0\b/, "no missing value becomes a zero");
 
 /* ---- exports ------------------------------------------------------------- */
 const csvBlock = src.split("csv: () =>")[1].split("});")[0];
-for (const field of ["serie_id", "temporada", "evento", "piloto", "vuelta", "posicion",
-  "tiempo_acumulado_s", "gap_lider_s", "stint", "compuesto",
-  "vida_neumatico_vueltas", "estado_pista"]) {
+for (const field of ["series_id", "season", "event", "driver", "lap", "position",
+  "elapsed_s", "gap_leader_s", "stint", "compound",
+  "tyre_life_laps", "track_status"]) {
   assert.ok(csvBlock.includes(field), `the export carries ${field}`);
 }
-assert.ok(csvBlock.includes("vueltas_de_retraso"), "including how many laps down");
+assert.ok(csvBlock.includes("laps_down"), "including how many laps down");
 
 /* ---- one session, and no reload to change a filter ----------------------- */
 const apiSrc = await read("../js/api.js");

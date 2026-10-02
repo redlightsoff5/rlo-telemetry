@@ -113,7 +113,7 @@ export function adaptSameSessionAnalysis({ braking, liftCoast, selections }, {
       liftCoast: liftEntry?.liftCoast || null,
       braking: brakingEntry
         ? { available: true, reason: null, corners: brakingEntry.corners || [] }
-        : { available: false, corners: [], reason: "Sin análisis de frenada para esta vuelta" },
+        : { available: false, corners: [], reason: "No braking analysis for this lap" },
       // The legacy endpoints do not report per-channel availability, so it is
       // left absent rather than asserted.
       availability: null,
@@ -161,19 +161,19 @@ export function drivingShares(series, basis = "time") {
 }
 
 function reasonFor(metric, item) {
-  if (metric === "braking") return item.braking?.reason || "No disponible";
+  if (metric === "braking") return item.braking?.reason || "Not available";
   if (metric === "drivingState") return NO_THROTTLE_REASON;
   if (metric === "cornerTable") return NO_CORNER_WINDOWS;
-  return "Esta vuelta no admite la estimación de lift & coast";
+  return "This lap does not support the lift & coast estimate";
 }
 
 /* Either the circuit published no corner geometry, or this lap's trace does not
    cover the windows it defines. */
-const NO_CORNER_WINDOWS = "No hay ventanas de curva medibles en esta vuelta";
+const NO_CORNER_WINDOWS = "There are no measurable corner windows on this lap";
 
 /* The one thing that stops a lap being classified: without a usable throttle
    channel there is no way to tell full throttle from a coast. */
-const NO_THROTTLE_REASON = "El canal de acelerador no es utilizable en esta vuelta";
+const NO_THROTTLE_REASON = "The throttle channel is not usable on this lap";
 
 /** Series that can answer a given metric, with the rest explained. */
 export function availabilityFor(model, metric) {

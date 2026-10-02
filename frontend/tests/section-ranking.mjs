@@ -1,4 +1,4 @@
-/* Ranking por tramo — the client half, and the rules the chart lives by.
+/* Segment ranking — the client half, and the rules the chart lives by.
  *
  * Segment times, and WHICH segments exist, are pinned on the Python side. What
  * is pinned here is everything the browser decides: how a segment is named,
@@ -31,43 +31,43 @@ const {
 
 /* ---- 1. names are the server's, and are earned --------------------------- */
 assert.equal(sectionTitle({ type: "sector", number: 2, title: "Sector 2" }), "Sector 2");
-assert.equal(sectionTitle({ type: "corner", corner: "20", title: "Curva T20" }), "Curva T20");
-assert.equal(sectionTitle({ type: "straight", title: "Tramo T3 → T4" }), "Tramo T3 → T4");
-assert.equal(sectionTitle({ type: "group", from: "20", to: "21" }), "Sección T20–T21");
-assert.equal(sectionTitle({ type: "range", start: 4120.4, end: 4635.2 }), "Sección 4120 m – 4635 m");
-assert.equal(sectionTitle({ type: "corner", corner: "7" }), "Curva T7", "a corner is a corner");
+assert.equal(sectionTitle({ type: "corner", corner: "20", title: "Turn T20" }), "Turn T20");
+assert.equal(sectionTitle({ type: "straight", title: "Section T3 → T4" }), "Section T3 → T4");
+assert.equal(sectionTitle({ type: "group", from: "20", to: "21" }), "Section T20–T21");
+assert.equal(sectionTitle({ type: "range", start: 4120.4, end: 4635.2 }), "Section 4120 m – 4635 m");
+assert.equal(sectionTitle({ type: "corner", corner: "7" }), "Turn T7", "a corner is a corner");
 assert.equal(cornersLabel({ cornersInside: ["20", "21"] }), "T20–T21");
 assert.equal(cornersLabel({ cornersInside: [] }), null, "no corners, no label — never a guess");
 
 const range = { type: "range", start: 3200, end: 3650, length: 450, cornersInside: ["20", "21"] };
-assert.match(sectionCaption(range), /contiene T20–T21/,
+assert.match(sectionCaption(range), /contains T20–T21/,
   "a range is CAPTIONED by the corners it contains");
 assert.doesNotMatch(sectionTitle(range), /T20/, "and never NAMED after them");
 const group = {
-  type: "group", from: "20", to: "21", title: "Sección T20–T21",
+  type: "group", from: "20", to: "21", title: "Section T20–T21",
   start: 3100, end: 3700, length: 600, cornersInside: ["20", "21"],
 };
-assert.doesNotMatch(sectionCaption(group), /contiene/, "a combination already is its corners");
+assert.doesNotMatch(sectionCaption(group), /contains/, "a combination already is its corners");
 
 /* How straight a piece runs is a NUMBER beside the name, never a word inside
    it: one lap reads Monza's main straight anywhere from 0.82 to 1.00, so a
    noun chosen from it would change with whoever set the quickest lap. */
 const straight = {
-  type: "straight", title: "Tramo T3 → T4", start: 1100, end: 1800, length: 700,
+  type: "straight", title: "Section T3 → T4", start: 1100, end: 1800, length: 700,
   straightness: 0.993,
 };
-assert.match(sectionCaption(straight), /rectitud 0\.99/, "the measurement is published");
-assert.doesNotMatch(sectionTitle(straight), /[Rr]ecta/, "and stays out of the name");
-assert.doesNotMatch(sectionCaption({ ...straight, straightness: null }), /rectitud/,
+assert.match(sectionCaption(straight), /straightness 0\.99/, "the measurement is published");
+assert.doesNotMatch(sectionTitle(straight), /\bStraight\b/, "and stays out of the name");
+assert.doesNotMatch(sectionCaption({ ...straight, straightness: null }), /straightness/,
   "no position data, no number — and the name is unchanged either way");
-assert.equal(sectionTitle({ ...straight, straightness: null }), "Tramo T3 → T4");
+assert.equal(sectionTitle({ ...straight, straightness: null }), "Section T3 → T4");
 
 /* A derived corner says so in the caption the chart draws, so a PNG saved on
    its own still carries its provenance. */
-assert.match(sectionCaption({ type: "corner", title: "Curva derivada 4", start: 900, end: 1100,
-  length: 200, derived: true }), /geometría derivada/);
-assert.doesNotMatch(sectionCaption({ type: "corner", title: "Curva T4", start: 900, end: 1100,
-  length: 200 }), /derivada/, "and an official one does not");
+assert.match(sectionCaption({ type: "corner", title: "Derived corner 4", start: 900, end: 1100,
+  length: 200, derived: true }), /derived geometry/);
+assert.doesNotMatch(sectionCaption({ type: "corner", title: "Turn T4", start: 900, end: 1100,
+  length: 200 }), /derived/, "and an official one does not");
 
 /* ---- 2. the red on the map is the segment, read the same way ------------- */
 const section = { start: 1000, end: 1600 };
@@ -96,18 +96,18 @@ const catalogue = {
   lapDistance: 4000,
   types: [
     { type: "sector", label: "Sectores", count: 3 },
-    { type: "corner", label: "Curvas", count: 3 },
-    { type: "straight", label: "Tramos", count: 2 },
+    { type: "corner", label: "Corners", count: 3 },
+    { type: "straight", label: "Sections", count: 2 },
     { type: "group", label: "Combinaciones", count: null },
   ],
   segments: [
     { id: "sector:1", type: "sector", name: "Sector 1", label: "Sector 1", length: 1400, rankable: true },
-    { id: "corner:1", type: "corner", name: "Curva T1", label: "T1", length: 400, rankable: true },
-    { id: "corner:7", type: "corner", name: "Curva T7", label: "T7", length: 400, rankable: true },
-    { id: "corner:20", type: "corner", name: "Curva T20", label: "T20", length: 300, rankable: true },
-    { id: "straight:1-7", type: "straight", name: "Tramo T1 → T7", label: "T1 → T7", length: 700, rankable: true },
-    { id: "straight:7-20", type: "straight", name: "Tramo T7 → T20", label: "T7 → T20", length: 20, rankable: false },
-    { id: "straight:20-meta", type: "straight", name: "Tramo T20 → meta", label: "T20 → meta", length: 300, rankable: true },
+    { id: "corner:1", type: "corner", name: "Turn T1", label: "T1", length: 400, rankable: true },
+    { id: "corner:7", type: "corner", name: "Turn T7", label: "T7", length: 400, rankable: true },
+    { id: "corner:20", type: "corner", name: "Turn T20", label: "T20", length: 300, rankable: true },
+    { id: "straight:1-7", type: "straight", name: "Section T1 → T7", label: "T1 → T7", length: 700, rankable: true },
+    { id: "straight:7-20", type: "straight", name: "Section T7 → T20", label: "T7 → T20", length: 20, rankable: false },
+    { id: "straight:20-sf", type: "straight", name: "Section T20 → finish", label: "T20 → finish", length: 300, rankable: true },
   ],
   corners: [{ label: "1" }, { label: "7" }, { label: "20" }],
   default: "sector:1",
@@ -117,7 +117,7 @@ assert.deepEqual(segmentTypes(catalogue).map((t) => t.value),
 assert.deepEqual(segmentsOfType(catalogue, "corner").map((o) => o.value),
   ["corner:1", "corner:7", "corner:20"]);
 assert.deepEqual(segmentsOfType(catalogue, "straight").map((o) => o.label),
-  ["T1 → T7", "T20 → meta"], "a piece too short to measure is not offered");
+  ["T1 → T7", "T20 → finish"], "a piece too short to measure is not offered");
 assert.equal(segmentsOfType(catalogue, "named").length, 0,
   "no name is offered that the server did not send");
 assert.equal(segmentsOfType(catalogue, "corner")[0].detail, "400 m");
@@ -161,25 +161,25 @@ assert.deepEqual(targets.map((c) => c.value), ["7", "20"],
 
 /* ---- 4. each kind of segment is read for its own numbers ----------------- */
 const cornerMetrics = [
-  { key: "entrySpeed", label: "Entrada", unit: "km/h" },
-  { key: "minSpeed", label: "Mínima", unit: "km/h" },
+  { key: "entrySpeed", label: "Entry", unit: "km/h" },
+  { key: "minSpeed", label: "Minimum", unit: "km/h" },
   { key: "exitSpeed", label: "Salida", unit: "km/h" },
 ];
 const straightMetrics = [
-  { key: "entrySpeed", label: "Entrada", unit: "km/h" },
+  { key: "entrySpeed", label: "Entry", unit: "km/h" },
   { key: "maxSpeed", label: "Vmax", unit: "km/h" },
-  { key: "exitSpeed", label: "Antes de frenar", unit: "km/h" },
-  { key: "speedGain", label: "Ganancia", unit: "km/h" },
+  { key: "exitSpeed", label: "Before braking", unit: "km/h" },
+  { key: "speedGain", label: "Gain", unit: "km/h" },
 ];
 assert.deepEqual(metricsFor({ type: "corner", metrics: cornerMetrics }).map((m) => m.key),
   ["entrySpeed", "minSpeed", "exitSpeed"], "a corner is not read for a Vmax");
 assert.deepEqual(metricsFor({ type: "straight", metrics: straightMetrics }).map((m) => m.label),
-  ["Entrada", "Vmax", "Antes de frenar", "Ganancia"]);
+  ["Entry", "Vmax", "Before braking", "Gain"]);
 assert.deepEqual(metricsFor({ type: "sector" }).map((m) => m.key),
   ["entrySpeed", "minSpeed", "maxSpeed", "exitSpeed"], "and an old payload still shows something");
 
 const straightPayload = {
-  section: { type: "straight", metrics: straightMetrics, highlight: "maxSpeed", title: "Tramo T1 → T7" },
+  section: { type: "straight", metrics: straightMetrics, highlight: "maxSpeed", title: "Section T1 → T7" },
   rows: [
     { rank: 1, driver: "VER", maxSpeed: 331.2, entrySpeed: 210, seconds: 7.412 },
     { rank: 2, driver: "LEC", maxSpeed: 334.8, entrySpeed: 205, seconds: 7.5 },
@@ -255,8 +255,8 @@ const payload = {
   rule: "fastest",
   resolution: 0.1,
   section: {
-    id: "straight:1-7", type: "straight", title: "Tramo T1 → T7", name: "Tramo T1 → T7",
-    start: 1100, end: 1800, length: 700, provenance: "desde el final de la ventana de T1",
+    id: "straight:1-7", type: "straight", title: "Section T1 → T7", name: "Section T1 → T7",
+    start: 1100, end: 1800, length: 700, provenance: "from the end of the T1 window",
     metrics: straightMetrics,
   },
   rows: [
@@ -267,21 +267,21 @@ const payload = {
       timeSource: "telemetry", alignment: "anchored", lap: 20,
       entrySpeed: 208.0, minSpeed: 207.5, maxSpeed: 329.9, exitSpeed: 329.1, speedGain: 121.9 },
   ],
-  excluded: [{ driver: "STR", name: "Lance Stroll", reason: "Su telemetría no cubre el tramo" }],
+  excluded: [{ driver: "STR", name: "Lance Stroll", reason: "Its telemetry does not cover the segment" }],
 };
 const csv = csvRows(payload);
 assert.equal(csv.length, 3, "the ranked AND the excluded");
-assert.equal(csv[1].indistinguible_de_p1, "si");
-assert.equal(csv[2].motivo_exclusion, "Su telemetría no cubre el tramo");
-assert.equal(csv[0].tramo, "Tramo T1 → T7");
-assert.equal(csv[0].tipo_tramo, "straight");
-assert.equal(csv[0].id_tramo, "straight:1-7");
-assert.match(csv[0].procedencia, /ventana de T1/, "the CSV says where the segment came from");
-assert.equal(csvRows({ ...payload, segmentGeometry: { source: "derived" } })[0].geometria,
+assert.equal(csv[1].indistinguishable_from_p1, "yes");
+assert.equal(csv[2].exclusion_reason, "Its telemetry does not cover the segment");
+assert.equal(csv[0].segment, "Section T1 → T7");
+assert.equal(csv[0].segment_type, "straight");
+assert.equal(csv[0].segment_id, "straight:1-7");
+assert.match(csv[0].provenance, /T1 window/, "the CSV says where the segment came from");
+assert.equal(csvRows({ ...payload, segmentGeometry: { source: "derived" } })[0].geometry,
   "derived_geometry", "and whether the geometry was the circuit's or deduced");
-assert.equal(csv[0].maxima_kmh, 331.2);
-assert.equal(csv[0].minima_kmh, 209.4, "every speed is written, whatever the screen shows");
-assert.equal(csv[0].ganancia_kmh, 121.1);
+assert.equal(csv[0].maximum_kmh, 331.2);
+assert.equal(csv[0].minimum_kmh, 209.4, "every speed is written, whatever the screen shows");
+assert.equal(csv[0].speed_gain_kmh, 121.1);
 const keys = Object.keys(csv[0]);
 assert.ok(csv.every((row) => Object.keys(row).join() === keys.join()), "one header for every row");
 

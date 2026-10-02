@@ -32,8 +32,8 @@ export function raceTraceCard(trace, { navigate, energyAvailable } = {}) {
   const root = el("div");
   if (!trace?.available || !(trace.drivers || []).length) {
     mount(root, el("section.card", el("div.card-body",
-      emptyState("Sin traza de carrera",
-        trace?.reason || "Esta sesión no publicó tiempos acumulados utilizables."))));
+      emptyState("No race trace",
+        trace?.reason || "This session published no usable cumulative times."))));
     return root;
   }
 
@@ -55,32 +55,32 @@ export function raceTraceCard(trace, { navigate, energyAvailable } = {}) {
 
   const card = chartCard({
     id: "race-trace",
-    title: "Traza de carrera",
-    filename: "traza-carrera",
+    title: "Race trace",
+    filename: "race-trace",
     context: () => exportContext(),
     methodology: trace.methodology,
     csv: () => selected().flatMap((item) => item.laps.map((row) => ({
-      serie_id: item.id,
-      temporada: trace.year,
-      evento: trace.event || "",
-      sesion: trace.session,
-      piloto: item.driver,
-      equipo: item.team || "",
-      vuelta: row.lap,
-      posicion: row.position ?? "",
-      tiempo_acumulado_s: row.elapsed ?? "",
-      tiempo_vuelta_s: row.lapSeconds ?? "",
-      gap_lider_s: row.gapToLeader ?? "",
-      gap_referencia_s: gapToReference(item, row) ?? "",
-      vueltas_de_retraso: row.lapsDown ?? "",
+      series_id: item.id,
+      season: trace.year,
+      event: trace.event || "",
+      session: trace.session,
+      driver: item.driver,
+      team: item.team || "",
+      lap: row.lap,
+      position: row.position ?? "",
+      elapsed_s: row.elapsed ?? "",
+      lap_time_s: row.lapSeconds ?? "",
+      gap_leader_s: row.gapToLeader ?? "",
+      gap_reference_s: gapToReference(item, row) ?? "",
+      laps_down: row.lapsDown ?? "",
       stint: row.stint ?? "",
-      compuesto: row.compound || "",
-      vida_neumatico_vueltas: row.tyreLife ?? "",
+      compound: row.compound || "",
+      tyre_life_laps: row.tyreLife ?? "",
       pit_in: row.pitIn,
       pit_out: row.pitOut,
-      estado_pista: row.trackStatus || "",
-      sc: row.sc, vsc: row.vsc, bandera_roja: row.red,
-      abandono: item.retiredOnLap === row.lap,
+      track_status: row.trackStatus || "",
+      sc: row.sc, vsc: row.vsc, red_flag: row.red,
+      retired: item.retiredOnLap === row.lap,
     }))),
   });
 
@@ -157,9 +157,9 @@ export function raceTraceCard(trace, { navigate, energyAvailable } = {}) {
     }));
 
     card.setMeta([
-      gapMode ? (reference() ? `Gap a ${reference().driver}` : "Gap al líder") : "Posición",
-      `${list.length} de ${trace.drivers.length} pilotos`,
-      `${trace.totalLaps} vueltas`,
+      gapMode ? (reference() ? `Gap to ${reference().driver}` : "Gap to the leader") : "Position",
+      `${list.length} of ${trace.drivers.length} drivers`,
+      `${trace.totalLaps} laps`,
     ]);
     card.setNote(noteText());
 
@@ -168,7 +168,7 @@ export function raceTraceCard(trace, { navigate, energyAvailable } = {}) {
       pointHits: true,
       invertY: !gapMode,
       xLabel: "Vuelta",
-      yLabel: gapMode ? "Diferencia (s)" : "Posición",
+      yLabel: gapMode ? "Gap (s)" : "Position",
       yFormat: gapMode ? (v) => `${v > 0 ? "+" : ""}${v.toFixed(0)}` : (v) => String(Math.round(v)),
       yTicks: gapMode ? undefined : positionTicks(list),
       zeroLine: gapMode,
@@ -219,22 +219,22 @@ export function raceTraceCard(trace, { navigate, energyAvailable } = {}) {
     const bits = [];
     if (ui.mode === "gap") {
       bits.push(reference()
-        ? `Diferencia de tiempo acumulado contra ${reference().driver} en la misma vuelta.`
-        : "Diferencia de tiempo acumulado contra el líder de cada vuelta.");
+        ? `The difference in cumulative time against ${reference().driver} on the same lap.`
+        : "The difference in cumulative time against the leader of each lap.");
     } else {
-      bits.push("Posición publicada por el timing. P1 arriba.");
+      bits.push("The position published by timing. P1 at the top.");
     }
     const flags = [];
     if (ui.events.has("sc") && trace.events.safetyCar?.length) flags.push("SC");
     if (ui.events.has("vsc") && trace.events.virtualSafetyCar?.length) flags.push("VSC");
     if (ui.events.has("red") && trace.events.redFlag?.length) flags.push("bandera roja");
     if (flags.length) {
-      bits.push(`Las bandas marcan vueltas COMPLETAS bajo ${flags.join(" / ")}: `
-        + "el timing dice que la vuelta se corrió así, no en qué metros.");
+      bits.push(`The bands mark WHOLE laps under ${flags.join(" / ")}: `
+        + "timing says the lap was run that way, not where in the lap.");
     }
     if (trace.events.segments?.length) {
-      bits.push("El tiempo acumulado no se re-basa tras una bandera roja: el reloj corre con "
-        + "los coches parados.");
+      bits.push("Cumulative time is not re-based after a red flag: the clock runs with the "
+        + "cars stopped.");
     }
     return bits.join(" ");
   }
@@ -242,26 +242,26 @@ export function raceTraceCard(trace, { navigate, energyAvailable } = {}) {
   /* ---------------- controls ---------------- */
   function buildControls() {
     const modeControl = segmented({
-      label: "Vista",
-      options: [{ value: "gap", label: "Gap" }, { value: "position", label: "Posición" }],
+      label: "View",
+      options: [{ value: "gap", label: "Gap" }, { value: "position", label: "Position" }],
       value: ui.mode,
       onChange: (value) => { ui.mode = value; refresh(); },
     });
     const referenceSelect = el("select", {
-      "aria-label": "Referencia de la traza",
+      "aria-label": "Trace reference",
       onchange: (event) => { ui.referenceId = event.target.value || null; refresh(); },
     },
-    el("option", { value: "" }, "Líder"),
+    el("option", { value: "" }, "Leader"),
     trace.drivers.map((item) => el("option", {
       value: item.id, selected: item.id === ui.referenceId,
     }, `${item.driver}${item.team ? ` · ${item.team}` : ""}`)));
     const referenceControl = el("div.control-group",
-      el("span.micro", {}, "Referencia"), referenceSelect);
+      el("span.micro", {}, "Reference"), referenceSelect);
 
     const eventControl = el("div.control-group",
-      el("span.micro", {}, "Eventos"),
+      el("span.micro", {}, "Events"),
       el("div.event-toggles", [
-        ["pit", "PIT"], ["sc", "SC"], ["vsc", "VSC"], ["red", "ROJA"],
+        ["pit", "PIT"], ["sc", "SC"], ["vsc", "VSC"], ["red", "RED"],
       ].map(([key, label]) => el("button.tool-btn.event-toggle", {
         type: "button",
         "aria-pressed": String(ui.events.has(key)),
@@ -308,7 +308,7 @@ export function raceTraceCard(trace, { navigate, energyAvailable } = {}) {
       : null);
     if (!shown) {
       mount(detail, el("span.micro", {},
-        "Pasa por encima de una vuelta para verla; pulsa para fijarla y abrirla en otra herramienta."));
+        "Hover a lap to see it; click to pin it and open it in another tool."));
       return;
     }
     const { item, row } = shown;
@@ -325,7 +325,7 @@ export function raceTraceCard(trace, { navigate, energyAvailable } = {}) {
     mount(detail,
       el("div.race-lap-head",
         el("span.bar", { style: { background: readable(item.color) } }),
-        el("strong", {}, `${item.driver} · V${row.lap}`),
+        el("strong", {}, `${item.driver} · L${row.lap}`),
         ...factChips(item, row)),
       frozen
         ? openInControl(ref, {
@@ -339,7 +339,7 @@ export function raceTraceCard(trace, { navigate, energyAvailable } = {}) {
           energyAvailable,
           compact: true,
         })
-        : el("span.micro", {}, `Pulsa para fijar ${lapLabel(ref)}`));
+        : el("span.micro", {}, `Click to pin ${lapLabel(ref)}`));
   }
 
   function pointFor(seriesId, lap) {
@@ -354,12 +354,12 @@ export function raceTraceCard(trace, { navigate, energyAvailable } = {}) {
     if (isNum(row.position)) chips.push(chip(`P${row.position}`));
     const gap = gapToReference(item, row);
     if (isNum(gap) && gap !== 0) {
-      chips.push(chip(`${gap > 0 ? "+" : ""}${gap.toFixed(3)} s ${reference() ? reference().driver : "líder"}`));
+      chips.push(chip(`${gap > 0 ? "+" : ""}${gap.toFixed(3)} s ${reference() ? reference().driver : "leader"}`));
     } else if (gap === 0) {
-      chips.push(chip(reference() ? "referencia" : "líder"));
+      chips.push(chip(reference() ? "reference" : "leader"));
     }
     if (isNum(row.lapsDown) && row.lapsDown > 0) {
-      chips.push(chip(`${row.lapsDown} ${row.lapsDown === 1 ? "vuelta" : "vueltas"} abajo`, "warn"));
+      chips.push(chip(`${row.lapsDown} ${row.lapsDown === 1 ? "lap" : "laps"} down`, "warn"));
     }
     if (isNum(row.lapSeconds)) chips.push(chip(lapTime(row.lapSeconds)));
     if (row.compound) {
@@ -373,7 +373,7 @@ export function raceTraceCard(trace, { navigate, energyAvailable } = {}) {
     else if (row.vsc) chips.push(chip("VSC", "warn"));
     else if (row.yellow) chips.push(chip("AMARILLA", "warn"));
     if (item.retiredOnLap === row.lap) {
-      chips.push(chip(`ABANDONO${item.status ? ` · ${item.status}` : ""}`, "warn"));
+      chips.push(chip(`RETIRED${item.status ? ` · ${item.status}` : ""}`, "warn"));
     }
     return chips;
   }
@@ -384,23 +384,23 @@ export function raceTraceCard(trace, { navigate, energyAvailable } = {}) {
 
   function lapTip({ item, row }) {
     const rows = [];
-    if (isNum(row.position)) rows.push(["Posición", `P${row.position}`]);
+    if (isNum(row.position)) rows.push(["Position", `P${row.position}`]);
     const gap = gapToReference(item, row);
     if (isNum(gap)) {
-      rows.push([reference() ? `Gap a ${reference().driver}` : "Gap al líder",
+      rows.push([reference() ? `Gap to ${reference().driver}` : "Gap to the leader",
         `${gap > 0 ? "+" : ""}${gap.toFixed(3)} s`]);
     }
-    if (isNum(row.lapsDown) && row.lapsDown > 0) rows.push(["Vueltas abajo", String(row.lapsDown)]);
-    if (isNum(row.lapSeconds)) rows.push(["Vuelta", lapTime(row.lapSeconds)]);
+    if (isNum(row.lapsDown) && row.lapsDown > 0) rows.push(["Laps down", String(row.lapsDown)]);
+    if (isNum(row.lapSeconds)) rows.push(["Lap", lapTime(row.lapSeconds)]);
     if (row.compound) {
-      rows.push(["Neumático",
-        `${compoundLabel(row.compound)}${isNum(row.tyreLife) ? ` · ${row.tyreLife} vueltas` : ""}`]);
+      rows.push(["Tyre",
+        `${compoundLabel(row.compound)}${isNum(row.tyreLife) ? ` · ${row.tyreLife} laps` : ""}`]);
     }
     if (isNum(row.stint)) rows.push(["Stint", String(row.stint)]);
     const flags = [row.pitIn && "PIT IN", row.pitOut && "PIT OUT",
-      row.red && "BANDERA ROJA", row.sc && "SC", row.vsc && "VSC"].filter(Boolean);
-    if (flags.length) rows.push(["Estado", flags.join(" · ")]);
-    if (item.retiredOnLap === row.lap) rows.push(["Fin", item.status || "Abandono"]);
-    return tipHtml(`${item.driver} · V${row.lap}`, item.color, rows.length ? rows : [["Vuelta", DASH]]);
+      row.red && "RED FLAG", row.sc && "SC", row.vsc && "VSC"].filter(Boolean);
+    if (flags.length) rows.push(["Status", flags.join(" · ")]);
+    if (item.retiredOnLap === row.lap) rows.push(["End", item.status || "Retired"]);
+    return tipHtml(`${item.driver} · L${row.lap}`, item.color, rows.length ? rows : [["Lap", DASH]]);
   }
 }

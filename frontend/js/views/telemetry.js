@@ -336,7 +336,7 @@ function selectorCard(drivers, sel, byDriver, lapFor, onChange) {
     },
   });
   const comparePicker = searchableMulti({
-    label: "Pilotos a comparar",
+    label: "Drivers to compare",
     groups,
     selected: sel.compare.filter((d) => d !== sel.reference),
     onChange: (list) => {
@@ -544,7 +544,7 @@ function lapExplorerCard(catalogue, hooks) {
               type: "button",
               dataset: chosenLap === lap.lap ? { sel: isReference ? "a" : "b" } : {},
               style: { background: lap.compound ? compoundColor(lap.compound) : "#4a5058" },
-              "aria-label": `${d.driver} vuelta ${lap.lap}, ${lapTime(lap.seconds)}`,
+              "aria-label": `${d.driver} lap ${lap.lap}, ${lapTime(lap.seconds)}`,
               onpointerenter: (event) => showTip(
                 lapCardHtml(d, lap, { isSessionBest, selected: chosenLap === lap.lap, isReference }),
                 event.clientX, event.clientY),
@@ -942,7 +942,7 @@ function workspace(data, dominance, lift, sel, trackChart) {
     // first and the one with the most shape in it, gear has eight values.
     const panels = [
       { key: "delta", label: `Δ vs ${data.reference} (s)`, h: 150, type: "line", format: (v) => v.toFixed(2) },
-      { key: "speed", label: "Velocidad (km/h)", h: 205, type: "line", format: (v) => String(Math.round(v)) },
+      { key: "speed", label: "Speed (km/h)", h: 205, type: "line", format: (v) => String(Math.round(v)) },
       { key: "throttle", label: "Acelerador (%)", h: 150, type: "line", domain: [0, 105], ticks: [0, 50, 100], format: (v) => String(Math.round(v)) },
       { key: "brake", label: "Freno", h: 110, type: "step", domain: [0, 1.15], ticks: [0, 1], format: (v) => (v >= 1 ? "ON" : "OFF") },
       { key: "gear", label: "Marcha", h: 120, type: "step", format: (v) => String(Math.round(v)) },
@@ -1219,9 +1219,9 @@ function workspace(data, dominance, lift, sel, trackChart) {
     } else if (ui.mapMode === "delta") {
       const subject = deltaSubject();
       mount(mapLegend, legendList([
-        { color: "#46d5c8", label: `${subject?.driver ?? "rival"} gana tiempo` },
-        { color: NEUTRAL, label: "sin diferencia" },
-        { color: "#e2544a", label: `${data.reference} gana tiempo` },
+        { color: "#46d5c8", label: `${subject?.driver ?? "rival"} gains time` },
+        { color: NEUTRAL, label: "no difference" },
+        { color: "#e2544a", label: `${data.reference} gains time` },
       ]));
     } else if (ui.mapMode === "liftcoast") {
       const perDriver = new Map();
@@ -1235,12 +1235,12 @@ function workspace(data, dominance, lift, sel, trackChart) {
         ...[...perDriver.entries()].map(([driver, e]) => ({
           color: e.color, label: `${driver} · ${e.count} · ${Math.round(e.metres)} m`,
         })),
-        { color: NEUTRAL, label: "sin lift detectado" },
+        { color: NEUTRAL, label: "no lift detected" },
       ]));
     } else if (ui.mapMode === "brake") {
       mount(mapLegend, legendList([
-        { color: "#e2544a", label: `freno de ${data.reference}` },
-        { color: NEUTRAL, label: "sin freno" },
+        { color: "#e2544a", label: `${data.reference} braking` },
+        { color: NEUTRAL, label: "no braking" },
       ]));
     } else {
       const label = MAP_MODES.find((m) => m.value === ui.mapMode)?.label || "";

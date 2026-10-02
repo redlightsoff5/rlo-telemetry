@@ -608,7 +608,7 @@ class ModelScope(unittest.TestCase):
 
     def test_the_output_is_a_difference_and_never_a_race_time(self):
         lab = source("js", "views", "strategy.js").split("function strategyLab")[1]
-        self.assertIn("Δ acumulado vs estrategia real", lab)
+        self.assertIn("Cumulative Δ vs the real strategy", lab)
         self.assertNotIn("tiempo total de carrera estimado", lab)
 
 
