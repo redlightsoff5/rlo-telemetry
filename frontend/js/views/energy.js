@@ -1,5 +1,5 @@
 /* ==========================================================================
-   ENERGÍA — estimated 2026 energy and ERS management
+   ENERGY — estimated 2026 energy and ERS management
    --------------------------------------------------------------------------
    Nothing in this section is measured. The public feed publishes no state of
    charge, no MGU-K power, no MGU-K or ICE torque, no brake-by-wire request and
@@ -39,8 +39,8 @@ import { linesSpec } from "../charts/lines.js";
 import { DASH, num, pct, isNum, readable } from "../format.js";
 
 const ESTIMATE_NOTE =
-  "ESTIMADO. El feed público no publica SoC ni potencia del MGU-K: se modelan a partir "
-  + "de la dinámica del coche y de los límites del reglamento 2026.";
+  "ESTIMATED. The public feed publishes no SoC and no MGU-K power: they are modelled from "
+  + "the car's dynamics and the limits of the 2026 regulations.";
 
 /* The order recovery sources are always shown in, so two charts never disagree
    about which colour means braking. */
@@ -56,16 +56,16 @@ const SOURCE_ORDER = [
   ["SUB_THRESHOLD", "Bajo umbral"],
 ];
 
-const CONFIDENCE_LABEL = { HIGH: "alta", MEDIUM: "media", LOW: "baja", NONE: "sin confianza" };
+const CONFIDENCE_LABEL = { HIGH: "high", MEDIUM: "medium", LOW: "low", NONE: "no confidence" };
 
 export async function renderEnergy(root, { trackChart }) {
   mount(root,
     el("div.section-head",
       el("div",
-        el("h2", {}, "Energía"),
-        el("p.lede", {}, "Cómo gestiona cada coche los 4 MJ de ventana del Energy Store: "
-          + "cuánta energía despliega, dónde la recupera, dónde la corta el reglamento y "
-          + "dónde se queda sin ella. Todo ESTIMADO, con su banda de incertidumbre.")),
+        el("h2", {}, "Energy"),
+        el("p.lede", {}, "How each car manages the 4 MJ Energy Store window: how much energy "
+          + "it deploys, where it recovers, where the regulations cut it off and where it "
+          + "runs out. All ESTIMATED, with its uncertainty band.")),
       el("div.rule")));
 
   const regSlot = el("div");
@@ -87,7 +87,7 @@ export async function renderEnergy(root, { trackChart }) {
   const rosterPromise = api.energyRoster(state.base).catch(() => null);
 
   // A lap handed over by lap discovery or the ideal-lap table wins over any
-  // default: "Abrir en Energía" has to mean THIS lap, not this driver's best.
+  // default: "Open in Energy" has to mean THIS lap, not this driver's best.
   const handover = state.energyLapRef;
   if (handover) {
     energySel.picks = [handover.driver];
@@ -144,21 +144,21 @@ function mountRankingLauncher(slot, trackChart) {
   const token = ++rankingToken;
   const host = el("div");
   const button = el("button.btn.btn-primary", { type: "button" }, "Calcular ranking");
-  const status = el("span.micro", {}, "Resuelve el modelo para toda la parrilla; tarda bastante más que una vuelta.");
-  const card = plainCard("Ranking energético", el("div.ranking-launch", button, status));
+  const status = el("span.micro", {}, "Solves the model for the whole grid; it takes considerably longer than one lap.");
+  const card = plainCard("Energy ranking", el("div.ranking-launch", button, status));
   mount(host, card);
   mount(slot, host);
 
   button.addEventListener("click", async () => {
     button.disabled = true;
     mount(status.parentElement, el("span.spinner", { "aria-hidden": "true" }),
-      el("span.micro", { role: "status" }, "Calculando el ranking de la parrilla…"));
+      el("span.micro", { role: "status" }, "Computing the grid ranking…"));
     try {
       await loadRanking(host, trackChart);
     } catch (error) {
       // Contained on purpose: a failed ranking must leave the selected-lap
       // analysis exactly as it was.
-      mount(host, plainCard("Ranking energético",
+      mount(host, plainCard("Energy ranking",
         emptyState("No disponible", error.message)));
       return;
     }
@@ -180,23 +180,23 @@ function regulationCard(card) {
 
   return chartCard({
     id: "energy-regulation",
-    title: "Reglamento energético",
-    meta: [card.source, `Sesión ${card.session}`],
+    title: "Energy regulations",
+    meta: [card.source, `${card.session} session`],
     filename: "reglamento-energia",
     context: exportContext,
-    note: "Un límite que la FIA fija por competición y no publica se muestra como rango, "
-      + "nunca como número.",
+    note: "A limit the FIA sets per competition and does not publish is shown as a range, "
+      + "never as a number.",
   })
     .setBody(
       el("div.reg-grid", rows),
       el("div.reg-notes", (card.notes || []).map((n) => el("p.micro", {}, n))))
     .setTableExport(() => ({
-      head: ["Límite", "Valor", "Artículo"],
+      head: ["Limit", "Value", "Article"],
       rows: card.rows.map((r) => ({
         cells: [{ text: r.label, mono: false }, { text: r.text, bold: true },
           { text: r.article }],
       })),
-      message: "Reglamento FIA 2026 · Sección C [Técnico] y Sección B [Deportivo].",
+      message: "2026 FIA regulations · Section C [Technical] and Section B [Sporting].",
     }))
     .node;
 }
@@ -214,7 +214,7 @@ const energySel = { picks: [], rule: "fastest", manual: new Map() };
 let rankingToken = 0;
 
 async function loadDetail(slot, regSlot, trackChart, roster) {
-  mount(slot, loadingCard("Gestión energética"));
+  mount(slot, loadingCard("Energy management"));
   const spec = energySel.picks
     .map((abbr) => (energySel.rule === "manual" && energySel.manual.get(abbr)
       ? `${abbr}:${energySel.manual.get(abbr)}`
@@ -224,7 +224,7 @@ async function loadDetail(slot, regSlot, trackChart, roster) {
   try {
     data = await api.energy(state.base, spec, energySel.rule);
   } catch (error) {
-    mount(slot, plainCard("Gestión energética", emptyState("No disponible", error.message)));
+    mount(slot, plainCard("Energy management", emptyState("Not available", error.message)));
     return;
   }
 
@@ -232,9 +232,9 @@ async function loadDetail(slot, regSlot, trackChart, roster) {
 
   const available = data.drivers.filter((d) => d.available);
   if (!available.length) {
-    mount(slot, plainCard("Gestión energética",
-      emptyState("No se puede estimar",
-        data.drivers.map((d) => `${d.driver}: ${d.reason || "sin datos"}`).join(" · "))));
+    mount(slot, plainCard("Energy management",
+      emptyState("Cannot be estimated",
+        data.drivers.map((d) => `${d.driver}: ${d.reason || "no data"}`).join(" · "))));
     return;
   }
 
@@ -331,7 +331,7 @@ function energySelectorCard(roster, data, rerender) {
     ? energySel.picks.map((abbr) => {
       const laps = (data.lapOptions?.[abbr]) || [];
       const select = el("select", {
-        "aria-label": `Vuelta manual de ${abbr}`,
+        "aria-label": `Manual lap for ${abbr}`,
         onchange: (event) => { energySel.manual.set(abbr, Number(event.target.value)); rerender(); },
       }, laps.map((lap) => el("option", {
         value: lap.lap, selected: lap.lap === energySel.manual.get(abbr),
@@ -344,7 +344,7 @@ function energySelectorCard(roster, data, rerender) {
 
   const card = chartCard({
     id: "energy-selection",
-    title: "Piloto y vuelta",
+    title: "Driver and lap",
     filename: "seleccion-energia",
     context: () => exportContext(),
     methodology: roster?.methodology,
@@ -362,15 +362,15 @@ function energySelectorCard(roster, data, rerender) {
       el("span.tag", {}, LAP_RULE_ES[d.selectionRule] || d.selectionRule || "")))),
     unavailable.length
       ? el("p.micro.energy-unavailable", {},
-        `${unavailable.length} piloto(s) sin datos suficientes: `
+        `${unavailable.length} driver(s) without enough data: `
         + unavailable.map((d) => `${d.driver} (${d.reason})`).join(" · "))
       : null);
   card.setMeta([
     `${roster?.availableCount ?? analysed.length} de ${drivers.length || analysed.length} disponibles`,
-    `mínimo ${roster?.minSamples ?? "?"} muestras`,
+    `minimum ${roster?.minSamples ?? "?"} samples`,
   ]);
-  card.setNote("La comprobación de disponibilidad solo mira las entradas del modelo; "
-    + "el modelo energético se ejecuta únicamente para la vuelta seleccionada.");
+  card.setNote("The availability check only looks at the model's inputs; the energy model "
+    + "is run for the selected lap alone.");
   return card.node;
 }
 
@@ -382,40 +382,40 @@ function socSemanticsCard(data, drivers) {
   const windowMj = soc.windowMj ?? data.model?.windowMj;
   const rows = [
     ["Ventana reglamentaria ΔSoC", windowMj != null ? `${Number(windowMj).toFixed(2)} MJ` : DASH,
-     "Artículo C5.2.9 — diferencia máxima entre SoC máximo y mínimo. No es la capacidad de la batería."],
+     "Article C5.2.9 — the maximum difference between the highest and lowest SoC. It is not the battery capacity."],
     ["SoC absoluto", soc.absolute
       ? `${Number(soc.startMj).toFixed(2)} MJ al inicio`
-      : "no observable con datos públicos",
+      : "not observable from public data",
      soc.absolute
-       ? "Las restricciones de la ventana fijan el nivel en esta vuelta."
-       : (soc.absoluteReason || "El nivel de partida no queda determinado por la ventana.")],
+       ? "The window constraints pin the level on this lap."
+       : (soc.absoluteReason || "The starting level is not determined by the window.")],
     // The convention the main chart is drawn against, stated where the rest of
     // the SoC vocabulary is defined rather than buried in a chart note.
-    ["SoC estimado · anclaje superior", (!soc.absolute && soc.estimatedStartMj != null)
+    ["Estimated SoC · upper anchor", (!soc.absolute && soc.estimatedStartMj != null)
       ? `parte de ${Number(soc.estimatedStartMj).toFixed(2)} MJ`
-      : (soc.absolute ? "nivel fijado por las restricciones" : DASH),
+      : (soc.absolute ? "level pinned by the constraints" : DASH),
      soc.estimatedAnchorNote
-       || "El gráfico principal dibuja un nivel en MJ; cuando la ventana no fija el punto de partida, se ancla en el mayor nivel inicial compatible con ella."],
+       || "The main chart draws a level in MJ; when the window does not pin the starting point, it is anchored to the highest starting level compatible with it."],
     // The four numbers that describe the anchored trajectory, together, so the
     // shape of the lap is readable without hovering the chart.
-    ["Recorrido estimado (ini · máx · mín · fin)",
+    ["Estimated excursion (start · max · min · end)",
      [soc.estimatedStartMj, soc.estimatedPeakMj, soc.estimatedMinMj, soc.estimatedEndMj]
        .every((v) => v != null)
        ? `${soc.estimatedStartMj.toFixed(2)} · ${soc.estimatedPeakMj.toFixed(2)} · `
          + `${soc.estimatedMinMj.toFixed(2)} · ${soc.estimatedEndMj.toFixed(2)} MJ`
        : DASH,
-     "El máximo toca el techo de la ventana por construcción: eso ES el anclaje superior."],
+     "The maximum touches the top of the window by construction: that IS the upper anchor."],
     ["Intervalo E0 factible",
      (soc.feasibleE0LowMj != null && soc.feasibleE0HighMj != null)
        ? `${soc.feasibleE0LowMj.toFixed(2)} – ${soc.feasibleE0HighMj.toFixed(2)} MJ`
        : DASH,
-     "Todo nivel inicial dentro de este intervalo mantiene la vuelta dentro de la ventana."],
-    ["Recorrido en la vuelta", soc.spanMj != null ? `${soc.spanMj.toFixed(2)} MJ` : DASH,
-     "Diferencia entre el punto más alto y el más bajo del trazado modelado."],
+     "Any starting level inside this interval keeps the lap within the window."],
+    ["Excursion over the lap", soc.spanMj != null ? `${soc.spanMj.toFixed(2)} MJ` : DASH,
+     "The difference between the highest and lowest points of the modelled trace."],
   ];
   const card = chartCard({
     id: "energy-soc-semantics",
-    title: "Qué significa el SoC aquí",
+    title: "What SoC means here",
     filename: "soc-semantica",
     context: () => exportContext(),
   });
@@ -425,13 +425,13 @@ function socSemanticsCard(data, drivers) {
       el("span.v", {}, value),
       el("span.n.micro", {}, note)))),
     el("div.provenance",
-      el("span.tag.observed", {}, "DATOS OBSERVADOS · FastF1"),
-      el("span.micro", {}, "velocidad · acelerador · freno · marcha · RPM"),
+      el("span.tag.observed", {}, "OBSERVED DATA · FastF1"),
+      el("span.micro", {}, "speed · throttle · brake · gear · RPM"),
       el("span.tag.modelled", {}, "MODELO RLO"),
-      el("span.micro", {}, "despliegue MGU-K · recuperación · ΔSoC · banda factible")));
-  card.setNote("El gráfico principal muestra un SoC ESTIMADO en MJ. Trayectoria anclada al mayor "
-    + "nivel inicial compatible con la ventana reglamentaria de 4 MJ: es una cota superior del "
-    + "recorrido reconstruido, no un SoC identificado. El intervalo factible de ese nivel se "
+      el("span.micro", {}, "MGU-K deployment · recovery · ΔSoC · feasible band")));
+  card.setNote("The main chart shows an ESTIMATED SoC in MJ. The trajectory is anchored to the "
+    + "highest starting level compatible with the 4 MJ regulatory window: it is an upper bound "
+    + "on the reconstructed excursion, not an identified SoC. The feasible interval for that "
     + "publica arriba, y ΔSoC sigue disponible como magnitud puramente relativa.");
   return card.node;
 }
@@ -450,8 +450,8 @@ function summaryCards(data, drivers) {
         el("span.esum-driver", { style: { color: readable(d.color) } }, d.driver),
         el("span.esum-lap", {}, `V${d.lap} · ${d.lapTime || DASH}`)),
       el("div.esum-body",
-        row(soc.absolute ? "SoC salida" : "SoC salida (rel.)", percentage(soc.startPct) + band),
-        row("SoC mínimo", percentage(soc.minPct)),
+        row(soc.absolute ? "SoC at start" : "SoC at start (rel.)", percentage(soc.startPct) + band),
+        row("Minimum SoC", percentage(soc.minPct)),
         row("SoC final", percentage(soc.endPct)),
         el("div.esum-sep"),
         row("Desplegada", mj(d.deployment.totalMj)),
@@ -471,14 +471,14 @@ function summaryCards(data, drivers) {
 
   return chartCard({
     id: "energy-summary",
-    title: "Resumen energético",
-    meta: [`${drivers.length} coche(s)`, "por vuelta"],
+    title: "Energy summary",
+    meta: [`${drivers.length} car(s)`, "per lap"],
     filename: "resumen-energia",
     context: exportContext,
     methodology: data.methodology,
     note: ESTIMATE_NOTE,
     csv: () => drivers.map((d) => ({
-      piloto: d.driver, vuelta: d.lap, tiempo: d.lapTime,
+      driver: d.driver, lap: d.lap, time: d.lapTime,
       soc_salida_pct: d.soc.startPct, soc_min_pct: d.soc.minPct, soc_final_pct: d.soc.endPct,
       soc_absoluto: d.soc.absolute, soc_banda_pct: d.soc.bandPct,
       desplegada_mj: d.deployment.totalMj, recuperada_mj: d.recovery.totalMj,
@@ -490,7 +490,7 @@ function summaryCards(data, drivers) {
   })
     .setBody(el("div.esum-grid", cards))
     .setTableExport(() => ({
-      head: ["Piloto", "SoC ini", "SoC mín", "SoC fin", "Desplegada", "Recuperada",
+      head: ["Driver", "SoC start", "SoC min", "SoC end", "Deployed", "Recovered",
         "Clipping", "Superclip", "Conf."],
       rows: drivers.map((d) => ({
         accent: d.color,
@@ -504,8 +504,8 @@ function summaryCards(data, drivers) {
           { text: (CONFIDENCE_LABEL[d.confidence.level] || DASH) },
         ],
       })),
-      message: "ESTIMADO · el SoC es la posición dentro de la ventana utilizable de 4 MJ "
-        + "del artículo C5.2.9, no el estado electroquímico de las celdas.",
+      message: "ESTIMATED · SoC is the position inside the usable 4 MJ window of article "
+        + "C5.2.9, not the electrochemical state of the cells.",
     }))
     .node;
 }
@@ -523,7 +523,7 @@ function traceCard(data, drivers, ui, rerender, trackChart) {
 
   const card = chartCard({
     id: "energy-trace",
-    title: "Estado del ES y potencia MGU-K estimados",
+    title: "Estimated ES state and MGU-K power",
     exportTitle: "SoC y MGU-K estimados",
     meta: [`${drivers.length} coche(s)`, "distancia sincronizada", "ESTIMADO"],
     controls: [unitToggle, legend([
@@ -538,10 +538,10 @@ function traceCard(data, drivers, ui, rerender, trackChart) {
     filename: "soc-mguk",
     context: exportContext,
     methodology: data.methodology,
-    note: "La envolvente punteada detrás de la potencia es el artículo C5.2.8 evaluado a la "
-      + "velocidad medida: eso es OFICIAL. La línea de color es la estimación. El SoC se "
-      + "dibuja como nivel TOTAL en MJ; a trazos cuando su punto de partida no lo fijan las "
-      + "restricciones y se ancla en el más alto compatible con la ventana de 4 MJ.",
+    note: "The dotted envelope behind the power trace is article C5.2.8 evaluated at the "
+      + "measured speed: that is OFFICIAL. The coloured line is the estimate. SoC is drawn "
+      + "as a TOTAL level in MJ; dashed when its starting point is not pinned by the "
+      + "constraints, anchored to the highest one compatible with the 4 MJ window.",
     csv: () => traceCsv(drivers),
   });
 
@@ -622,10 +622,10 @@ function buildTraceOpts(data, drivers, ui) {
   /* "estimado" and the anchor, never a bare "SoC": the level is a bound the
      regulation's window implies, not a quantity anyone measured. */
   const socLabel = reference.trace.socAbsolute
-    ? "SoC estimado"
+    ? "Estimated SoC"
     : (reference.trace.socEstimatedMj
-      ? "SoC estimado · anclaje superior"
-      : "SoC relativo al inicio de vuelta");
+      ? "Estimated SoC · upper anchor"
+      : "SoC relative to the start of the lap");
 
   // Two cars get a difference panel. "Where does he spend more" and "where does
   // he claw it back" are questions about the GAP, and a reader asked to
@@ -660,7 +660,7 @@ function buildTraceOpts(data, drivers, ui) {
     panels: [
       {
         key: "soc", kind: "soc", label: socLabel,
-        unit: usePct ? "% de la ventana de 4 MJ" : "MJ",
+        unit: usePct ? "% of the 4 MJ window" : "MJ",
         h: 150,
         format: (v) => (usePct ? `${Math.round(v)}` : v.toFixed(1)),
         domain: reference.trace.socAbsolute
@@ -681,8 +681,8 @@ function buildTraceOpts(data, drivers, ui) {
       ...(pair ? [
         {
           key: "dsoc", kind: "line", h: 80,
-          label: `Δ estado del ES · ${pair[0].driver} − ${pair[1].driver}`,
-          unit: usePct ? "puntos de la ventana" : "MJ",
+          label: `Δ ES state · ${pair[0].driver} − ${pair[1].driver}`,
+          unit: usePct ? "points of the window" : "MJ",
           format: (v) => (usePct ? `${Math.round(v)}` : v.toFixed(1)),
         },
         {
@@ -732,23 +732,23 @@ function waterfallCard(data, drivers, trackChart) {
       format: (v) => v.toFixed(2),
       note: bal.closes
         ? `Cierra: residual ${Math.abs(bal.residualMj ?? 0).toFixed(3)} MJ`
-        : `NO cierra: residual ${(bal.residualMj ?? 0).toFixed(3)} MJ — modelo de baja confianza`,
+        : `Does NOT close: residual ${(bal.residualMj ?? 0).toFixed(3)} MJ — low-confidence model`,
       tooltip: (p) => `<div class="tip-title">${p.label}</div>${(p.delta ?? p.to).toFixed(3)} MJ`,
     });
   };
 
   const card = chartCard({
     id: "energy-waterfall",
-    title: `Balance energético · ${d.driver}`,
-    exportTitle: `Balance energético · ${d.driver} V${d.lap}`,
-    meta: [`Vuelta ${d.lap}`, b.closes ? "cierra" : "no cierra", "ESTIMADO"],
+    title: `Energy balance · ${d.driver}`,
+    exportTitle: `Energy balance · ${d.driver} L${d.lap}`,
+    meta: [`Lap ${d.lap}`, b.closes ? "closes" : "does not close", "ESTIMATED"],
     filename: `waterfall-${d.driver}`,
     context: exportContext,
     methodology: data.methodology,
-    note: "Inicio + recuperada − desplegada = final. Si el residual no es cero, la "
-      + "contabilidad no cuadra y el modelo se marca de baja confianza.",
+    note: "Start + recovered − deployed = end. If the residual is not zero, the accounting "
+      + "does not balance and the model is flagged as low confidence.",
     csv: () => [{
-      piloto: d.driver, vuelta: d.lap,
+      driver: d.driver, lap: d.lap,
       es_inicio_mj: b.startMj, es_final_mj: b.endMj,
       recuperada_mj: b.recoveredMj, desplegada_mj: b.deployedMj,
       residual_mj: b.residualMj,
@@ -766,13 +766,13 @@ function breakdownCard(data, drivers, trackChart) {
   const ui = { unit: "mj" };
   const card = chartCard({
     id: "energy-breakdown",
-    title: "Energía recuperada por origen",
+    title: "Recovered energy by source",
     meta: [`${drivers.length} coche(s)`, "ESTIMADO"],
     filename: "recuperacion-origen",
     context: exportContext,
     methodology: data.methodology,
-    note: "Los estados son mutuamente excluyentes, así que las partes suman exactamente el "
-      + "total recuperado. No hay doble contabilidad.",
+    note: "The states are mutually exclusive, so the parts add up exactly to the total "
+      + "recovered. Nothing is counted twice.",
     csv: () => drivers.map((d) => ({
       piloto: d.driver, total_mj: d.recovery.totalMj,
       ...Object.fromEntries(SOURCE_ORDER.map(([k, l]) => [l, d.recovery.bySource?.[k]])),
@@ -816,7 +816,7 @@ function mapCard(data, drivers, ui, rerender, trackChart) {
   const modeControl = segmented({
     label: "Modo",
     options: [
-      { value: "energy", label: "Energía" },
+      { value: "energy", label: "Energy" },
       { value: "clipping", label: "Clipping" },
     ],
     value: ui.mapMode,
@@ -833,8 +833,8 @@ function mapCard(data, drivers, ui, rerender, trackChart) {
       return stateColor(st);
     },
     caption: ui.mapMode === "clipping"
-      ? `${d.driver} · sólo clipping, superclipping y recorte reglamentario`
-      : `${d.driver} · estado energético`,
+      ? `${d.driver} · clipping, superclipping and regulatory taper only`
+      : `${d.driver} · energy state`,
     tooltip: ({ index }) => `<div class="tip-title">${Math.round(d.map.distance[index])} m</div>`
       + `<table class="tip-table">`
       + `<tr><th>Velocidad</th><td>${fmt(d.map.speed[index], 0, " km/h")}</td></tr>`
@@ -849,19 +849,19 @@ function mapCard(data, drivers, ui, rerender, trackChart) {
 
   const card = chartCard({
     id: "energy-map",
-    title: ui.mapMode === "clipping" ? "Dónde aparece el clipping" : "Mapa energético del circuito",
+    title: ui.mapMode === "clipping" ? "Where clipping appears" : "Circuit energy map",
     exportTitle: ui.mapMode === "clipping"
-      ? `Clipping en pista · ${d.driver}` : `Energía en pista · ${d.driver}`,
+      ? `Clipping on track · ${d.driver}` : `Energy on track · ${d.driver}`,
     meta: [d.driver, `Vuelta ${d.lap}`, "ESTIMADO"],
     controls: [modeControl, legend(items.map(([key, label]) => ({ label, color: stateColor(key) })))],
     filename: `mapa-energia-${d.driver}`,
     context: exportContext,
     methodology: data.methodology,
-    note: "El recorte reglamentario es dónde el artículo C5.2.8 baja el techo por velocidad. "
-      + "El clipping es dónde el coche despliega menos de lo que despliega él mismo en el "
-      + "resto de la vuelta a la misma velocidad y marcha.",
+    note: "The regulatory taper is where article C5.2.8 lowers the ceiling with speed. "
+      + "Clipping is where the car deploys less than it deploys itself over the rest of the "
+      + "lap at the same speed and gear.",
     csv: () => d.map.x.map((x, i) => ({
-      distancia_m: d.map.distance[i], x, y: d.map.y[i],
+      distance_m: d.map.distance[i], x, y: d.map.y[i],
       velocidad_kmh: d.map.speed[i], mguk_kw: d.map.mgukKw[i], estado: d.map.state[i],
     })),
   });
@@ -886,13 +886,13 @@ function sectorCard(data, drivers) {
 
   return chartCard({
     id: "energy-sectors",
-    title: "Energía por sector",
+    title: "Energy by sector",
     meta: ["ESTIMADO", `${withSectors.length} coche(s)`],
-    filename: "energia-por-sector",
+    filename: "energy-by-sector",
     context: exportContext,
     methodology: data.methodology,
     csv: () => withSectors.flatMap((d) => d.sectors.map((s) => ({
-      piloto: d.driver, sector: s.label, desplegada_mj: s.deployMj,
+      driver: d.driver, sector: s.label, deployed_mj: s.deployMj,
       recuperada_mj: s.recoverMj, soc_mj: s.socMj, soc_pct: s.socPct,
     }))),
   })
@@ -924,38 +924,38 @@ function modelCard(data) {
     Object.entries(c.perDriver || {}).map(([k, v]) => `${k} ${v.toFixed(2)}`).join(" · ") || DASH,
     isNum(c.residualMj) ? `${c.residualMj.toFixed(3)} MJ` : DASH,
     isNum(c.holdoutResidualMj) ? `${c.holdoutResidualMj.toFixed(3)} MJ` : DASH,
-    c.identified ? "sí" : "no",
+    c.identified ? "yes" : "no",
   ]);
 
   const detail = d ? el("div.model-detail",
-    el("p.micro", {}, `Residual del modelo en ${d.driver}: simulación libre `
+    el("p.micro", {}, `Model residual for ${d.driver}: free simulation `
       + `RMSE ${fmt(d.residual.freeRmseKmh, 1, " km/h")}, `
-      + `energía que el reglamento no permite ${fmt(d.residual.shortfallMj, 3, " MJ")} `
+      + `energy the regulations do not allow ${fmt(d.residual.shortfallMj, 3, " MJ")} `
       + `(${pct((d.residual.shortfallShare ?? 0) * 100)}). `
-      + `Frenos de fricción ${fmt(d.residual.frictionBrakeMj, 2, " MJ")} — esa energía NO se recupera.`),
+      + `Friction brakes ${fmt(d.residual.frictionBrakeMj, 2, " MJ")} — that energy is NOT recovered.`),
     el("p.micro", {}, (model.notes || []).join(" "))) : null;
 
   return chartCard({
     id: "energy-model",
-    title: "Calibración del modelo",
+    title: "Model calibration",
     meta: [`v${model.modelVersion}`, `reglamento ${model.regulation?.version}`,
       `calibrado en ${model.calibrationSession || DASH}`],
     filename: "calibracion-modelo",
     context: exportContext,
-    note: "El área resistiva efectiva NO es un área aerodinámica: absorbe también el error "
-      + "del mapa del ICE, con el que está confundida. Se publica porque es el supuesto del "
-      + "que depende todo lo demás.",
+    note: "The effective resistive area is NOT an aerodynamic area: it also absorbs the ICE "
+      + "map error, with which it is confounded. It is published because it is the "
+      + "assumption everything else depends on.",
     csv: () => cals.map(([team, c]) => ({ equipo: team, ...c })),
   })
     .setBody(
       dataTable({
-        head: ["Equipo", "Área resistiva ef. (m²)", "Rango", "Por coche",
-          "Residual ajuste", "Residual validación", "Identificado"],
+        head: ["Team", "Eff. resistive area (m²)", "Range", "Per car",
+          "Fit residual", "Validation residual", "Identified"],
         rows,
       }),
       detail)
     .setTableExport(() => ({
-      head: ["Equipo", "Área ef.", "Rango", "Por coche", "Ajuste", "Validación", "Ident."],
+      head: ["Team", "Eff. area", "Range", "Per car", "Fit", "Validation", "Ident."],
       rows: cals.map(([team, c]) => ({
         cells: [
           { text: team, bold: true, mono: false },
@@ -964,11 +964,11 @@ function modelCard(data) {
           { text: Object.entries(c.perDriver || {}).map(([k, v]) => `${k} ${v.toFixed(2)}`).join(" ") },
           { text: isNum(c.residualMj) ? c.residualMj.toFixed(3) : DASH },
           { text: isNum(c.holdoutResidualMj) ? c.holdoutResidualMj.toFixed(3) : DASH },
-          { text: c.identified ? "sí" : "no" },
+          { text: c.identified ? "yes" : "no" },
         ],
       })),
-      message: "Calibrado exigiendo que la vuelta cierre energéticamente. Se ajusta en unas "
-        + "vueltas y se valida en otras.",
+      message: "Calibrated by requiring the lap to close energetically. Fitted on some laps "
+        + "and validated on others.",
     }))
     .node;
 }
@@ -977,12 +977,12 @@ function modelCard(data) {
 /* Race / long-run mode: how the strategy moves through a stint                */
 /* ========================================================================== */
 async function loadRaceEvolution(slot, trackChart) {
-  mount(slot, loadingCard("Evolución energética por vuelta"));
+  mount(slot, loadingCard("Lap-by-lap energy evolution"));
   let data;
   try {
     data = await api.energyRace(state.base, "", 24);
   } catch (error) {
-    mount(slot, plainCard("Evolución energética por vuelta",
+    mount(slot, plainCard("Lap-by-lap energy evolution",
       emptyState("No disponible", error.message)));
     return;
   }
@@ -996,12 +996,12 @@ async function loadRaceEvolution(slot, trackChart) {
 }
 
 const EVOLUTION_METRICS = {
-  socEndPct: { label: "SoC final", axis: "Estado del ES al cruzar la línea (%)", format: (v) => `${v.toFixed(0)} %` },
-  socMinPct: { label: "SoC mínimo", axis: "Punto más bajo del ES en la vuelta (%)", format: (v) => `${v.toFixed(0)} %` },
-  deployMj: { label: "Desplegada", axis: "Energía desplegada por vuelta (MJ)", format: (v) => `${v.toFixed(2)} MJ` },
-  recoverMj: { label: "Recuperada", axis: "Energía recuperada por vuelta (MJ)", format: (v) => `${v.toFixed(2)} MJ` },
-  clippingPct: { label: "Clipping", axis: "% del tiempo de vuelta en clipping", format: (v) => `${v.toFixed(1)} %` },
-  superclipPct: { label: "Superclipping", axis: "% del tiempo de vuelta en superclipping", format: (v) => `${v.toFixed(1)} %` },
+  socEndPct: { label: "SoC at end", axis: "ES state crossing the line (%)", format: (v) => `${v.toFixed(0)} %` },
+  socMinPct: { label: "Minimum SoC", axis: "Lowest ES point on the lap (%)", format: (v) => `${v.toFixed(0)} %` },
+  deployMj: { label: "Deployed", axis: "Energy deployed per lap (MJ)", format: (v) => `${v.toFixed(2)} MJ` },
+  recoverMj: { label: "Recovered", axis: "Energy recovered per lap (MJ)", format: (v) => `${v.toFixed(2)} MJ` },
+  clippingPct: { label: "Clipping", axis: "% of lap time clipping", format: (v) => `${v.toFixed(1)} %` },
+  superclipPct: { label: "Superclipping", axis: "% of lap time superclipping", format: (v) => `${v.toFixed(1)} %` },
 };
 
 function evolutionCard(data, ui, rerender, trackChart) {
@@ -1022,10 +1022,10 @@ function evolutionCard(data, ui, rerender, trackChart) {
 
   const card = chartCard({
     id: "energy-evolution",
-    title: `Evolución por vuelta · ${metric.label}`,
+    title: `Lap-by-lap evolution · ${metric.label}`,
     meta: [`${data.drivers.length} coche(s)`, "ESTIMADO"],
     controls: [segmented({
-      label: "Métrica",
+      label: "Metric",
       options: Object.entries(EVOLUTION_METRICS).map(([value, m]) => ({ value, label: m.label })),
       value: ui.metric,
       onChange: (v) => { ui.metric = v; rerender(); },
@@ -1033,8 +1033,8 @@ function evolutionCard(data, ui, rerender, trackChart) {
     filename: `evolucion-${ui.metric}`,
     context: exportContext,
     methodology: data.methodology,
-    note: "Una vuelta dice lo que hizo un piloto una vez. Una tanda dice lo que estaba "
-      + "haciendo el equipo, y un cambio de patrón a mitad es la parte interesante.",
+    note: "One lap says what a driver did once. A stint says what the team was doing, and a "
+      + "change of pattern halfway through is the interesting part.",
     csv: () => data.drivers.flatMap((d) => d.laps.map((l) => ({ piloto: d.driver, ...l }))),
   });
   const host = el("div.chart");
@@ -1054,14 +1054,14 @@ function evolutionTable(data) {
     fmtPct(l.clippingPct), fmtPct(l.superclipPct),
     CONFIDENCE_LABEL[l.confidence] || DASH,
   ]));
-  const head = ["Piloto", "V", "Tiempo", "Comp.", "SoC ini", "SoC fin", "SoC mín",
+  const head = ["Driver", "L", "Time", "Comp.", "SoC start", "SoC end", "SoC min",
     "Desp.", "Recup.", "Frenada", "Lift", "Superclip", "Clip %", "Superclip %", "Conf."];
 
   return chartCard({
     id: "energy-evolution-table",
-    title: "Vuelta a vuelta",
+    title: "Lap by lap",
     meta: [`${rows.length} vueltas`, "ESTIMADO"],
-    filename: "energia-vuelta-a-vuelta",
+    filename: "energy-lap-by-lap",
     context: exportContext,
     methodology: data.methodology,
     csv: () => data.drivers.flatMap((d) => d.laps.map((l) => ({ piloto: d.driver, ...l }))),
@@ -1090,18 +1090,18 @@ function evolutionTable(data) {
 /* Session ranking                                                            */
 /* ========================================================================== */
 async function loadRanking(slot, trackChart) {
-  mount(slot, loadingCard("Ranking energético"));
+  mount(slot, loadingCard("Energy ranking"));
   let data;
   try {
     data = await api.energyRanking(state.base);
   } catch (error) {
-    mount(slot, plainCard("Ranking energético", emptyState("No disponible", error.message)));
+    mount(slot, plainCard("Energy ranking", emptyState("Not available", error.message)));
     return;
   }
   const usable = data.drivers.filter((d) => d.available);
   if (!usable.length) {
-    mount(slot, plainCard("Ranking energético",
-      emptyState("Sin estimaciones", "Ninguna vuelta de esta sesión soporta el modelo.")));
+    mount(slot, plainCard("Energy ranking",
+      emptyState("No estimates", "No lap in this session supports the model.")));
     return;
   }
 
@@ -1115,36 +1115,36 @@ async function loadRanking(slot, trackChart) {
 
 const RANK_METRICS = {
   clippingPct: {
-    label: "Clipping", axis: "% del tiempo de vuelta en clipping",
+    label: "Clipping", axis: "% of lap time clipping",
     format: (v) => `${v.toFixed(1)} %`, lower: true,
-    lede: "Cuánto de la vuelta pasa desplegando menos de lo que ese mismo coche despliega "
-      + "en el resto de la vuelta a la misma velocidad y marcha.",
+    lede: "How much of the lap is spent deploying less than that same car deploys over the "
+      + "rest of the lap at the same speed and gear.",
   },
   superclipPct: {
-    label: "Superclipping", axis: "% del tiempo de vuelta en superclipping",
+    label: "Superclipping", axis: "% of lap time superclipping",
     format: (v) => `${v.toFixed(1)} %`, lower: false,
-    lede: "Recuperar energía manteniendo el acelerador a fondo, típicamente al final de una recta.",
+    lede: "Recovering energy while holding full throttle, typically at the end of a straight.",
   },
   superclipMj: {
-    label: "Superclip MJ", axis: "Energía recuperada en superclipping (MJ)",
+    label: "Superclip MJ", axis: "Energy recovered while superclipping (MJ)",
     format: (v) => `${v.toFixed(2)} MJ`, lower: false,
-    lede: "Cuánta energía entra por esa vía en una vuelta.",
+    lede: "How much energy comes in that way over a lap.",
   },
   recoveredMj: {
-    label: "Recuperada", axis: "Energía recuperada por vuelta (MJ)",
+    label: "Recovered", axis: "Energy recovered per lap (MJ)",
     format: (v) => `${v.toFixed(2)} MJ`, lower: false,
-    lede: "Total recuperado. Es la mitad mejor determinada del modelo: la limita el "
-      + "reglamento, no los supuestos.",
+    lede: "Total recovered. It is the better determined half of the model: the regulations "
+      + "limit it, not the assumptions.",
   },
   deployedMj: {
-    label: "Desplegada", axis: "Energía desplegada por vuelta (MJ)",
+    label: "Deployed", axis: "Energy deployed per lap (MJ)",
     format: (v) => `${v.toFixed(2)} MJ`, lower: false,
-    lede: "Total desplegado. Depende más de los supuestos que la recuperación: mira la banda.",
+    lede: "Total deployed. It depends on the assumptions more than recovery does: look at the band.",
   },
   taperPct: {
-    label: "Recorte reglam.", axis: "% del tiempo bajo el recorte del artículo C5.2.8",
+    label: "Reg. taper", axis: "% of time under the article C5.2.8 taper",
     format: (v) => `${v.toFixed(1)} %`, lower: false,
-    lede: "Dónde el reglamento baja el techo del MGU-K por velocidad. Esto es OFICIAL, no estimado.",
+    lede: "Where the regulations lower the MGU-K ceiling with speed. This is OFFICIAL, not estimated.",
   },
 };
 
@@ -1174,10 +1174,10 @@ function rankingCard(data, drivers, ui, rerender, trackChart) {
     id: "energy-ranking",
     title: `Ranking · ${metric.label}`,
     exportTitle: `${metric.label} · ${data.sessionLabel || ""}`.trim(),
-    meta: [`${sorted.length} pilotos`, "mejor vuelta de cada uno",
+    meta: [`${sorted.length} drivers`, "each driver's best lap",
       ui.metric === "taperPct" ? "OFICIAL" : "ESTIMADO"],
     controls: [segmented({
-      label: "Métrica",
+      label: "Metric",
       options: Object.entries(RANK_METRICS).map(([value, m]) => ({ value, label: m.label })),
       value: ui.metric,
       onChange: (v) => { ui.metric = v; rerender(); },
@@ -1187,7 +1187,7 @@ function rankingCard(data, drivers, ui, rerender, trackChart) {
     methodology: data.methodology,
     note: metric.lede,
     csv: () => sorted.map((d) => ({
-      piloto: d.driver, equipo: d.team, vuelta: d.lap, tiempo: d.lapTime,
+      driver: d.driver, team: d.team, lap: d.lap, time: d.lapTime,
       desplegada_mj: d.deployedMj, recuperada_mj: d.recoveredMj,
       clipping_pct: d.clippingPct, superclipping_pct: d.superclipPct,
       superclip_mj: d.superclipMj, recorte_pct: d.taperPct,
@@ -1213,18 +1213,18 @@ function fingerprintCard(data, drivers, trackChart) {
     }),
     segments: FINGERPRINT.map(([key, label]) => ({ key, label, color: stateColor(key) })),
     format: (v) => `${v.toFixed(1)} %`,
-    tooltip: (p) => `<div class="tip-title">${p.label || ""}</div>${(p.value ?? 0).toFixed(1)} % de la vuelta`,
+    tooltip: (p) => `<div class="tip-title">${p.label || ""}</div>${(p.value ?? 0).toFixed(1)} % of the lap`,
   });
 
   const card = chartCard({
     id: "energy-fingerprint",
-    title: "Huella de gestión energética",
-    meta: [`${drivers.length} pilotos`, "% del tiempo de vuelta", "ESTIMADO"],
+    title: "Energy management footprint",
+    meta: [`${drivers.length} drivers`, "% of lap time", "ESTIMATED"],
     filename: "huella-energetica",
     context: exportContext,
     methodology: data.methodology,
-    note: "Cada vuelta repartida en estados mutuamente excluyentes. Dos coches con el mismo "
-      + "tiempo pueden llegar por caminos energéticos muy distintos, y esta es la forma de verlo.",
+    note: "Each lap split into mutually exclusive states. Two cars with the same lap time can "
+      + "get there by very different energy routes, and this is how to see it.",
     csv: () => drivers.map((d) => ({ piloto: d.driver, equipo: d.team, ...d.states })),
   });
   const host = el("div.chart");
@@ -1259,7 +1259,7 @@ function traceCsv(drivers) {
     if (!t?.distance) continue;
     for (let i = 0; i < t.distance.length; i++) {
       rows.push({
-        piloto: d.driver, vuelta: d.lap,
+        driver: d.driver, lap: d.lap,
         distance: t.distance[i], time: t.time?.[i], speed: t.speed?.[i],
         throttle: t.throttle?.[i], brake: t.brake?.[i], gear: t.gear?.[i],
         MGUK_est_kw: t.mgukKw?.[i],

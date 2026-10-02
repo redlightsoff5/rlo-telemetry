@@ -128,19 +128,19 @@ assert.match(energy, /rosterPromise\.then\(\(late\) => \{/,
 /* ---- 7. the main SoC chart is a total level in MJ ------------------------ */
 assert.match(energy, /t\.socAbsolute \? "socMj" : \(t\.socEstimatedMj \? "socEstimatedMj" : "socDeltaMj"\)/,
   "pinned level, else estimated total, else relative — in that order");
-assert.match(energy, /"SoC estimado"/, "named an estimate, never a bare SoC");
-assert.match(energy, /"SoC estimado · anclaje superior"/,
+assert.match(energy, /"Estimated SoC"/, "named an estimate, never a bare SoC");
+assert.match(energy, /"Estimated SoC · upper anchor"/,
   "and the anchor is part of the name when the level is not pinned");
 /* The sentence is split across a string concatenation in the source, so it is
    matched in the halves it is actually written in. */
-assert.match(energy, /Trayectoria anclada al mayor /,
+assert.match(energy, /anchored to the highest starting level/,
   "with the convention stated in the reader's own words");
-assert.match(energy, /nivel inicial compatible con la ventana reglamentaria de 4 MJ/);
-assert.match(energy, /no un SoC identificado/,
+assert.match(energy, /starting level compatible with the 4 MJ regulatory window/);
+assert.match(energy, /not an identified SoC/,
   "and explicitly not claimed as an identified absolute");
 /* The four numbers that describe the anchored trajectory. The peak touching
    the window ceiling IS the anchor, so it has to be visible. */
-assert.match(energy, /Recorrido estimado \(ini · máx · mín · fin\)/);
+assert.match(energy, /Estimated excursion \(start · max · min · end\)/);
 assert.match(energy, /soc\.estimatedPeakMj/);
 assert.match(energy, /soc\.estimatedMinMj/);
 /* The relative trace is still reachable: it is the honest fallback and a

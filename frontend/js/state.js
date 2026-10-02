@@ -26,7 +26,7 @@ export const state = {
   telemetryComparison: null, // Canonical LapRefs; populated by URL/developer path in Phase 1.
   // An exact LapRef handed to Energy by another surface (lap discovery, ideal
   // lap). Energy consumes it instead of picking its own default, which is what
-  // makes "Abrir en Energía" mean this lap rather than this driver's fastest.
+  // makes "Open in Energy" mean this lap rather than this driver's fastest.
   energyLapRef: null,
   // Which analysis tab the telemetry workspace should open on. Driving, braking
   // and dynamics are tabs of that workspace, not sections of their own, so
