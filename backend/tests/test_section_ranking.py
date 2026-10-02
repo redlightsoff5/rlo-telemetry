@@ -190,7 +190,7 @@ class LapAndAlignmentTests(unittest.TestCase):
         sector times. A row that does not add up is not an anchor."""
         c = car("ALO", sectors_sum_off=0.4)
         self.assertIsNone(c["knots"])
-        self.assertIn("no suman", c["anchorNote"])
+        self.assertIn("do not add up", c["anchorNote"])
 
     def test_an_unusable_trace_is_not_a_car(self):
         lap, tel = trace()
@@ -246,9 +246,9 @@ class CatalogueTests(unittest.TestCase):
         self.assertEqual(self.ids("corner"),
                          ["corner:1", "corner:2", "corner:7", "corner:20", "corner:21"])
         self.assertEqual(self.ids("straight"),
-                         ["straight:meta-1", "straight:2-7", "straight:7-20", "straight:21-meta"])
+                         ["straight:sf-1", "straight:2-7", "straight:7-20", "straight:21-sf"])
         self.assertEqual([s["name"] for s in self.catalogue["segments"] if s["type"] == "straight"],
-                         ["Tramo meta → T1", "Tramo T2 → T7", "Tramo T7 → T20", "Tramo T21 → meta"])
+                         ["Straight S/F → T1", "Straight T2 → T7", "Straight T7 → T20", "Straight T21 → S/F"])
         self.assertEqual(self.ids("named"), [])
 
     def test_every_entry_carries_metres_a_fraction_a_name_and_where_it_came_from(self):
@@ -278,7 +278,7 @@ class CatalogueTests(unittest.TestCase):
         for window in self.windows:
             entry = next(s for s in self.catalogue["segments"] if s["id"] == f"corner:{window['label']}")
             self.assertEqual((entry["start"], entry["end"]), (window["start"], window["end"]))
-            self.assertEqual(entry["name"], f"Curva T{window['label']}")
+            self.assertEqual(entry["name"], f"Turn {window['label']}")
 
     def test_a_straight_runs_from_one_window_edge_to_the_next_and_touches_neither(self):
         """The one boundary rule between the two kinds: a straight begins where
@@ -324,7 +324,7 @@ class CatalogueTests(unittest.TestCase):
 
     def test_the_types_offered_are_the_ones_with_something_to_offer(self):
         types = {t["type"]: t for t in self.catalogue["types"]}
-        self.assertEqual(types["straight"]["label"], "Tramos")
+        self.assertEqual(types["straight"]["label"], "Straights")
         self.assertEqual(list(types), ["sector", "corner", "straight", "group"])
         self.assertEqual(types["corner"]["count"], 5)
         self.assertEqual(types["straight"]["count"], 4)
@@ -336,7 +336,7 @@ class CatalogueTests(unittest.TestCase):
         catalogue = sr.segment_catalogue(ref, CORNERS)
         self.assertEqual([s for s in catalogue["segments"] if s["type"] == "sector"], [])
         self.assertEqual(catalogue["default"], "corner:1")
-        self.assertEqual(sr.resolve_section(None, catalogue, ref, CORNERS)["title"], "Curva T1")
+        self.assertEqual(sr.resolve_section(None, catalogue, ref, CORNERS)["title"], "Turn 1")
 
     def test_no_sectors_and_no_corners_is_a_stated_refusal(self):
         ref = car("NOR", sectors_sum_off=0.5)
@@ -356,7 +356,7 @@ class StraightNameTests(unittest.TestCase):
 
     def test_a_piece_is_named_for_the_corners_either_side_of_it(self):
         entry = self.by_id["straight:3-4"]
-        self.assertEqual(entry["name"], "Tramo T3 → T4")
+        self.assertEqual(entry["name"], "Straight T3 → T4")
         self.assertEqual(entry["label"], "T3 → T4")
         self.assertEqual(entry["id"], "straight:3-4")
 
@@ -365,11 +365,11 @@ class StraightNameTests(unittest.TestCase):
         straight and the piece that is a bend are named the same way, and only
         the published number tells them apart."""
         straight = self.by_id["straight:3-4"]
-        bend = self.by_id["straight:5-meta"]
+        bend = self.by_id["straight:5-sf"]
         self.assertEqual(straight["name"].split()[0], bend["name"].split()[0])
         self.assertGreater(straight["straightness"], 0.99)
         self.assertLess(bend["straightness"], 0.95)
-        self.assertIn("rectitud", straight["provenance"])
+        self.assertIn("straightness", straight["provenance"])
         self.assertEqual(straight["straightnessLaps"], 1)
 
     def test_the_number_is_the_median_of_the_field_not_of_one_lap(self):
@@ -392,20 +392,20 @@ class StraightNameTests(unittest.TestCase):
     def test_the_start_finish_straight_is_published_as_its_two_halves(self):
         """A lap begins and ends on the line, so a segment cannot cross it. Both
         halves say so in their name instead of pretending to be one piece."""
-        first, last = self.by_id["straight:meta-1"], self.by_id["straight:5-meta"]
-        self.assertEqual(first["name"], "Tramo meta → T1")
-        self.assertEqual(last["name"], "Tramo T5 → meta")
+        first, last = self.by_id["straight:sf-1"], self.by_id["straight:5-sf"]
+        self.assertEqual(first["name"], "Straight S/F → T1")
+        self.assertEqual(last["name"], "Straight T5 → S/F")
         self.assertTrue(first["startFinish"] and last["startFinish"])
         self.assertEqual(first["start"], 0.0)
         self.assertAlmostEqual(last["end"], self.ref["lapDistance"], places=1)
-        self.assertIn("dos mitades", first["provenance"])
+        self.assertIn("two halves", first["provenance"])
 
     def test_without_position_data_the_number_is_absent_rather_than_invented(self):
         lap, tel = trace(shape="stadium")
         ref = sr.car_from_lap("REF", lap, tel.drop(columns=["X", "Y"]))
         catalogue = sr.segment_catalogue(ref, STADIUM_CORNERS, None)
         entry = next(s for s in catalogue["segments"] if s["id"] == "straight:3-4")
-        self.assertEqual(entry["name"], "Tramo T3 → T4", "the name does not depend on it")
+        self.assertEqual(entry["name"], "Straight T3 → T4", "the name does not depend on it")
         self.assertIsNone(entry.get("straightness"))
         self.assertIsNone(entry.get("straightnessLaps"))
         self.assertNotIn("rectitud", entry["provenance"])
@@ -446,7 +446,7 @@ class ResolveTests(unittest.TestCase):
 
     def test_a_corner_is_read_for_entry_minimum_and_exit(self):
         section = self.by_id("corner:7")
-        self.assertEqual(section["title"], "Curva T7")
+        self.assertEqual(section["title"], "Turn 7")
         self.assertEqual([m["key"] for m in section["metrics"]],
                          ["entrySpeed", "minSpeed", "exitSpeed"])
         self.assertEqual(section["highlight"], "minSpeed")
@@ -457,7 +457,7 @@ class ResolveTests(unittest.TestCase):
         self.assertEqual([m["key"] for m in section["metrics"]],
                          ["entrySpeed", "maxSpeed", "exitSpeed", "speedGain"])
         self.assertEqual(section["highlight"], "maxSpeed")
-        self.assertEqual([m["label"] for m in section["metrics"]][2], "Antes de frenar")
+        self.assertEqual([m["label"] for m in section["metrics"]][2], "Before braking")
 
     def test_a_mixed_section_claims_no_single_headline_number(self):
         for segment_id in ("sector:2", "group:20-21"):
@@ -469,7 +469,7 @@ class ResolveTests(unittest.TestCase):
 
     def test_a_corner_pair_runs_from_the_first_window_to_the_last(self):
         section = self.resolve({"type": "group", "from": "20", "to": "21"})
-        self.assertEqual(section["title"], "Sección T20–T21")
+        self.assertEqual(section["title"], "Section T20–T21")
         self.assertEqual(section["label"], "T20–T21")
         self.assertEqual(section["start"], self.windows[3]["start"])
         self.assertEqual(section["end"], self.windows[4]["end"])
@@ -479,7 +479,7 @@ class ResolveTests(unittest.TestCase):
         """The same tarmac cannot be two segments depending on how it was asked
         for, so from=7&to=7 answers with the corner and its own id."""
         section = self.resolve({"type": "group", "from": "7", "to": "7"})
-        self.assertEqual((section["id"], section["title"]), ("corner:7", "Curva T7"))
+        self.assertEqual((section["id"], section["title"]), ("corner:7", "Turn 7"))
 
     def test_a_backwards_pair_is_refused_not_turned_round(self):
         with self.assertRaises(ComparisonValidationError) as raised:
@@ -507,13 +507,13 @@ class ResolveTests(unittest.TestCase):
         with self.assertRaises(ComparisonValidationError) as raised:
             sr.resolve_section({"type": "segment", "id": "sector:2"}, catalogue, ref, CORNERS)
         self.assertEqual(raised.exception.code, "section_unavailable")
-        self.assertIn("no suman", raised.exception.message)
+        self.assertIn("do not add up", raised.exception.message)
 
     def test_a_range_is_named_by_its_metres_and_only_captioned_by_its_corners(self):
         """"No inventes nombres falsos": a range that happens to contain T20
         and T21 did not earn their name. It is a range."""
         section = self.resolve({"type": "range", "start": 3200.0, "end": 3650.0, "domain": 4000.0})
-        self.assertEqual(section["title"], "Sección 3200 m – 3650 m")
+        self.assertEqual(section["title"], "Section 3200 m – 3650 m")
         self.assertEqual(section["cornersInside"], ["20", "21"])
         self.assertNotIn("T20", section["title"])
 
@@ -787,12 +787,12 @@ class EndpointTests(unittest.TestCase):
         response = self.get(**{"from": "20", "to": "21"})
         self.assertEqual(response.status_code, 200, response.get_data(as_text=True))
         body = response.get_json()
-        self.assertEqual(body["section"]["title"], "Sección T20–T21")
+        self.assertEqual(body["section"]["title"], "Section T20–T21")
         self.assertEqual([r["driver"] for r in body["rows"]], ["NOR", "ALO"])
         self.assertEqual(body["counts"], {"ranked": 2, "excluded": 1, "drivers": 3})
         ghost = body["excluded"][0]
         self.assertEqual((ghost["driver"], ghost["code"]), ("GHO", "no_lap"))
-        self.assertEqual(ghost["reason"], "Sin vuelta cronometrada en esta sesión")
+        self.assertEqual(ghost["reason"], "No timed lap in this session")
         for key in ("map", "corners", "catalogue", "methodology", "resolution", "reference", "event"):
             self.assertIn(key, body)
         self.assertEqual(body["resolution"], RES)
@@ -805,7 +805,7 @@ class EndpointTests(unittest.TestCase):
     def test_a_segment_is_asked_for_by_its_catalogue_id(self):
         body = self.get(segment="corner:7").get_json()
         self.assertEqual(body["section"]["id"], "corner:7")
-        self.assertEqual(body["section"]["title"], "Curva T7")
+        self.assertEqual(body["section"]["title"], "Turn 7")
         self.assertEqual([m["key"] for m in body["section"]["metrics"]],
                          ["entrySpeed", "minSpeed", "exitSpeed"])
         self.assertTrue(all(r["minSpeed"] is not None for r in body["rows"]))
@@ -864,7 +864,7 @@ class EndpointTests(unittest.TestCase):
         self.assertEqual(len(body["rows"]), 2)
         # A driver the canonical resolver refuses is left out with ITS reason.
         self.assertEqual([e["driver"] for e in body["excluded"]], ["GHO"])
-        self.assertIn("representativa", body["excluded"][0]["reason"])
+        self.assertIn("representative", body["excluded"][0]["reason"])
 
 
 if __name__ == "__main__":

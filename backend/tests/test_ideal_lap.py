@@ -171,15 +171,19 @@ class EndpointTests(unittest.TestCase):
     def test_no_synthetic_telemetry_is_produced(self):
         """Gate F4: the ideal lap is numbers, not a manufactured trace."""
         payload = self._get().get_json()
-        serialised = str(payload)
+        # The DATA, not the prose: the methodology block says in words that no
+        # telemetry is synthesised, and scanning it for the word "telemetry"
+        # would fail the payload for making exactly the promise being checked.
+        data = {k: v for k, v in payload.items() if k != "methodology"}
+        serialised = str(data)
         for forbidden in ("speed", "throttle", "brake", "distance", "telemetry"):
             self.assertNotIn(forbidden, serialised.lower(),
                              f"ideal lap payload must not carry {forbidden}")
-        self.assertIn("no se sintetiza", payload["methodology"]["limitations"])
+        self.assertIn("none is synthesised", payload["methodology"]["limitations"])
 
     def test_the_methodology_states_the_deletion_rule(self):
         payload = self._get().get_json()
-        self.assertIn("borradas", payload["methodology"]["filtering"])
+        self.assertIn("deleted", payload["methodology"]["filtering"])
 
 
 if __name__ == "__main__":

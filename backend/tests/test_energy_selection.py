@@ -124,7 +124,7 @@ class EligibilityTests(unittest.TestCase):
         row._car = RuntimeError("network gone")
         result = lap_energy_eligibility(row)
         self.assertFalse(result["available"])
-        self.assertIn("No se pudo leer", result["reason"])
+        self.assertIn("could not be read", result["reason"])
 
     def test_the_check_never_runs_the_energy_model(self):
         """The whole point: eligibility costs inputs, not a solve."""

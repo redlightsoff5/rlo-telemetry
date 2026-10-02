@@ -195,12 +195,12 @@ def seasons():
 def schedule():
     year = request.args.get("year", type=int)
     if not year:
-        return _api_error("Falta el parámetro ?year")
+        return _api_error("The ?year parameter is missing")
     try:
         sched = fastf1.get_event_schedule(year, include_testing=False)
     except Exception as exc:  # noqa: BLE001
         log.exception("schedule failed")
-        return _api_error(f"No se pudo cargar el calendario {year}: {exc}", 502)
+        return _api_error(f"The {year} calendar could not be loaded: {exc}", 502)
 
     events = []
     for _, ev in sched.iterrows():
@@ -232,13 +232,13 @@ def session_results():
     rnd = request.args.get("round", type=int)
     code = request.args.get("session", default="R")
     if not (year and rnd):
-        return _api_error("Faltan los parámetros ?year y ?round")
+        return _api_error("The ?year and ?round parameters are missing")
 
     try:
         session = _load_session(year, rnd, code, laps=True, telemetry=False)
     except Exception as exc:  # noqa: BLE001
         log.exception("session load failed")
-        return _api_error(f"No se pudo cargar la sesión: {exc}", 502)
+        return _api_error(f"The session could not be loaded: {exc}", 502)
 
     results = []
     res = session.results
@@ -325,7 +325,7 @@ def laps():
     rnd = request.args.get("round", type=int)
     code = request.args.get("session", default="R")
     if not (year and rnd):
-        return _api_error("Faltan los parámetros ?year y ?round")
+        return _api_error("The ?year and ?round parameters are missing")
 
     session = None
     try:
@@ -334,7 +334,7 @@ def laps():
     except fastf1.exceptions.DataNotLoadedError:
         return _laps_unavailable_error(session)
     except Exception as exc:  # noqa: BLE001
-        return _api_error(f"No se pudo cargar la sesión: {exc}", 502)
+        return _api_error(f"The session could not be loaded: {exc}", 502)
 
     # Finishing/classification order, so the UI's "Top N" means the top N drivers.
     finish_pos = {}
@@ -550,7 +550,7 @@ def telemetry():
     wanted = request.args.get("drivers", default="")
     extra = request.args.get("extra", default="")
     if not (year and rnd):
-        return _api_error("Faltan los parámetros ?year y ?round")
+        return _api_error("The ?year and ?round parameters are missing")
 
     session = None
     try:
@@ -559,10 +559,10 @@ def telemetry():
     except fastf1.exceptions.DataNotLoadedError:
         return _laps_unavailable_error(session)
     except Exception as exc:  # noqa: BLE001
-        return _api_error(f"No se pudo cargar la sesión: {exc}", 502)
+        return _api_error(f"The session could not be loaded: {exc}", 502)
 
     if laps_df is None or laps_df.empty:
-        return _api_error("Sin datos de vueltas para esta sesión", 404)
+        return _api_error("No lap data for this session", 404)
 
     driver_laps = _parse_driver_laps(wanted)
     if not driver_laps and not extra:
@@ -593,7 +593,7 @@ def telemetry():
             raw.append(entry)
 
     if not raw:
-        return _api_error("No se pudo generar la telemetría para los pilotos solicitados", 404)
+        return _api_error("Telemetry could not be generated for the requested drivers", 404)
 
     # Shared grid = FRACTION of lap (0..1), not absolute metres. Each car's
     # measured lap distance differs (different line, sensor drift), so comparing
@@ -662,7 +662,7 @@ def standings():
     """Driver & constructor championship standings for a season (via Ergast)."""
     year = request.args.get("year", type=int)
     if not year:
-        return _api_error("Falta el parámetro ?year")
+        return _api_error("The ?year parameter is missing")
     try:
         from fastf1.ergast import Ergast
 
@@ -671,7 +671,7 @@ def standings():
         con = ergast.get_constructor_standings(season=year)
     except Exception as exc:  # noqa: BLE001
         log.exception("standings failed")
-        return _api_error(f"No se pudo cargar la clasificación: {exc}", 502)
+        return _api_error(f"The standings could not be loaded: {exc}", 502)
 
     def _frame(result):
         if not result.content:
@@ -713,7 +713,7 @@ def stints():
     rnd = request.args.get("round", type=int)
     code = request.args.get("session", default="R")
     if not (year and rnd):
-        return _api_error("Faltan los parámetros ?year y ?round")
+        return _api_error("The ?year and ?round parameters are missing")
 
     session = None
     try:
@@ -722,7 +722,7 @@ def stints():
     except fastf1.exceptions.DataNotLoadedError:
         return _laps_unavailable_error(session)
     except Exception as exc:  # noqa: BLE001
-        return _api_error(f"No se pudo cargar la sesión: {exc}", 502)
+        return _api_error(f"The session could not be loaded: {exc}", 502)
 
     # Order drivers by finishing position when we have results.
     order = None
@@ -770,7 +770,7 @@ def sectors():
     rnd = request.args.get("round", type=int)
     code = request.args.get("session", default="R")
     if not (year and rnd):
-        return _api_error("Faltan los parámetros ?year y ?round")
+        return _api_error("The ?year and ?round parameters are missing")
 
     session = None
     try:
@@ -779,7 +779,7 @@ def sectors():
     except fastf1.exceptions.DataNotLoadedError:
         return _laps_unavailable_error(session)
     except Exception as exc:  # noqa: BLE001
-        return _api_error(f"No se pudo cargar la sesión: {exc}", 502)
+        return _api_error(f"The session could not be loaded: {exc}", 502)
 
     rows = []
     for abbr, grp in laps_df.groupby("Driver"):
@@ -825,16 +825,16 @@ def weather():
     rnd = request.args.get("round", type=int)
     code = request.args.get("session", default="R")
     if not (year and rnd):
-        return _api_error("Faltan los parámetros ?year y ?round")
+        return _api_error("The ?year and ?round parameters are missing")
 
     try:
         session = _load_session(year, rnd, code, laps=False, telemetry=False, weather=True)
         wx = session.weather_data
     except Exception as exc:  # noqa: BLE001
-        return _api_error(f"No se pudo cargar el clima: {exc}", 502)
+        return _api_error(f"The weather could not be loaded: {exc}", 502)
 
     if wx is None or wx.empty:
-        return _api_error("Sin datos de clima para esta sesión", 404)
+        return _api_error("No weather data for this session", 404)
 
     minutes = [round(t.total_seconds() / 60, 2) for t in wx["Time"]]
     raining = bool(wx["Rainfall"].any())
@@ -864,7 +864,7 @@ def trackmap():
     code = request.args.get("session", default="R")
     driver = request.args.get("driver", default="").strip().upper()
     if not (year and rnd):
-        return _api_error("Faltan los parámetros ?year y ?round")
+        return _api_error("The ?year and ?round parameters are missing")
 
     session = None
     try:
@@ -873,10 +873,10 @@ def trackmap():
     except fastf1.exceptions.DataNotLoadedError:
         return _laps_unavailable_error(session)
     except Exception as exc:  # noqa: BLE001
-        return _api_error(f"No se pudo cargar la sesión: {exc}", 502)
+        return _api_error(f"The session could not be loaded: {exc}", 502)
 
     if laps_df is None or laps_df.empty:
-        return _api_error("Sin datos de vueltas para esta sesión", 404)
+        return _api_error("No lap data for this session", 404)
 
     try:
         if driver:
@@ -886,7 +886,7 @@ def trackmap():
             driver = lap["Driver"]
         tel = lap.get_telemetry()
     except Exception as exc:  # noqa: BLE001
-        return _api_error(f"No se pudo generar el mapa del circuito: {exc}", 502)
+        return _api_error(f"The circuit map could not be generated: {exc}", 502)
 
     step = max(1, len(tel) // 600)
     tel = tel.iloc[::step]
@@ -925,7 +925,7 @@ def positions():
     rnd = request.args.get("round", type=int)
     code = request.args.get("session", default="R")
     if not (year and rnd):
-        return _api_error("Faltan los parámetros ?year y ?round")
+        return _api_error("The ?year and ?round parameters are missing")
 
     session = None
     try:
@@ -934,7 +934,7 @@ def positions():
     except fastf1.exceptions.DataNotLoadedError:
         return _laps_unavailable_error(session)
     except Exception as exc:  # noqa: BLE001
-        return _api_error(f"No se pudo cargar la sesión: {exc}", 502)
+        return _api_error(f"The session could not be loaded: {exc}", 502)
 
     drivers = []
     for abbr, grp in laps_df.groupby("Driver"):
@@ -963,7 +963,7 @@ def degradation():
     rnd = request.args.get("round", type=int)
     code = request.args.get("session", default="R")
     if not (year and rnd):
-        return _api_error("Faltan los parámetros ?year y ?round")
+        return _api_error("The ?year and ?round parameters are missing")
 
     session = None
     try:
@@ -972,7 +972,7 @@ def degradation():
     except fastf1.exceptions.DataNotLoadedError:
         return _laps_unavailable_error(session)
     except Exception as exc:  # noqa: BLE001
-        return _api_error(f"No se pudo cargar la sesión: {exc}", 502)
+        return _api_error(f"The session could not be loaded: {exc}", 502)
 
     # Clean laps only (no in/out laps, no safety car) for a fair degradation view.
     df = laps_df.copy()
@@ -1042,9 +1042,9 @@ def stratsim():
     rnd = request.args.get("round", type=int)
     code = request.args.get("session", default="R")
     if not (year and rnd):
-        return _api_error("Faltan los parámetros ?year y ?round")
+        return _api_error("The ?year and ?round parameters are missing")
     if code not in ("R", "S"):
-        return _api_error("El simulador de estrategia solo aplica a carreras o sprints")
+        return _api_error("The strategy simulator only applies to races or sprints")
 
     session = None
     try:
@@ -1053,21 +1053,21 @@ def stratsim():
     except fastf1.exceptions.DataNotLoadedError:
         return _laps_unavailable_error(session)
     except Exception as exc:  # noqa: BLE001
-        return _api_error(f"No se pudo cargar la sesión: {exc}", 502)
+        return _api_error(f"The session could not be loaded: {exc}", 502)
     if laps_df is None or laps_df.empty:
-        return _api_error("Sin datos de vueltas para esta sesión", 404)
+        return _api_error("No lap data for this session", 404)
 
     df = lap_frame(session)
     if df.empty:
-        return _api_error("Sin datos de vueltas para esta sesión", 404)
+        return _api_error("No lap data for this session", 404)
     total_laps = int(df["LapNumber"].max())
 
     data, filtering = strategy_dataset(df, "race")
     model = fit_pace_model(data)
     if model is None:
         return _api_error(
-            "No hay vueltas representativas suficientes para ajustar el modelo "
-            "de estrategia en esta carrera.", 404)
+            "There are not enough representative laps to fit the strategy model "
+            "for this race.", 404)
 
     pit = pit_loss_model(df, data)
 
@@ -1147,9 +1147,9 @@ def stratsim():
             # no record of what practice scrubbed, so none is modelled here.
             "newUsedKnown": True,
             "inventoryKnown": False,
-            "note": "Se sabe si un juego era nuevo o usado y con cuántas vueltas "
-                    "empezó, pero no qué juegos le quedaban al piloto: los datos "
-                    "públicos no publican el inventario de neumáticos.",
+            "note": "Whether a set was new or used and how many laps it started on is "
+                    "known, but not which sets the driver had left: public data does "
+                    "not publish the tyre inventory.",
         },
     }
     for strategy in strategies:
@@ -1196,7 +1196,7 @@ def pitstops():
     rnd = request.args.get("round", type=int)
     code = request.args.get("session", default="R")
     if not (year and rnd):
-        return _api_error("Faltan los parámetros ?year y ?round")
+        return _api_error("The ?year and ?round parameters are missing")
     session = None
     try:
         session = _load_session(year, rnd, code, laps=True, telemetry=False)
@@ -1204,9 +1204,9 @@ def pitstops():
     except fastf1.exceptions.DataNotLoadedError:
         return _laps_unavailable_error(session)
     except Exception as exc:  # noqa: BLE001
-        return _api_error(f"No se pudo cargar la sesión: {exc}", 502)
+        return _api_error(f"The session could not be loaded: {exc}", 502)
     if laps_df is None or laps_df.empty:
-        return _api_error("Sin datos de vueltas para esta sesión", 404)
+        return _api_error("No lap data for this session", 404)
 
     stops = []
     for abbr, grp in laps_df.groupby("Driver"):
@@ -1263,7 +1263,7 @@ def speedmetrics():
     rnd = request.args.get("round", type=int)
     code = request.args.get("session", default="R")
     if not (year and rnd):
-        return _api_error("Faltan los parámetros ?year y ?round")
+        return _api_error("The ?year and ?round parameters are missing")
     session = None
     try:
         session = _load_session(year, rnd, code, laps=True, telemetry=True)
@@ -1271,9 +1271,9 @@ def speedmetrics():
     except fastf1.exceptions.DataNotLoadedError:
         return _laps_unavailable_error(session)
     except Exception as exc:  # noqa: BLE001
-        return _api_error(f"No se pudo cargar la sesión: {exc}", 502)
+        return _api_error(f"The session could not be loaded: {exc}", 502)
     if laps_df is None or laps_df.empty:
-        return _api_error("Sin datos de vueltas para esta sesión", 404)
+        return _api_error("No lap data for this session", 404)
 
     # Corner positions (distance along the lap) for apex-speed extraction.
     corners = []
@@ -1327,7 +1327,7 @@ def speedmetrics():
             "cornerSpeeds": corner_speeds,
         })
     if not drivers:
-        return _api_error("No se pudo generar telemetría de vueltas rápidas", 404)
+        return _api_error("Fastest-lap telemetry could not be generated", 404)
     drivers.sort(key=lambda d: d["lapSeconds"])
     # One entry per team = that team's fastest lap (for the map & throttle chart).
     teams = {}
@@ -1351,7 +1351,7 @@ def track_evolution():
     rnd = request.args.get("round", type=int)
     code = request.args.get("session", default="Q")
     if not (year and rnd):
-        return _api_error("Faltan los parámetros ?year y ?round")
+        return _api_error("The ?year and ?round parameters are missing")
     session = None
     try:
         session = _load_session(year, rnd, code, laps=True, telemetry=False)
@@ -1359,9 +1359,9 @@ def track_evolution():
     except fastf1.exceptions.DataNotLoadedError:
         return _laps_unavailable_error(session)
     except Exception as exc:  # noqa: BLE001
-        return _api_error(f"No se pudo cargar la sesión: {exc}", 502)
+        return _api_error(f"The session could not be loaded: {exc}", 502)
     if laps_df is None or laps_df.empty:
-        return _api_error("Sin datos de vueltas para esta sesión", 404)
+        return _api_error("No lap data for this session", 404)
 
     df = laps_df.copy()
     df["secs"] = df["LapTime"].dt.total_seconds()
@@ -1370,7 +1370,7 @@ def track_evolution():
     df["is_pit"] = df["PitInTime"].notna() | df["PitOutTime"].notna()
     df = df[~df["is_pit"]].dropna(subset=["secs", "LapStartTime"])
     if len(df) < 12:
-        return _api_error("No hay suficientes vueltas limpias para la evolución de pista", 404)
+        return _api_error("There are not enough clean laps for track evolution", 404)
     df["min"] = df["LapStartTime"].dt.total_seconds() / 60
     t0, t1 = float(df["min"].min()), float(df["min"].max())
     n = 12
@@ -1387,7 +1387,7 @@ def track_evolution():
             "driver": best["Driver"], "median": round(float(w["secs"].median()), 3),
         })
     if len(windows) < 3:
-        return _api_error("No hay suficientes vueltas limpias para la evolución de pista", 404)
+        return _api_error("There are not enough clean laps for track evolution", 404)
     first, last = windows[0]["seconds"], min(w["seconds"] for w in windows)
     return jsonify({
         "year": year, "round": rnd, "session": code, "windows": windows,
@@ -1405,9 +1405,9 @@ def truepace():
     rnd = request.args.get("round", type=int)
     code = request.args.get("session", default="R")
     if not (year and rnd):
-        return _api_error("Faltan los parámetros ?year y ?round")
+        return _api_error("The ?year and ?round parameters are missing")
     if code not in ("R", "S"):
-        return _api_error("El ritmo real (corregido por gasolina) solo aplica a carreras o sprints")
+        return _api_error("True pace (fuel corrected) only applies to races or sprints")
     session = None
     try:
         session = _load_session(year, rnd, code, laps=True, telemetry=False)
@@ -1415,9 +1415,9 @@ def truepace():
     except fastf1.exceptions.DataNotLoadedError:
         return _laps_unavailable_error(session)
     except Exception as exc:  # noqa: BLE001
-        return _api_error(f"No se pudo cargar la sesión: {exc}", 502)
+        return _api_error(f"The session could not be loaded: {exc}", 502)
     if laps_df is None or laps_df.empty:
-        return _api_error("Sin datos de vueltas para esta sesión", 404)
+        return _api_error("No lap data for this session", 404)
 
     df = laps_df.copy()
     df["secs"] = df["LapTime"].dt.total_seconds()
@@ -1453,7 +1453,7 @@ def truepace():
         rows.append({"driver": abbr, "team": g.iloc[0].get("Team"), "color": color,
                      "truePace": round(tp, 3), "rawMedian": round(float(g["secs"].median()), 3), "laps": int(len(g))})
     if not rows:
-        return _api_error("No hay suficientes vueltas limpias", 404)
+        return _api_error("There are not enough clean laps", 404)
     rows.sort(key=lambda r: r["truePace"])
     best = rows[0]["truePace"]
     for r in rows:
@@ -1474,7 +1474,7 @@ def championship():
 
     year = request.args.get("year", type=int)
     if not year:
-        return _api_error("Falta el parámetro ?year")
+        return _api_error("The ?year parameter is missing")
     hit = _champ_cache.get(year)
     if hit and _time.time() - hit["ts"] < 600:
         return jsonify(hit["data"])
@@ -1485,9 +1485,9 @@ def championship():
         drv = ergast.get_driver_standings(season=year)
         con = ergast.get_constructor_standings(season=year)
     except Exception as exc:  # noqa: BLE001
-        return _api_error(f"No se pudo cargar la clasificación: {exc}", 502)
+        return _api_error(f"The standings could not be loaded: {exc}", 502)
     if not drv.content:
-        return _api_error("Aún no hay clasificación para esta temporada.", 404)
+        return _api_error("There are no standings for this season yet.", 404)
 
     try:
         sched = fastf1.get_event_schedule(year, include_testing=False)
@@ -1553,7 +1553,7 @@ def braking():
     code = request.args.get("session", default="R")
     wanted = request.args.get("drivers", default="")
     if not (year and rnd):
-        return _api_error("Faltan los parámetros ?year y ?round")
+        return _api_error("The ?year and ?round parameters are missing")
     session = None
     try:
         session = _load_session(year, rnd, code, laps=True, telemetry=True)
@@ -1561,9 +1561,9 @@ def braking():
     except fastf1.exceptions.DataNotLoadedError:
         return _laps_unavailable_error(session)
     except Exception as exc:  # noqa: BLE001
-        return _api_error(f"No se pudo cargar la sesión: {exc}", 502)
+        return _api_error(f"The session could not be loaded: {exc}", 502)
     if laps_df is None or laps_df.empty:
-        return _api_error("Sin datos de vueltas para esta sesión", 404)
+        return _api_error("No lap data for this session", 404)
 
     try:
         ci = session.get_circuit_info()
@@ -1571,7 +1571,7 @@ def braking():
     except Exception:  # noqa: BLE001
         corners = []
     if not corners:
-        return _api_error("Sin información de curvas para este circuito", 404)
+        return _api_error("No corner information for this circuit", 404)
 
     # "ABBR" or "ABBR:LAP". A lap number that is present is the lap analysed.
     # This used to call pick_fastest() unconditionally, so selecting lap 4
@@ -1588,7 +1588,7 @@ def braking():
         except ValueError:
             lap_no = 0
         if lap_no <= 0:
-            return _api_error(f"Número de vuelta no válido para {abbr}: {lap_txt!r}", 400)
+            return _api_error(f"Invalid lap number for {abbr}: {lap_txt!r}", 400)
         picks.append((abbr, lap_no))
     if not picks:
         fastest = laps_df.dropna(subset=["LapTime"]).sort_values("LapTime").drop_duplicates("Driver")
@@ -1605,7 +1605,7 @@ def braking():
                 if match.empty:
                     # Refused, never substituted.
                     return _api_error(
-                        f"La vuelta {lap_no} de {abbr} no existe en esta sesión.", 422)
+                        f"Lap {lap_no} for {abbr} does not exist in this session.", 422)
                 lap = match.iloc[0]
             else:
                 lap = d_laps.pick_fastest()
@@ -1628,7 +1628,7 @@ def braking():
                     "lapTime": _td_to_str(lap.get("LapTime")), "corners": rows})
 
     if not out:
-        return _api_error("No se pudo generar el análisis de frenadas", 404)
+        return _api_error("The braking analysis could not be generated", 404)
     return jsonify({"year": year, "round": rnd, "session": code,
                     "corners": [c["label"] for c in corners], "drivers": out})
 
@@ -1642,7 +1642,7 @@ def longruns():
     rnd = request.args.get("round", type=int)
     code = request.args.get("session", default="FP2")
     if not (year and rnd):
-        return _api_error("Faltan los parámetros ?year y ?round")
+        return _api_error("The ?year and ?round parameters are missing")
     session = None
     try:
         session = _load_session(year, rnd, code, laps=True, telemetry=False)
@@ -1650,9 +1650,9 @@ def longruns():
     except fastf1.exceptions.DataNotLoadedError:
         return _laps_unavailable_error(session)
     except Exception as exc:  # noqa: BLE001
-        return _api_error(f"No se pudo cargar la sesión: {exc}", 502)
+        return _api_error(f"The session could not be loaded: {exc}", 502)
     if laps_df is None or laps_df.empty:
-        return _api_error("Sin datos de vueltas para esta sesión", 404)
+        return _api_error("No lap data for this session", 404)
 
     runs = []
     df = laps_df.copy()
@@ -1724,7 +1724,7 @@ def briefing():
     year = request.args.get("year", type=int)
     rnd = request.args.get("round", type=int)
     if not (year and rnd):
-        return _api_error("Faltan los parámetros ?year y ?round")
+        return _api_error("The ?year and ?round parameters are missing")
     ck = f"{year}-{rnd}"
     hit = _briefing_cache.get(ck)
     if hit and _time.time() - hit["ts"] < 3600:
@@ -1734,7 +1734,7 @@ def briefing():
         event = fastf1.get_event(year, rnd)
         ev_name, ev_loc = event["EventName"], event["Location"]
     except Exception as exc:  # noqa: BLE001
-        return _api_error(f"No se pudo cargar el evento: {exc}", 502)
+        return _api_error(f"The event could not be loaded: {exc}", 502)
 
     from fastf1.ergast import Ergast
     ergast = Ergast()
@@ -1810,9 +1810,9 @@ def keymoments():
     rnd = request.args.get("round", type=int)
     code = request.args.get("session", default="R")
     if not (year and rnd):
-        return _api_error("Faltan los parámetros ?year y ?round")
+        return _api_error("The ?year and ?round parameters are missing")
     if code not in ("R", "S"):
-        return _api_error("Los momentos clave solo aplican a carreras o sprints")
+        return _api_error("Key moments only apply to races or sprints")
     session = None
     try:
         session = _load_session(year, rnd, code, laps=True, telemetry=False)
@@ -1820,9 +1820,9 @@ def keymoments():
     except fastf1.exceptions.DataNotLoadedError:
         return _laps_unavailable_error(session)
     except Exception as exc:  # noqa: BLE001
-        return _api_error(f"No se pudo cargar la sesión: {exc}", 502)
+        return _api_error(f"The session could not be loaded: {exc}", 502)
     if laps_df is None or laps_df.empty:
-        return _api_error("Sin datos de vueltas para esta sesión", 404)
+        return _api_error("No lap data for this session", 404)
 
     total_laps = int(laps_df["LapNumber"].max())
     pos = {}      # abbr -> {lap: position}
@@ -1868,8 +1868,8 @@ def keymoments():
             cur = None
     events = [{
         "lap": e["from"], "type": e["kind"],
-        "text": ("🔴 Bandera roja" if e["kind"] == "red" else "🚨 Safety Car" if e["kind"] == "sc" else "⚠️ Virtual Safety Car")
-                + (f" (vueltas {e['from']}–{e['to']})" if e["to"] > e["from"] else f" (vuelta {e['from']})"),
+        "text": ("🔴 Red flag" if e["kind"] == "red" else "🚨 Safety Car" if e["kind"] == "sc" else "⚠️ Virtual Safety Car")
+                + (f" (laps {e['from']}\u2013{e['to']})" if e["to"] > e["from"] else f" (lap {e['from']})"),
     } for e in events]
 
     # Start: biggest movers on lap 1 vs the grid.
@@ -1899,7 +1899,7 @@ def keymoments():
             around = {lap, lap - 1, lap + 1}
             if pitlaps[ab] & around or pitlaps.get(victim, set()) & around:
                 continue
-            events.append({"lap": lap, "type": "overtake", "text": f"⚔️ V{lap}: {ab} adelanta a {victim} por la P{p_now}"})
+            events.append({"lap": lap, "type": "overtake", "text": f"\u2694\ufe0f L{lap}: {ab} passes {victim} for P{p_now}"})
 
     # Undercuts: A pits, the rival directly ahead pits within 3 laps, A comes out ahead.
     for ab, pl in pitlaps.items():
@@ -1915,7 +1915,7 @@ def keymoments():
                 continue
             check = min(r_stop + 1, total_laps)
             if (pos.get(ab, {}).get(check) or 99) < (pos.get(rival, {}).get(check) or 99):
-                events.append({"lap": check, "type": "undercut", "text": f"🔧 Undercut: {ab} salta a {rival} parando en la v{p_lap} (rival paró en la v{r_stop})"})
+                events.append({"lap": check, "type": "undercut", "text": f"\U0001f527 Undercut: {ab} jumps {rival} by stopping on lap {p_lap} (rival stopped on lap {r_stop})"})
 
     # Decisive lap: from when did the winner lead uninterrupted?
     winner = next((ab for ab, p in finish.items() if p == 1), None)
@@ -1934,11 +1934,12 @@ def keymoments():
         comps = [str(c) for c in stints.sort_values("LapNumber")["Compound"].dropna().unique()]
         best_mover = max(((ab, grid[ab] - finish[ab]) for ab in finish if ab in grid and grid[ab] > 0), key=lambda t: t[1], default=None)
         sc_n = sum(1 for e in events if e["type"] == "sc")
-        summary = (f"{names.get(winner, winner)} ganó saliendo P{grid.get(winner, '?')}"
-                   + (f" con {n_stops} parada(s) ({'→'.join(comps)})" if n_stops is not None else "")
-                   + (f". Lideró desde la vuelta {led_from} de {total_laps}" if led_from else "")
-                   + (f". {sc_n} Safety Car" if sc_n else ". Sin Safety Car")
-                   + (f". El más combativo: {best_mover[0]} remontó {best_mover[1]} posiciones" if best_mover and best_mover[1] >= 3 else "") + ".")
+        ARROW = "→"
+        summary = (f"{names.get(winner, winner)} won from P{grid.get(winner, '?')}"
+                   + (f" with {n_stops} stop(s) ({ARROW.join(comps)})" if n_stops is not None else "")
+                   + (f". Led from lap {led_from} of {total_laps}" if led_from else "")
+                   + (f". {sc_n} Safety Car" if sc_n else ". No Safety Car")
+                   + (f". Biggest mover: {best_mover[0]} gained {best_mover[1]} places" if best_mover and best_mover[1] >= 3 else "") + ".")
 
     events.sort(key=lambda e: (e["lap"], e["type"] != "sc"))
     # Grid -> finish position change per driver (for the diverging bar chart).
@@ -2003,7 +2004,7 @@ def power_units():
     rnd = request.args.get("round", type=int)
     code = request.args.get("session", default="R")
     if not (year and rnd):
-        return _api_error("Faltan los parámetros ?year y ?round")
+        return _api_error("The ?year and ?round parameters are missing")
 
     session = None
     try:
@@ -2012,7 +2013,7 @@ def power_units():
     except fastf1.exceptions.DataNotLoadedError:
         return _laps_unavailable_error(session)
     except Exception as exc:  # noqa: BLE001
-        return _api_error(f"No se pudo cargar la sesión: {exc}", 502)
+        return _api_error(f"The session could not be loaded: {exc}", 502)
 
     rows = []
     fastest = (
@@ -2102,13 +2103,13 @@ def season():
     """Round-by-round results + championship points progression."""
     year = request.args.get("year", type=int)
     if not year:
-        return _api_error("Falta el parámetro ?year")
+        return _api_error("The ?year parameter is missing")
     try:
         races = _season_race_results(year)
     except Exception as exc:  # noqa: BLE001
-        return _api_error(f"No se pudo cargar la temporada: {exc}", 502)
+        return _api_error(f"The season could not be loaded: {exc}", 502)
     if not races:
-        return _api_error("Aún no hay carreras disputadas en esta temporada.", 404)
+        return _api_error("No races have been run yet this season.", 404)
 
     rounds = []
     cumulative = {}
@@ -2165,13 +2166,13 @@ def driver_ranking():
     """Algorithmic season performance rating from race results."""
     year = request.args.get("year", type=int)
     if not year:
-        return _api_error("Falta el parámetro ?year")
+        return _api_error("The ?year parameter is missing")
     try:
         races = _season_race_results(year)
     except Exception as exc:  # noqa: BLE001
-        return _api_error(f"No se pudo cargar la temporada: {exc}", 502)
+        return _api_error(f"The season could not be loaded: {exc}", 502)
     if not races:
-        return _api_error("Aún no hay carreras disputadas en esta temporada.", 404)
+        return _api_error("No races have been run yet this season.", 404)
 
     agg = {}
     for _rnd, _name, _country, df, sprint_pts in races:
@@ -2247,7 +2248,7 @@ def development():
 
     year = request.args.get("year", type=int)
     if not year:
-        return _api_error("Falta el parámetro ?year")
+        return _api_error("The ?year parameter is missing")
     hit = _dev_cache.get(year)
     if hit and _time.time() - hit["ts"] < 600:
         return jsonify(hit["data"])
@@ -2287,7 +2288,7 @@ def development():
         for team, t_best in best.items():
             team_series.setdefault(team, {})[r] = round((t_best - pole) / pole * 100, 3)
     if not labels:
-        return _api_error("Aún no hay clasificaciones disputadas en esta temporada.", 404)
+        return _api_error("No qualifying sessions have been run yet this season.", 404)
 
     teams = []
     for team, series in team_series.items():
@@ -2421,7 +2422,7 @@ def h2h():
     d1 = (request.args.get("d1") or "").upper()
     d2 = (request.args.get("d2") or "").upper()
     if not year:
-        return _api_error("Falta el parámetro ?year")
+        return _api_error("The ?year parameter is missing")
 
     cached = _h2h_cache.get(year)
     if cached and _time.time() - cached["ts"] < 600:
@@ -2430,9 +2431,9 @@ def h2h():
         try:
             agg, per_round = _h2h_season_stats(year)
         except Exception as exc:  # noqa: BLE001
-            return _api_error(f"No se pudo cargar la temporada: {exc}", 502)
+            return _api_error(f"The season could not be loaded: {exc}", 502)
         if not agg:
-            return _api_error("Aún no hay carreras disputadas en esta temporada.", 404)
+            return _api_error("No races have been run yet this season.", 404)
         _h2h_cache[year] = {"ts": _time.time(), "agg": agg, "per_round": per_round}
 
     drivers_list = sorted(
@@ -2441,7 +2442,7 @@ def h2h():
     if not (d1 and d2):
         return jsonify({"year": year, "drivers": drivers_list})
     if d1 not in agg or d2 not in agg:
-        return _api_error("Piloto no encontrado en esta temporada", 404)
+        return _api_error("Driver not found in this season", 404)
 
     # Field-wide metrics -> percentile radar (100 = best of the field).
     def metric(fn):
@@ -2518,7 +2519,7 @@ def h2h():
         "d1": card(d1), "d2": card(d2),
         "duels": {"race": duel_race, "quali": duel_quali, "sprint": duel_sprint},
         "hasSprints": sum(duel_sprint) > 0,
-        "radarAxes": ["Clasificación", "Ritmo carrera", "Consistencia", "Remontadas", "Fiabilidad", "Puntos/carrera"],
+        "radarAxes": ["Qualifying", "Race pace", "Consistency", "Places gained", "Reliability", "Points/race"],
         "rounds": rounds_detail,
     })
 
@@ -2542,7 +2543,7 @@ def race_engineering():
     rnd = request.args.get("round", type=int)
     code = request.args.get("session", default="R")
     if not (year and rnd):
-        return _api_error("Faltan los parámetros ?year y ?round")
+        return _api_error("The ?year and ?round parameters are missing")
 
     session = None
     try:
@@ -2551,7 +2552,7 @@ def race_engineering():
     except fastf1.exceptions.DataNotLoadedError:
         return _laps_unavailable_error(session)
     except Exception as exc:  # noqa: BLE001
-        return _api_error(f"No se pudo cargar la sesión: {exc}", 502)
+        return _api_error(f"The session could not be loaded: {exc}", 502)
 
     results = session.results
     grid_finish = {}
@@ -2620,26 +2621,26 @@ def race_engineering():
         if len(paced) >= 2:
             bp, second = paced[0], paced[1]
             gap = round(second["median"] - bp["median"], 3)
-            insights.append(f"Mejor ritmo de carrera: {bp['driver']} (mediana {secs_str(bp['median'])}), {gap:+.3f}s/vuelta por delante de {second['driver']}.")
+            insights.append(f"Best race pace: {bp['driver']} (median {secs_str(bp['median'])}), {gap:+.3f}s/lap ahead of {second['driver']}.")
         elif paced:
-            insights.append(f"Mejor ritmo de carrera: {paced[0]['driver']} (mediana {secs_str(paced[0]['median'])}).")
+            insights.append(f"Best race pace: {paced[0]['driver']} (median {secs_str(paced[0]['median'])}).")
         fl = [d for d in drivers if d["best"] is not None]
         if fl:
             fastest = min(fl, key=lambda d: d["best"])
-            insights.append(f"Vuelta rápida: {fastest['driver']} ({secs_str(fastest['best'])}).")
+            insights.append(f"Fastest lap: {fastest['driver']} ({secs_str(fastest['best'])}).")
         cons = [d for d in drivers if d["consistency"] is not None and d["lapsCompleted"] > 10]
         if cons:
             mc = min(cons, key=lambda d: d["consistency"])
-            insights.append(f"Más constante: {mc['driver']} (±{mc['consistency']:.3f}s entre vueltas).")
+            insights.append(f"Most consistent: {mc['driver']} (\u00b1{mc['consistency']:.3f}s between laps).")
         managed = [d for d in drivers if d["avgDeg"] is not None and sum(s["laps"] for s in d["stints"]) > 10]
         if managed:
             tm = min(managed, key=lambda d: d["avgDeg"])
-            insights.append(f"Mejor gestión de neumáticos: {tm['driver']} (~{tm['avgDeg']:+.2f}s/vuelta de degradación).")
+            insights.append(f"Best tyre management: {tm['driver']} (~{tm['avgDeg']:+.2f}s/lap of degradation).")
         for sec, label in (("s1", "sector 1"), ("s2", "sector 2"), ("s3", "sector 3")):
             valid = [d for d in drivers if d.get(sec) is not None]
             if valid:
                 bs = min(valid, key=lambda d: d[sec])
-                insights.append(f"Más rápido en {label}: {bs['driver']} ({bs[sec]:.3f}s).")
+                insights.append(f"Quickest in {label}: {bs['driver']} ({bs[sec]:.3f}s).")
         movers = [d for d in drivers if d["gained"] is not None]
         if movers:
             mv = max(movers, key=lambda d: d["gained"])
@@ -2648,11 +2649,11 @@ def race_engineering():
         tops = [d for d in drivers if d["topSpeed"] is not None]
         if tops:
             ts = max(tops, key=lambda d: d["topSpeed"])
-            insights.append(f"Velocidad máxima: {ts['driver']} ({ts['topSpeed']:.0f} km/h).")
+            insights.append(f"Top speed: {ts['driver']} ({ts['topSpeed']:.0f} km/h).")
         theo = [d for d in drivers if d["theoretical"] is not None]
         if theo:
             bt = min(theo, key=lambda d: d["theoretical"])
-            insights.append(f"Mejor vuelta teórica: {bt['driver']} ({secs_str(bt['theoretical'])}, suma de mejores sectores).")
+            insights.append(f"Best theoretical lap: {bt['driver']} ({secs_str(bt['theoretical'])}, sum of best sectors).")
 
     return jsonify({"year": year, "round": rnd, "session": code, "drivers": drivers, "insights": insights})
 
@@ -2671,7 +2672,7 @@ def pace():
     rnd = request.args.get("round", type=int)
     code = request.args.get("session", default="R")
     if not (year and rnd):
-        return _api_error("Faltan los parámetros ?year y ?round")
+        return _api_error("The ?year and ?round parameters are missing")
 
     session = None
     try:
@@ -2680,7 +2681,7 @@ def pace():
     except fastf1.exceptions.DataNotLoadedError:
         return _laps_unavailable_error(session)
     except Exception as exc:  # noqa: BLE001
-        return _api_error(f"No se pudo cargar la sesión: {exc}", 502)
+        return _api_error(f"The session could not be loaded: {exc}", 502)
 
     finish_pos = {}
     if session.results is not None and not session.results.empty:
@@ -2718,7 +2719,7 @@ def gaps():
     rnd = request.args.get("round", type=int)
     code = request.args.get("session", default="R")
     if not (year and rnd):
-        return _api_error("Faltan los parámetros ?year y ?round")
+        return _api_error("The ?year and ?round parameters are missing")
 
     session = None
     try:
@@ -2727,7 +2728,7 @@ def gaps():
     except fastf1.exceptions.DataNotLoadedError:
         return _laps_unavailable_error(session)
     except Exception as exc:  # noqa: BLE001
-        return _api_error(f"No se pudo cargar la sesión: {exc}", 502)
+        return _api_error(f"The session could not be loaded: {exc}", 502)
 
     finish_pos = {}
     if session.results is not None and not session.results.empty:
@@ -2747,7 +2748,7 @@ def gaps():
             times[abbr] = d
 
     if not times:
-        return _api_error("Sin datos de tiempos para el gráfico de diferencias", 404)
+        return _api_error("No timing data for the gap chart", 404)
 
     all_laps = sorted({ln for d in times.values() for ln in d})
     leader = {ln: min(d[ln] for d in times.values() if ln in d) for ln in all_laps}
@@ -2804,15 +2805,16 @@ def _live_pending_payload(year, rnd, code):
             start = start.tz_localize("UTC")
         dur = pd.Timedelta(hours=2.5 if code == "R" else 1.5)
         if now < start - pd.Timedelta(minutes=5):
-            msg = "La sesión aún no se ha disputado. Vuelve cuando haya terminado — los datos se publican poco después."
+            msg = "The session has not run yet. Come back once it has finished \u2014 the data is published shortly after."
         elif now < start + dur:
             live_now = True
-            msg = ("🔴 Sesión en curso. F1 no ofrece los datos en abierto durante la sesión (bloquea el acceso hasta que termina), "
-                   "así que la torre de tiempos aparecerá aquí automáticamente en cuanto se publiquen — normalmente pocos minutos después de la bandera a cuadros.")
+            msg = ("\U0001f534 Session in progress. F1 does not serve the data openly while a session runs (access is "
+                   "blocked until it ends), so the timing tower will appear here automatically as soon as it is "
+                   "published \u2014 usually a few minutes after the chequered flag.")
         else:
-            msg = "La sesión ha terminado — esperando a que F1 publique los datos (suele tardar unos minutos). Esta pantalla se actualiza sola."
+            msg = "The session has finished \u2014 waiting for F1 to publish the data (it usually takes a few minutes). This screen refreshes itself."
     else:
-        msg = "Aún no hay datos para esta sesión — F1 los publica poco después de que termine. Esta pantalla se actualiza sola."
+        msg = "There is no data for this session yet \u2014 F1 publishes it shortly after it ends. This screen refreshes itself."
     return {
         "year": year, "round": rnd, "session": code,
         "live": live_now, "pending": True, "message": msg,
@@ -2828,7 +2830,7 @@ def live():
     rnd = request.args.get("round", type=int)
     code = request.args.get("session", default="R")
     if not (year and rnd):
-        return _api_error("Faltan los parámetros ?year y ?round")
+        return _api_error("The ?year and ?round parameters are missing")
 
     # Short TTL cache: the frontend polls every 15 s (per client) and a fastf1
     # load attempt is expensive — one attempt per 20 s serves everyone.
@@ -2841,7 +2843,7 @@ def live():
         session = _load_session(year, rnd, code, laps=True, telemetry=False)
         laps_df = session.laps
         if laps_df is None or laps_df.empty:
-            raise fastf1.exceptions.DataNotLoadedError("sin vueltas")
+            raise fastf1.exceptions.DataNotLoadedError("no laps")
     except Exception:  # noqa: BLE001 — not published yet (live/future) or load error
         payload = _live_pending_payload(year, rnd, code)
         _live_cache.update(key=key, ts=_time.time(), payload=payload)
@@ -2928,8 +2930,8 @@ def news():
         except Exception:  # noqa: BLE001
             continue
     return _api_error(
-        "No se pudieron obtener las noticias de F1 ahora mismo (puede que el feed no "
-        "sea accesible desde esta red). Inténtalo más tarde.", 503)
+        "The F1 news could not be fetched right now (the feed may not be reachable from "
+        "this network). Try again later.", 503)
 
 
 @app.route("/api/dominance")
@@ -2943,7 +2945,7 @@ def dominance():
     extra = request.args.get("extra", default="")
     mode = request.args.get("mode", default="speed")
     if not (year and rnd):
-        return _api_error("Faltan los parámetros ?year y ?round")
+        return _api_error("The ?year and ?round parameters are missing")
 
     session = None
     try:
@@ -2952,9 +2954,9 @@ def dominance():
     except fastf1.exceptions.DataNotLoadedError:
         return _laps_unavailable_error(session)
     except Exception as exc:  # noqa: BLE001
-        return _api_error(f"No se pudo cargar la sesión: {exc}", 502)
+        return _api_error(f"The session could not be loaded: {exc}", 502)
     if laps_df is None or laps_df.empty:
-        return _api_error("Sin datos de vueltas para esta sesión", 404)
+        return _api_error("No lap data for this session", 404)
 
     # Combine base-session picks with extra laps from other sessions/years.
     # Any number of laps (2+): at each point of the track the fastest one leads.
@@ -2988,7 +2990,7 @@ def dominance():
         meta.append({"driver": abbr, "color": color, "lapTime": _td_to_str(lap.get("LapTime")), "lapNumber": _clean(lap.get("LapNumber")), "tag": tag})
 
     if len(tels) < 2:
-        return _api_error("Se necesitan dos pilotos con telemetría para el mapa de dominancia", 404)
+        return _api_error("Two drivers with telemetry are needed for the dominance map", 404)
 
     a = tels[0]
     dist_a = a["Distance"].to_numpy(dtype=float)

@@ -183,7 +183,7 @@ class VerdictTests(unittest.TestCase):
         one = dm.verdict([("VER", {"seconds": 10.0, "se": 0.01, "laps": 5}), ("NOR", None)], 0.0)
         self.assertEqual(one["status"], "unavailable")
         self.assertEqual(one["nominal"], "VER")
-        self.assertIn("Sólo un piloto", one["reason"])
+        self.assertIn("Only one driver", one["reason"])
 
 
 # --------------------------------------------------------------------------- #
@@ -249,7 +249,7 @@ class PayloadTests(unittest.TestCase):
         body = dm.dominance_payload(fleet, catalogue, tight)
         short = [row for row in body["segments"] if row["status"] == "unavailable"]
         self.assertEqual([row["id"] for row in short], ["straight:7-8"])
-        self.assertIn("por debajo del mínimo", short[0]["reason"])
+        self.assertIn("below the", short[0]["reason"])
         self.assertAlmostEqual(body["metres"]["won"] + body["metres"]["tie"]
                                + body["metres"]["unavailable"], body["metres"]["lap"], places=1)
 
@@ -302,9 +302,9 @@ class PayloadTests(unittest.TestCase):
         body = self.build({"FAS": [240.0, 240.1, 240.0, 239.9],
                            "SLO": [220.0, 220.1, 220.0, 219.9]})
         text = " ".join(body["methodology"].values())
-        self.assertIn("mediana", text)
-        self.assertIn("empate técnico", text)
-        self.assertIn("no puede distinguirlos", text)
+        self.assertIn("MEDIAN", text)
+        self.assertIn("technical tie", text)
+        self.assertIn("cannot tell them apart", text)
 
 
 # --------------------------------------------------------------------------- #

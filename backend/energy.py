@@ -276,12 +276,12 @@ OTHER_REGEN_SUBSTATES = (
 )
 
 SUBSTATE_LABELS = {
-    "MODEL_RESIDUAL_REGEN": "Residual del modelo",
-    "THROTTLE_TRANSITION": "Transicion de pedal",
-    "NON_BRAKE_DECEL": "Deceleracion sin freno",
-    "CORNER_PARTIAL": "Gas parcial en curva",
-    "STRAIGHT_LIFT_UNKNOWN": "Levantada en recta",
-    "UNCLASSIFIED": "Sin clasificar",
+    "MODEL_RESIDUAL_REGEN": "Model residual",
+    "THROTTLE_TRANSITION": "Pedal transition",
+    "NON_BRAKE_DECEL": "Deceleration without braking",
+    "CORNER_PARTIAL": "Partial throttle in a corner",
+    "STRAIGHT_LIFT_UNKNOWN": "Lift on a straight",
+    "UNCLASSIFIED": "Unclassified",
 }
 
 # How much observable loss beyond drag counts as evidence that something is
@@ -297,15 +297,15 @@ DEPLOY_STATES = ("DEPLOY", "CLIPPING", "REGULATORY_TAPER")
 
 STATE_LABELS = {
     "SUPERCLIPPING": "Superclipping",
-    "BRAKING_REGEN": "Recuperación en frenada",
+    "BRAKING_REGEN": "Braking recovery",
     "LIFT_COAST_REGEN": "Lift & coast",
-    "PARTIAL_THROTTLE_REGEN": "Gas parcial",
-    "OTHER_REGEN": "Otra recuperación",
+    "PARTIAL_THROTTLE_REGEN": "Partial throttle",
+    "OTHER_REGEN": "Other recovery",
     "CLIPPING": "Clipping",
-    "REGULATORY_TAPER": "Recorte reglamentario",
-    "DEPLOY": "Despliegue",
-    "NEUTRAL": "Neutro",
-    "UNKNOWN": "Sin datos",
+    "REGULATORY_TAPER": "Regulatory taper",
+    "DEPLOY": "Deployment",
+    "NEUTRAL": "Neutral",
+    "UNKNOWN": "No data",
 }
 
 
@@ -359,17 +359,17 @@ def air_density(session, params_rho: float | None = None) -> tuple[float, str]:
     try:
         wx = session.weather_data
         if wx is None or wx.empty:
-            return DEFAULT_RHO, "sin datos meteorológicos"
+            return DEFAULT_RHO, "no weather data"
         temp_c = float(pd.to_numeric(wx["AirTemp"], errors="coerce").median())
         pressure_hpa = float(pd.to_numeric(wx["Pressure"], errors="coerce").median())
         if not (np.isfinite(temp_c) and np.isfinite(pressure_hpa)):
-            return DEFAULT_RHO, "sin datos meteorológicos"
+            return DEFAULT_RHO, "no weather data"
         if not (-20 < temp_c < 60 and 800 < pressure_hpa < 1100):
-            return DEFAULT_RHO, "meteorología fuera de rango"
+            return DEFAULT_RHO, "weather out of range"
         rho = (pressure_hpa * 100.0) / (R_AIR * (temp_c + 273.15))
         return float(rho), f"{temp_c:.0f} °C · {pressure_hpa:.0f} hPa"
     except Exception:  # noqa: BLE001
-        return DEFAULT_RHO, "sin datos meteorológicos"
+        return DEFAULT_RHO, "no weather data"
 
 
 def condition_lap(car: pd.DataFrame, position: pd.DataFrame | None) -> LapSignals | None:
@@ -409,12 +409,12 @@ def condition_lap(car: pd.DataFrame, position: pd.DataFrame | None) -> LapSignal
 
     notes = []
     if dropped:
-        notes.append(f"{dropped} muestras descartadas por lectura no física o reloj no monótono.")
+        notes.append(f"{dropped} samples discarded for a non-physical reading or a non-monotonic clock.")
 
     gaps = int((np.diff(t) > ENERGY_THRESHOLDS["max_gap_s"]).sum())
     if gaps:
-        notes.append(f"{gaps} huecos de más de {ENERGY_THRESHOLDS['max_gap_s']:.2f} s: "
-                     "esos intervalos no aportan energía a la cuenta.")
+        notes.append(f"{gaps} gaps longer than {ENERGY_THRESHOLDS['max_gap_s']:.2f} s: "
+                     "those intervals contribute no energy to the count.")
 
     # Road profile and racing-line curvature, from the position feed. Both are
     # properties of the track read at the car's distances.
@@ -436,7 +436,7 @@ def condition_lap(car: pd.DataFrame, position: pd.DataFrame | None) -> LapSignal
                 if m.sum() > 30:
                     curvature = _curvature(pd_dist[m], px[m], py[m], d)
     else:
-        notes.append("Sin datos de posición: el desnivel y la curvatura entran como cero.")
+        notes.append("No position data: elevation and curvature enter as zero.")
 
     return LapSignals(t=t, v=v_kmh / 3.6, d=d, z=z, throttle=thr, brake=brk,
                       gear=gear, rpm=rpm, curvature=curvature, raw=raw,
@@ -810,9 +810,9 @@ def estimate_energy_store_state(dyn: Dynamics, mguk: MgukEstimate,
             e0_low_mj=None, e0_high_mj=None, absolute=False, span_mj=span,
             deployed_mj=deployed, recovered_mj=recovered, feasible=False,
             recharge_excess_mj=excess, step_mj=step_mj,
-            reason=(f"El recorrido energético reconstruido ({span:.2f} MJ) no cabe en la "
-                    f"ventana de {window_mj:.1f} MJ del artículo C5.2.9. El modelo no "
-                    "puede describir esta vuelta y no publica un SoC."))
+            reason=(f"The reconstructed energy excursion ({span:.2f} MJ) does not fit inside the "
+                    f"{window_mj:.1f} MJ window of article C5.2.9. The model cannot describe "
+                    "this lap and publishes no SoC."))
 
     e0_low = -lo
     e0_high = window_mj - hi
@@ -828,9 +828,8 @@ def estimate_energy_store_state(dyn: Dynamics, mguk: MgukEstimate,
         deployed_mj=deployed, recovered_mj=recovered, feasible=True,
         recharge_excess_mj=excess, step_mj=step_mj,
         reason="" if absolute else
-        (f"El nivel absoluto no queda determinado: cualquier arranque entre "
-         f"{e0_low:.2f} y {e0_high:.2f} MJ satisface las restricciones. "
-         "Se publica el estado RELATIVO."))
+        (f"The absolute level is not determined: any start between {e0_low:.2f} and "
+         f"{e0_high:.2f} MJ satisfies the constraints. The RELATIVE state is published."))
 
 
 # --------------------------------------------------------------------------- #
@@ -1303,8 +1302,8 @@ def sensitivity_band(sig: LapSignals, p: VehicleParams, reg: EnergyRegulation,
     return {"band": band, "byParameter": per_param,
             "ranges": {k: num(v, 4) for k, v in ranges.items()},
             "cdaFromCalibration": cda_frac is not None,
-            "note": ("La eficiencia térmica y el área resistiva están confundidas entre "
-                     "sí: se mueven por separado, así que la banda es conservadora.")}
+            "note": ("Thermal efficiency and the resistive area are confounded with each "
+                     "other: they are moved separately, so the band is conservative.")}
 
 
 def solve_lap(sig: LapSignals, p: VehicleParams, reg: EnergyRegulation,
@@ -1371,16 +1370,16 @@ def grade_confidence(sig: LapSignals, dyn: Dynamics, mguk: MgukEstimate,
     usable_share = float(np.sum(dyn.dt[dyn.usable]) / total_t) if total_t else 0.0
     if usable_share < 0.97:
         score -= 1
-        reasons.append(f"Sólo el {usable_share * 100:.1f} % del tiempo cae en intervalos "
-                       "suficientemente cortos para sostener un cálculo energético.")
+        reasons.append(f"Only {usable_share * 100:.1f} % of the time falls in intervals short "
+                       "enough to support an energy calculation.")
 
     gross = store.deployed_mj + store.recovered_mj
     residual_share = mguk.residual_mj / gross if gross > 0 else 1.0
     if residual_share > 0.15:
         score -= 1
-        reasons.append(f"El {residual_share * 100:.0f} % de la energía que exige la dinámica "
-                       "queda fuera de lo que permite el reglamento: el modelo no "
-                       "describe bien esta vuelta.")
+        reasons.append(f"{residual_share * 100:.0f} % of the energy the dynamics demand falls "
+                       "outside what the regulations allow: the model does not describe "
+                       "this lap well.")
     elif residual_share > 0.07:
         reasons.append(f"Residual del modelo {residual_share * 100:.0f} %.")
 
@@ -1390,7 +1389,7 @@ def grade_confidence(sig: LapSignals, dyn: Dynamics, mguk: MgukEstimate,
 
     if not store.absolute:
         score = min(score, 2)
-        reasons.append("El nivel absoluto del ES no queda determinado; sólo el estado relativo.")
+        reasons.append("The absolute ES level is not determined; only the relative state is.")
 
     # Saturation on the DEPLOY side only. The regen side is supposed to sit on
     # its ceiling — that is why recovery is the well-determined half of this
@@ -1399,33 +1398,32 @@ def grade_confidence(sig: LapSignals, dyn: Dynamics, mguk: MgukEstimate,
     saturated = float(np.sum(dyn.dt[pinned]) / total_t) if total_t else 0.0
     if saturated > 0.40:
         score -= 1
-        reasons.append(f"El {saturated * 100:.0f} % de la vuelta despliega clavada en el "
-                       "techo reglamentario: ahí el resultado lo decide la restricción, "
-                       "no la física.")
+        reasons.append(f"{saturated * 100:.0f} % of the lap deploys pinned at the regulatory "
+                       "ceiling: there the result is decided by the constraint, not by "
+                       "the physics.")
 
     dep_band = (band.get("band") or {}).get("deployedMj")
     if dep_band is not None and store.deployed_mj > 0:
         rel = dep_band / store.deployed_mj
         if rel > 0.30:
             score -= 1
-            reasons.append(f"La incertidumbre del despliegue es ±{rel * 100:.0f} %.")
+            reasons.append(f"Deployment uncertainty is \u00b1{rel * 100:.0f} %.")
         elif rel > 0.18:
             reasons.append(f"Incertidumbre del despliegue ±{rel * 100:.0f} %.")
 
     if store.recharge_excess_mj > 0.01:
         score -= 1
         reasons.append(
-            f"El modelo pide recuperar {store.recharge_excess_mj:.2f} MJ por encima del "
-            "maximo que permite el articulo C5.2.10: la calibracion de este equipo no "
-            "describe bien este coche.")
+            f"The model asks to recover {store.recharge_excess_mj:.2f} MJ above the maximum "
+            "article C5.2.10 allows: this team's calibration does not describe this car well.")
 
     if calibration is not None and not calibration.identified:
         score -= 1
-        reasons.append("El area resistiva de este equipo no queda identificada: "
+        reasons.append("This team's resistive area is not identified: "
                        + (calibration.note or ""))
 
     if sig.gaps:
-        reasons.append(f"{sig.gaps} huecos de muestreo en la vuelta.")
+        reasons.append(f"{sig.gaps} sampling gaps on the lap.")
 
     level = {3: "HIGH", 2: "MEDIUM"}.get(max(score, 1), "LOW")
     return {
@@ -1766,7 +1764,7 @@ def calibrate_team(signals_by_driver: dict, base: VehicleParams,
             laps_used=0, drivers=drivers, per_driver={}, basis=basis,
             source_session=source_session, eta_thermal=base.eta_thermal,
             pu_family=family, identified=False, status="NOT_IDENTIFIED",
-            note="No hay vueltas rapidas utilizables para identificar el area resistiva.")
+            note="There are no usable quick laps to identify the resistive area.")
 
     fitted, low, high, score = fit_cda_bracket(pooled, base, reg)
     per_driver = {}
@@ -1783,7 +1781,7 @@ def calibrate_team(signals_by_driver: dict, base: VehicleParams,
             basis=basis, source_session=source_session,
             eta_thermal=base.eta_thermal, pu_family=family,
             identified=False, status="NOT_IDENTIFIED",
-            note="La busqueda no converge: ninguna area resistiva describe estas vueltas.")
+            note="The search does not converge: no resistive area describes these laps.")
 
     width = abs(high - low)
     rel_width = width / fitted if fitted > 0 else 1.0
@@ -1800,36 +1798,35 @@ def calibrate_team(signals_by_driver: dict, base: VehicleParams,
     if score > FIT_SCORE_USABLE:
         status = "NOT_IDENTIFIED"
         reasons.append(
-            f"Ninguna area describe estas vueltas: el mejor resultado deja el "
-            f"{score * 100:.1f} % de la energia sin explicar.")
+            f"No area describes these laps: the best result leaves {score * 100:.1f} % of "
+            f"the energy unexplained.")
     elif rel_width > FIT_WIDTH_USABLE:
         # An interval half as wide as the value itself is not a measurement of
         # anything. The identifiability matrix graded this case NOT_IDENTIFIED
         # while this function called it WEAKLY_IDENTIFIED, which meant the same
         # parameter had two different verdicts in the same report.
         status = "NOT_IDENTIFIED"
-        reasons.append(f"El intervalo compatible es mas ancho que el propio valor: "
+        reasons.append(f"The compatible interval is wider than the value itself: "
                        f"{low:.2f}-{high:.2f} m2 ({rel_width * 100:.0f} %).")
     elif score > FIT_SCORE_GOOD:
         status = "WEAKLY_IDENTIFIED"
-        reasons.append(f"Ajuste flojo: residual minimo {score * 100:.1f} %, "
-                       f"intervalo {low:.2f}-{high:.2f} m2.")
+        reasons.append(f"Weak fit: minimum residual {score * 100:.1f} %, "
+                       f"interval {low:.2f}-{high:.2f} m2.")
     elif rel_width > FIT_WIDTH_IDENTIFIED:
         status = "WEAKLY_IDENTIFIED"
-        reasons.append(f"El intervalo compatible es ancho: {low:.2f}-{high:.2f} m2 "
-                       f"({rel_width * 100:.0f} % del valor).")
+        reasons.append(f"The compatible interval is wide: {low:.2f}-{high:.2f} m2 "
+                       f"({rel_width * 100:.0f} % of the value).")
     else:
         status = "IDENTIFIED"
 
     if gap is not None and gap > TEAMMATE_AGREEMENT_LIMIT:
         status = "NOT_IDENTIFIED" if status == "NOT_IDENTIFIED" else "WEAKLY_IDENTIFIED"
         reasons.append(
-            f"Los dos coches del equipo piden areas distintas "
+            f"The team's two cars ask for different areas "
             f"({min(values):.2f} vs {max(values):.2f} m2, {gap * 100:.0f} %).")
 
-    note = "" if not reasons else (" ".join(reasons) + " El parametro absorbe estilo de "
-                                   "conduccion y error del mapa del ICE, asi que NO es un "
-                                   "area aerodinamica.")
+    note = "" if not reasons else (" ".join(reasons) + " The parameter absorbs driving style "
+                                   "and ICE map error, so it is NOT an aerodynamic area.")
 
     return Calibration(
         cda_eff=fitted,
@@ -1864,8 +1861,8 @@ def fit_pu_family(teams: dict, base: VehicleParams, reg: EnergyRegulation,
         cals = {t: calibrate_team(sigs, params, reg, basis, source_session, family)
                 for t, sigs in teams.items()}
         for c in cals.values():
-            c.note = (c.note + " Familia de un solo equipo: la eficiencia termica no se "
-                      "puede separar del area y se deja en el prior.").strip()
+            c.note = (c.note + " Single-team family: thermal efficiency cannot be separated "
+                      "from the area and is left at the prior.").strip()
         return eta, cals
 
     best = None
@@ -2218,7 +2215,7 @@ def build_traces(sig: LapSignals, dyn: Dynamics, mguk: MgukEstimate,
     # the Hungarian race lap: two arrays of different lengths.
     normalised = delta - float(np.max(delta)) + window_mj
     trace["socNormalisedMj"] = [num(float(x), 4) for x in normalised]
-    trace["socNormalisedConvention"] = "max(SoC) anclado al techo de la ventana reglamentaria"
+    trace["socNormalisedConvention"] = "max(SoC) anchored to the top of the regulatory window"
 
     # The uncertainty band. It is a share of the window, applied symmetrically:
     # the sensitivity walk gives one width for the lap, not a width per metre,
@@ -2350,8 +2347,8 @@ def analyse_lap(car: pd.DataFrame, position: pd.DataFrame | None,
         payload["reason"] = (store.reason if not store.feasible
                              else "; ".join(confidence["reasons"]))
         payload["message"] = (
-            "No se puede estimar la gestión energética de esta vuelta con "
-            "suficiente confianza. " + payload["reason"])
+            "The energy management of this lap cannot be estimated with enough "
+            "confidence. " + payload["reason"])
         return payload
 
     state, state_info, expected_kw, clip_prob, substate = classify_energy_states(
@@ -2377,8 +2374,8 @@ def analyse_lap(car: pd.DataFrame, position: pd.DataFrame | None,
         store.energy_mj = None
     if gated:
         store.reason = (
-            "Confianza baja: no se publica el nivel absoluto del ES, solo su "
-            "evolucion relativa dentro de la vuelta. " + (store.reason or "")).strip()
+            "Low confidence: the absolute ES level is not published, only its "
+            "relative evolution within the lap. " + (store.reason or "")).strip()
     totals = state_totals(state, dyn, mguk, store.step_mj)
     balance = energy_balance(store, totals, window)
     residual = model_residual(sig, dyn, mguk, params)
@@ -2413,7 +2410,7 @@ def analyse_lap(car: pd.DataFrame, position: pd.DataFrame | None,
             # constraints happen to pin it. Say so in the payload rather than
             # leaving a null for the UI to interpret.
             "absoluteReason": None if store.absolute else (
-                store.reason or "El nivel absoluto del ES no es observable con datos públicos"),
+                store.reason or "The absolute ES level is not observable from public data"),
             "startMj": num(store.e0_mj if store.absolute else None, 3),
             "startPct": num(store.e0_mj / window * 100
                             if (store.absolute and store.e0_mj is not None) else None, 1),
@@ -2451,10 +2448,10 @@ def analyse_lap(car: pd.DataFrame, position: pd.DataFrame | None,
                 if store.e0_high_mj is not None else None, 3),
             "estimatedAnchor": "upper" if store.e0_high_mj is not None else None,
             "estimatedAnchorNote": (
-                "Trayectoria anclada al mayor nivel inicial compatible con la ventana "
-                f"reglamentaria de {window:.1f} MJ (art. C5.2.9). Es una cota superior del "
-                "recorrido reconstruido, no un SoC identificado: el dato público no dice "
-                "dónde estaba el ES. El intervalo factible se publica al lado."
+                "Trajectory anchored to the highest starting level compatible with the "
+                f"{window:.1f} MJ regulatory window (art. C5.2.9). It is an upper bound on the "
+                "reconstructed excursion, not an identified SoC: public data does not say where "
+                "the ES was. The feasible interval is published alongside."
                 if store.e0_high_mj is not None else None),
             "bandPct": num(_soc_band_pct(band, window), 1),
             "reason": store.reason,
@@ -2690,13 +2687,13 @@ def push_lap_quality(sig: LapSignals, corners=None) -> dict:
     })
     state = driving_state(tel, basis="time")
     if state is None:
-        return {"ok": False, "reasons": ["sin estado de conduccion utilizable"]}
+        return {"ok": False, "reasons": ["no usable driving state"]}
     dyn_state = state
 
     if state["coast"] > PUSH_LAP_MAX_COAST_SHARE:
-        reasons.append(f"{state['coast']:.1f} % de la vuelta levantando")
+        reasons.append(f"{state['coast']:.1f} % of the lap coasting")
     if state["full"] < PUSH_LAP_MIN_FULL_SHARE:
-        reasons.append(f"solo {state['full']:.1f} % a fondo")
+        reasons.append(f"only {state['full']:.1f} % at full throttle")
 
     lc = estimate_lift_and_coast(tel, corners, context={})
     events = (lc or {}).get("count", 0)
@@ -2847,19 +2844,18 @@ def prepare_session(session, year: int, rnd: int, code: str, event: str | None,
     ctx.calibration_session = cal_code
     if not signals:
         ctx.notes.append(
-            "No hay vueltas rapidas limpias en ninguna sesion de la prueba: el area "
-            "resistiva queda sin identificar y la confianza baja en consecuencia.")
+            "There are no clean quick laps in any session of the event: the resistive "
+            "area is left unidentified and confidence drops accordingly.")
         return ctx
     if cal_code != code:
         ctx.notes.append(
-            f"El area resistiva se identifica sobre vueltas rapidas de {cal_code} de la "
-            f"misma prueba y se aplica aqui. Una vuelta de carrera se conduce con "
-            f"trafico, gestion de neumaticos y levantamientos, asi que no identifica "
-            f"un parametro fisico: sirve para APLICAR y COMPROBAR el modelo, no para "
-            f"ajustarlo.")
+            f"The resistive area is identified on quick laps from {cal_code} of the same "
+            f"event and applied here. A race lap is driven with traffic, tyre management "
+            f"and lifts, so it does not identify a physical parameter: it serves to APPLY "
+            f"and CHECK the model, not to fit it.")
     if refused:
         ctx.notes.append(
-            f"{len(refused)} vuelta(s) descartadas por no ser vueltas rapidas limpias.")
+            f"{len(refused)} lap(s) discarded for not being clean quick laps.")
 
     # Group the teams by power-unit family and fit each family together.
     by_family: dict[str, dict] = {}
@@ -2869,7 +2865,7 @@ def prepare_session(session, year: int, rnd: int, code: str, event: str | None,
     for family, teams in by_family.items():
         eta, cals = fit_pu_family(
             teams, cal_base, reg,
-            basis=f"{cal_code} - vueltas rapidas limpias, bracket de factibilidad",
+            basis=f"{cal_code} - clean quick laps, feasibility bracket",
             source_session=cal_code, family=family)
         ctx.families[family] = eta
         ctx.calibrations.update(cals)
@@ -2894,7 +2890,7 @@ def prepare_session(session, year: int, rnd: int, code: str, event: str | None,
 ENERGY_REQUIRED_CHANNELS = ("Speed", "Time", "Distance", "Throttle", "Brake", "nGear", "RPM")
 
 _CHANNEL_ES = {
-    "Speed": "velocidad", "Time": "tiempo", "Distance": "distancia",
+    "Speed": "speed", "Time": "time", "Distance": "distance",
     "Throttle": "acelerador", "Brake": "freno", "nGear": "marcha", "RPM": "RPM",
 }
 
@@ -2917,16 +2913,16 @@ def lap_energy_eligibility(lap_row) -> dict:
         car = lap_row.get_car_data().add_distance()
     except Exception as exc:  # noqa: BLE001
         return {"available": False, "samples": 0,
-                "reason": f"No se pudo leer la telemetría del coche ({type(exc).__name__})"}
+                "reason": f"The car telemetry could not be read ({type(exc).__name__})"}
     if car is None or car.empty:
         return {"available": False, "samples": 0,
-                "reason": "La vuelta no tiene telemetría de coche"}
+                "reason": "The lap has no car telemetry"}
 
     missing = [c for c in ENERGY_REQUIRED_CHANNELS if c not in car]
     if missing:
         names = ", ".join(_CHANNEL_ES.get(c, c) for c in missing)
         return {"available": False, "samples": int(len(car)),
-                "reason": f"Faltan datos de {names}"}
+                "reason": f"Missing {names} data"}
 
     # The same validity mask condition_lap uses, without building the signals.
     t = car["Time"].dt.total_seconds().to_numpy(dtype=float)
@@ -2942,7 +2938,7 @@ def lap_energy_eligibility(lap_row) -> dict:
     samples = int(ok.sum())
     if samples < minimum:
         return {"available": False, "samples": samples,
-                "reason": f"Solo {samples} muestras válidas; el modelo necesita {minimum}"}
+                "reason": f"Only {samples} valid samples; the model needs {minimum}"}
     return {"available": True, "samples": samples, "reason": None}
 
 
@@ -2975,12 +2971,12 @@ def analyse_driver_lap(session, ctx: SessionEnergy, abbr: str, lap_row,
 # --------------------------------------------------------------------------- #
 # 19. Methodology — the same block every energy chart shows behind its ⓘ
 # --------------------------------------------------------------------------- #
-def methodology(ctx: SessionEnergy, subject: str = "energía") -> dict:
+def methodology(ctx: SessionEnergy, subject: str = "energy") -> dict:
     reg = ctx.regulation
     doc = reg.to_json()["documents"]["technical"]
     recharge = reg.limits.get("recharge_per_lap")
     recharge_text = (
-        f"entre {recharge.low:g} y {recharge.high:g} MJ"
+        f"between {recharge.low:g} and {recharge.high:g} MJ"
         if recharge is not None and not recharge.known else "8,5 MJ")
     cal_note = ""
     for cal in ctx.calibrations.values():
@@ -2989,53 +2985,49 @@ def methodology(ctx: SessionEnergy, subject: str = "energía") -> dict:
             break
     return {
         "source": (
-            "Canales originales de coche de FastF1 — velocidad, acelerador, freno, "
-            "marcha y régimen — en su base de tiempos real, sin remuestrear. El perfil "
-            "de altitud y la curvatura de la trazada salen del feed de posición. "
-            "La densidad del aire sale de la meteorología de la sesión "
-            f"({ctx.rho_source}). Ninguno de esos canales es la potencia del MGU-K ni "
-            "el estado de carga: el feed público no los publica."),
+            "Original FastF1 car channels \u2014 speed, throttle, brake, gear and revs \u2014 on "
+            "their real time base, not resampled. The elevation profile and the curvature of "
+            "the line come from the position feed. Air density comes from the session weather "
+            f"({ctx.rho_source}). None of those channels is MGU-K power or state of charge: "
+            "the public feed does not publish them."),
         "filtering": (
-            "Se descartan muestras con lectura no física o reloj no monótono, y los "
-            "intervalos de más de "
-            f"{ENERGY_THRESHOLDS['max_gap_s']:.2f} s no aportan energía a la cuenta. "
-            "Se rechaza la vuelta entera si entra o sale de boxes, transcurre bajo "
-            "SC/VSC o bandera amarilla, o ha sido anulada."),
+            "Samples with a non-physical reading or a non-monotonic clock are discarded, and "
+            f"intervals longer than {ENERGY_THRESHOLDS['max_gap_s']:.2f} s contribute no energy "
+            "to the count. The whole lap is rejected if it enters or leaves the pits, runs "
+            "under SC/VSC or a yellow flag, or was deleted."),
         "calculation": (
-            "Balance longitudinal de ENERGÍA por intervalo — cinética, aerodinámica, "
-            "rodadura y desnivel — en vez de potencia por muestra: a 4 Hz, derivar la "
-            "velocidad muestra a muestra devuelve 1,9 g de aceleración longitudinal a "
-            "180 km/h, que ningún F1 hace. La potencia del ICE se acota con el límite "
-            "de flujo de energía de combustible de los artículos C5.2.3 y C5.2.4 y con "
-            "el par mínimo del mapa de demanda de C5.12.3; lo que queda es el MGU-K, "
-            "sujeto a C5.2.7 (350 kW absolutos), C5.2.8 (la curva potencia-velocidad) "
-            "y C5.2.11 (500 Nm al cigüeñal). Lo que la frenada pide por encima de eso "
-            "son los frenos de fricción, y NO se cuenta como recuperación. El estado "
-            "del ES se integra y su nivel inicial se resuelve como el único intervalo "
-            "compatible con la ventana de 4 MJ de C5.2.9."),
+            "A longitudinal ENERGY balance per interval \u2014 kinetic, aerodynamic, rolling and "
+            "elevation \u2014 rather than power per sample: at 4 Hz, differentiating speed sample "
+            "by sample returns 1.9 g of longitudinal acceleration at 180 km/h, which no F1 car "
+            "does. ICE power is bounded by the fuel energy flow limit of articles C5.2.3 and "
+            "C5.2.4 and by the minimum torque of the C5.12.3 demand map; what is left is the "
+            "MGU-K, subject to C5.2.7 (350 kW absolute), C5.2.8 (the power-speed curve) and "
+            "C5.2.11 (500 Nm at the crankshaft). Whatever the braking asks for beyond that is "
+            "the friction brakes, and is NOT counted as recovery. The ES state is integrated "
+            "and its starting level resolved as the only interval compatible with the 4 MJ "
+            "window of C5.2.9."),
         "assumptions": (
-            "Un área resistiva efectiva por equipo, calibrada exigiendo que la vuelta "
-            "cierre energéticamente, y un mapa del ICE lineal en el pedal. Ambos son "
-            "SUPUESTOS y están casi confundidos entre sí: no se publica como área "
-            "aerodinámica porque no lo es." + cal_note),
+            "One effective resistive area per team, calibrated by requiring the lap to close "
+            "energetically, and an ICE map linear in the pedal. Both are ASSUMPTIONS and are "
+            "nearly confounded with each other: it is not published as an aerodynamic area "
+            "because it is not one." + cal_note),
         "validation": (
-            "La reconstrucción se re-integra y se compara contra la velocidad real; el "
-            "residuo en km/h se publica con cada vuelta. Los estados energéticos "
-            "particionan la vuelta — un intervalo, un estado — y el desglose de "
-            "recuperación suma exactamente el total. La calibración se ajusta en unas "
-            "vueltas y el residuo se mide en otras."),
+            "The reconstruction is re-integrated and compared against the real speed; the "
+            "residual in km/h is published with every lap. The energy states partition the lap "
+            "\u2014 one interval, one state \u2014 and the recovery breakdown adds up exactly to the "
+            "total. The calibration is fitted on some laps and the residual measured on others."),
         "uncertainty": (
-            "La banda sale de mover cada supuesto a los extremos de su rango físico y "
-            "recalcular: área resistiva, eficiencia térmica, rodadura, inercia "
-            "rotativa, transmisión, eficiencia de recuperación, combustible a bordo y "
-            "densidad del aire. Se suman en cuadratura."),
+            "The band comes from moving each assumption to the ends of its physical range and "
+            "recomputing: resistive area, thermal efficiency, rolling resistance, rotational "
+            "inertia, transmission, recovery efficiency, fuel on board and air density. They "
+            "are added in quadrature."),
         "limitations": (
-            "ESTIMACIÓN. El feed público no publica SoC, potencia ni par del MGU-K, "
-            "par del ICE, la petición de brake-by-wire ni el reparto fricción/regen. "
-            "El reparto instantáneo entre ICE y MGU-K a carga parcial es estrategia "
-            "del equipo y no se puede observar. En 2026 el canal DRS viene vacío y el "
-            "estado de Overtake no se publica, así que no se puede saber si un tramo "
-            "corría bajo la envolvente de C5.2.8(ii). El límite de recarga por vuelta "
-            f"aplicado a esta prueba tampoco es público (B7.2.1b): sólo se sabe que está {recharge_text}. "
-            f"Reglamento: {doc['title']} · Issue {doc['issue']} · {doc['published']}."),
+            "ESTIMATE. The public feed publishes no SoC, no MGU-K power or torque, no ICE "
+            "torque, no brake-by-wire request and no friction/regen split. The instantaneous "
+            "split between ICE and MGU-K at part load is team strategy and cannot be observed. "
+            "In 2026 the DRS channel arrives empty and the Overtake state is not published, so "
+            "there is no way to know whether a stretch ran under the C5.2.8(ii) envelope. The "
+            "per-lap recharge limit applied to this event is not public either (B7.2.1b): all "
+            f"that is known is that it is {recharge_text}. "
+            f"Regulations: {doc['title']} \u00b7 Issue {doc['issue']} \u00b7 {doc['published']}."),
     }

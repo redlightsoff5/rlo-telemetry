@@ -84,7 +84,7 @@ class BrakingSourceTests(unittest.TestCase):
                           "pick_fastest must only run when no lap was requested")
 
     def test_a_missing_requested_lap_is_refused(self):
-        self.assertIn("no existe en esta sesión", self.braking)
+        self.assertIn("does not exist in this session", self.braking)
         self.assertIn("422", self.braking)
 
     def test_the_resolved_lap_travels_with_the_result(self):

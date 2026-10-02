@@ -157,7 +157,7 @@ class DerivedPartitionTests(unittest.TestCase):
         """Regression. On Madrid 2026 the last derived corner's window ran to
         the line; its end was rounded to a tenth and the lap length was not,
         so the partition grew a 0.04 m tramo that the page listed as
-        "Tramo D17 → meta · 0 m · sin datos"."""
+        "Straight D17 → S/F · 0 m · no data"."""
         lap = 5328.14
         corners = [{"number": 1, "label": "1", "distance": 2000.0},
                    {"number": 2, "label": "2", "distance": 5250.0}]
@@ -176,10 +176,10 @@ class DerivedPartitionTests(unittest.TestCase):
         corners = [s for s in self.catalogue["segments"] if s["type"] == "corner"]
         self.assertTrue(corners)
         for segment in corners:
-            self.assertTrue(segment["name"].startswith("Curva derivada "), segment["name"])
+            self.assertTrue(segment["name"].startswith("Derived corner "), segment["name"])
             self.assertTrue(segment["id"].startswith("corner:d"), segment["id"])
             self.assertTrue(segment["label"].startswith("D"))
-            self.assertNotIn("Curva T", segment["name"])
+            self.assertNotIn("Turn ", segment["name"])
             self.assertTrue(segment["derived"])
             self.assertIn("derived_geometry", segment["provenance"])
         for segment in self.catalogue["segments"]:
@@ -195,7 +195,7 @@ class DerivedPartitionTests(unittest.TestCase):
         self.assertNotIn("derived", official["geometry"]["label"])
         for segment in official["segments"]:
             if segment["type"] == "corner":
-                self.assertTrue(segment["name"].startswith("Curva T"))
+                self.assertTrue(segment["name"].startswith("Turn "))
                 self.assertIsNone(segment.get("derived"))
 
     def test_official_geometry_is_preferred_whenever_it_exists(self):
@@ -301,7 +301,7 @@ class ZeroSegmentTests(unittest.TestCase):
         self.assertEqual(response.status_code, 422)
         body = response.get_json()
         self.assertEqual(body["code"], "derived_geometry_low_confidence")
-        self.assertIn("ranking por tramo", body["error"],
+        self.assertIn("segment ranking", body["error"],
                       "the refusal points at what IS available")
         self.assertEqual(body["details"]["geometry"]["status"], "derived_low_confidence")
         self.assertEqual(self.telemetry_calls, 0,
@@ -320,7 +320,7 @@ class ZeroSegmentTests(unittest.TestCase):
         self.assertEqual(response.status_code, 422)
         body = response.get_json()
         self.assertEqual(body["code"], "no_segment_geometry")
-        self.assertIn("segmentación", body["error"])
+        self.assertIn("segmentation", body["error"])
         self.assertEqual(body["details"]["geometry"]["source"], "none")
         self.assertEqual(body["details"]["geometry"]["status"], "unavailable")
 

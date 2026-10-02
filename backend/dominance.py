@@ -252,13 +252,13 @@ def verdict(cells: list, floor: float) -> dict:
     usable = [(driver, item) for driver, item in cells if item is not None]
     if not usable:
         return {"status": "unavailable", "winner": None, "nominal": None,
-                "reason": "Ningún piloto tiene una lectura utilizable de este tramo"}
+                "reason": "No driver has a usable reading of this segment"}
     usable.sort(key=lambda pair: pair[1]["seconds"])
     (best_driver, best) = usable[0]
     if len(usable) < 2:
         return {"status": "unavailable", "winner": None, "nominal": best_driver,
                 "seconds": num(best["seconds"], 3), "laps": best["laps"],
-                "reason": "Sólo un piloto tiene una lectura utilizable de este tramo"}
+                "reason": "Only one driver has a usable reading of this segment"}
     (second_driver, second) = usable[1]
     margin = second["seconds"] - best["seconds"]
     band = uncertainty(best, second, floor)
@@ -304,9 +304,9 @@ def verdict(cells: list, floor: float) -> dict:
         "drivers": len(usable),
         "comparable": comparable,
         "reason": None if resolved else (
-            "Ningún piloto tiene margen suficiente sobre el segundo"
+            "No driver has a large enough margin over the second"
             if band is not None else
-            "Sin margen de error en alguna de las dos lecturas: no se puede decidir"),
+            "No error bar on one of the two readings: it cannot be decided"),
     }
 
 
@@ -338,7 +338,7 @@ def dominance_payload(fleet: dict, catalogue: dict, corners: list, *,
     every = [car for entry in fleet.values() for car in entry["cars"]]
     if len(fleet) < 2:
         raise section_error(
-            "Hacen falta al menos dos pilotos con telemetría utilizable para comparar.",
+            "At least two drivers with usable telemetry are needed to compare.",
             "insufficient_drivers", 404, excluded=excluded or [])
     reference = choose_reference(every)
     pieces = _partition(catalogue)
@@ -356,15 +356,15 @@ def dominance_payload(fleet: dict, catalogue: dict, corners: list, *,
     # field is kept: it claims no dominator, and its contestedness survives.
     if mode == "selected" and geometry.get("source") == "derived":
         raise section_error(
-            "Este circuito no publica tabla de curvas y la segmentación deducida de la vuelta no "
-            "basta para adjudicar el circuito a un piloto: en pruebas a ciegas, quién domina "
-            "cambia en 2 a 4 de cada 16 sesiones y no hay forma de saber de antemano en cuáles. "
-            "El ranking por tramo y la vista de parrilla completa sí están disponibles.",
+            "This circuit publishes no corner table, and the segmentation deduced from the lap is "
+            "not enough to award the circuit to a driver: in blind tests, who dominates changes "
+            "in 2 to 4 of every 16 sessions and there is no way to know in advance which ones. "
+            "The segment ranking and the full-grid view are available.",
             "derived_geometry_low_confidence", 422, geometry=geometry)
     if not pieces:
         raise section_error(
-            "No se puede construir la segmentación de curvas y tramos para esta sesión: "
-            "ni hay geometría de curvas publicada ni se puede deducir de la traza de posición.",
+            "The corner and straight segmentation cannot be built for this session: there is no "
+            "published corner geometry and none can be deduced from the position trace.",
             "no_segment_geometry", 422, geometry=geometry)
     total_m = float(lap_distance or reference["lapDistance"])
 
@@ -393,8 +393,8 @@ def dominance_payload(fleet: dict, catalogue: dict, corners: list, *,
         if not segment["rankable"]:
             out_m += float(segment["length"])
             rows.append({**base, "status": "unavailable", "winner": None, "nominal": None,
-                         "reason": f"Mide {segment['length']:.0f} m: por debajo del mínimo "
-                                   f"de {SECTION_RANKING['min_length_m']:.0f} m que se puede medir"})
+                         "reason": f"It measures {segment['length']:.0f} m: below the "
+                                   f"{SECTION_RANKING['min_length_m']:.0f} m minimum that can be measured"})
             continue
         floor = alignment_floor(every, reference, segment)
         cells = [(driver, figure(*samples[(segment["id"], driver)], detrend=detrend)
@@ -451,7 +451,7 @@ def dominance_payload(fleet: dict, catalogue: dict, corners: list, *,
         },
         "laps": {driver: len(entry["cars"]) for driver, entry in fleet.items()},
         "trend": {"applied": detrend, "ratio": num(ratio, 3) if ratio is not None else None,
-                  "term": "número de vuelta"},
+                  "term": "lap number"},
         "sigmas": DOMINANCE["sigmas"],
         "excluded": sorted(excluded or [], key=lambda item: item["driver"]),
         "corners": [{"label": c.get("label"), "number": c.get("number"),
@@ -469,39 +469,40 @@ def methodology(mode: str, detrend: bool, ratio: float | None, drivers: int,
     derived = (geometry or {}).get("source") == "derived"
     return {
         "source": ((DERIVED_GEOMETRY_NOTE if derived else "")
-                   + "Telemetría FastF1 de varias vueltas limpias por piloto: distancia, tiempo, "
-                   "velocidad y posición. Los tramos son el catálogo canónico del circuito, los "
-                   "mismos metros que usa el ranking por tramo."),
-        "filtering": (f"Hasta {DOMINANCE['max_laps']} vueltas limpias por piloto, las más rápidas, "
-                      "pasadas por el filtro canónico de vueltas limpias (fuera vueltas de box, "
-                      "borradas, neutralizadas y las más lentas que el umbral de ritmo). Se comparan "
-                      "curvas y tramos: los sectores oficiales se dejan fuera porque se solapan con "
-                      "esa partición y el mapa no puede pintar el mismo metro dos veces."),
+                   + "FastF1 telemetry from several clean laps per driver: distance, time, speed "
+                   "and position. The segments are the circuit's canonical catalogue, the same "
+                   "metres the segment ranking uses."),
+        "filtering": (f"Up to {DOMINANCE['max_laps']} clean laps per driver, the quickest ones, "
+                      "passed through the canonical clean-lap filter (out go pit in/out laps, "
+                      "deleted laps, neutralised laps and anything slower than the pace "
+                      "threshold). Corners and straights are compared: the official sectors are "
+                      "left out because they overlap that partition, and a map cannot paint the "
+                      "same metre twice."),
         "calculation": (
-            "El tiempo de un piloto en un tramo es la MEDIANA de sus vueltas, no su mejor vuelta: "
-            "partiendo las vueltas de cada piloto en dos mitades, la mediana coincide consigo misma "
-            "en el 88 % de los tramos con dos pilotos y la vuelta rápida sólo en el 76 %. "
-            + ("Se le ha quitado además la evolución de la pista (una recta en el número de vuelta), "
-               f"que aquí reduce la dispersión a {ratio:.2f} de la original. " if detrend and ratio
-               else "No se le quita ninguna tendencia: aquí ajustar una no reduce la dispersión, "
-                    "así que restarla sólo añadiría ruido. ")
-            + "Gana el tramo quien saque al segundo más de dos veces la incertidumbre de la "
-            "comparación, que es el error estándar de cada uno de los dos sumado en cuadratura con "
-            "el suelo de alineación de ese tramo. Si no lo saca, el tramo es un empate técnico y no "
-            "se adjudica a nadie."),
-        "assumptions": ("Todas las vueltas son de esta sesión. El tramo se define en metros de la "
-                        "vuelta de referencia y se lleva a cada traza por las líneas de sector, "
-                        "igual que en el ranking por tramo."),
+            "A driver's time through a segment is the MEDIAN of their laps, not their best lap: "
+            "splitting each driver's laps into two halves, the median agrees with itself on 88 % "
+            "of segments with two drivers and the quickest lap on only 76 %. "
+            + ("Track evolution has also been removed (a straight line in lap number), which here "
+               f"shrinks the scatter to {ratio:.2f} of the original. " if detrend and ratio
+               else "No trend is removed: fitting one here does not shrink the scatter, so "
+                    "subtracting it would only add noise. ")
+            + "A segment is won by whoever beats the second by more than twice the uncertainty of "
+            "the comparison, which is each of the two standard errors added in quadrature with "
+            "that segment's alignment floor. If they do not, the segment is a technical tie and "
+            "is awarded to nobody."),
+        "assumptions": ("Every lap is from this session. A segment is defined in metres of the "
+                        "reference lap and carried onto each trace by the sector lines, exactly "
+                        "as in the segment ranking."),
         "limitations": (
-            "Medido sobre la caché: con este método se resuelve alrededor del "
+            "Measured over the cache: this method resolves around "
             f"{resolvable} de los tramos con {drivers} piloto{'s' if drivers != 1 else ''}. "
-            "Cuantos más pilotos se comparan, menos tramos tienen ganador — entre los dos más "
-            "rápidos de veintidós coches la diferencia es casi siempre menor que el error, y por eso "
-            "la parrilla completa se publica como informe de ambigüedad y no como mapa de ganadores. "
-            "Un empate técnico no dice que los pilotos vayan igual de rápido: dice que esta medida "
-            "no puede distinguirlos."
-            + (" En carrera la dispersión de un piloto entre vueltas no es combustible ni neumático "
-               "—explican menos del 5 %— sino el propio piloto, así que promediar más vueltas la "
+            "The more drivers are compared, the fewer segments have a winner \u2014 between the two "
+            "quickest of twenty-two cars the gap is almost always smaller than the error, which is "
+            "why the full grid is published as an ambiguity report and not as a map of winners. A "
+            "technical tie does not say the drivers are equally fast: it says this measurement "
+            "cannot tell them apart."
+            + (" In a race a driver's lap-to-lap scatter is not fuel or tyres \u2014 they explain "
+               "less than 5 % \u2014 but the driver, so averaging more laps shrinks it "
                "reduce despacio." if not detrend else "")),
     }
 

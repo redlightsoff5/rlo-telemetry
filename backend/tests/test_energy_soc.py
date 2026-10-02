@@ -85,7 +85,7 @@ class FeasibleIntervalTests(unittest.TestCase):
         self.assertIsNone(store.energy_mj)
         self.assertIsNone(store.e0_mj)
         self.assertFalse(store.absolute)
-        self.assertIn("no puede describir", store.reason)
+        self.assertIn("cannot describe", store.reason)
 
     def test_a_wide_interval_is_reported_as_not_absolute(self):
         store = store_for([100.0, -100.0, 50.0])     # a tiny excursion

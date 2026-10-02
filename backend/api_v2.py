@@ -164,7 +164,7 @@ def _lap_telemetry(session, abbr, lap_no, key):
             sub = d_laps[d_laps["LapNumber"] == lap_no]
             if sub.empty:
                 raise ComparisonValidationError(
-                    f"La vuelta {lap_no} de {abbr} no existe en esta sesión.",
+                    f"Lap {lap_no} for {abbr} does not exist in this session.",
                     code="manual_lap_not_found", status=422,
                     details={"driver": abbr, "requestedLapNumber": lap_no},
                 )
@@ -204,7 +204,7 @@ def _parse_lap_pick(item):
         lap_no = 0
     if lap_no <= 0:
         raise ComparisonValidationError(
-            f"Número de vuelta no válido para {abbr}: {lap_txt!r}.",
+            f"Invalid lap number for {abbr}: {lap_txt!r}.",
             code="invalid_lap_number", status=400,
             details={"driver": abbr, "requestedLapNumber": lap_txt},
         )
@@ -218,18 +218,18 @@ def _prepare(code_default=None, *, telemetry=False, weather=False):
     """
     year, rnd, code = _args()
     if not (year and rnd):
-        return None, api_error("Faltan los parámetros ?year y ?round")
+        return None, api_error("The ?year and ?round parameters are missing")
     session = None
     try:
         session = load_session(year, rnd, code, laps=True, telemetry=telemetry, weather=weather)
     except fastf1.exceptions.DataNotLoadedError:
         return None, laps_unavailable_error(session)
     except Exception as exc:  # noqa: BLE001
-        return None, api_error(f"No se pudo cargar la sesión: {exc}", 502)
+        return None, api_error(f"The session could not be loaded: {exc}", 502)
     try:
         df = lap_frame(session)
     except Exception as exc:  # noqa: BLE001
-        return None, api_error(f"No se pudieron procesar las vueltas: {exc}", 502)
+        return None, api_error(f"The laps could not be processed: {exc}", 502)
     if df.empty:
         return None, laps_unavailable_error(session)
     kind = session_kind(code)
@@ -291,7 +291,7 @@ def overview():
         session_best = num(fastest_row["secs"], 3) if fastest_row is not None else None
         if fastest_row is not None:
             kpis.append({
-                "id": "fastestLap", "label": "Vuelta rápida",
+                "id": "fastestLap", "label": "Fastest lap",
                 "value": secs_to_str(session_best), "unit": None,
                 "driver": fastest_row["Driver"], "team": fastest_row.get("Team"),
                 "color": ctx["colors"].get(fastest_row["Driver"], {}).get("color"),
@@ -315,7 +315,7 @@ def overview():
                 "value": secs_to_str(best_team["stats"]["median"]), "unit": None,
                 "driver": best_team["team"], "team": best_team["team"],
                 "color": best_team["color"],
-                "note": f"{best_team['stats']['n']} vueltas · {' / '.join(best_team['drivers'])}",
+                "note": f"{best_team['stats']['n']} laps · {' / '.join(best_team['drivers'])}",
                 "kind": "derived",
             })
 
@@ -328,13 +328,13 @@ def overview():
                 "value": num(top["SpeedST"], 0), "unit": "km/h",
                 "driver": top["Driver"], "team": top.get("Team"),
                 "color": ctx["colors"].get(top["Driver"], {}).get("color"),
-                "note": "Medición en el trazado (SpeedST)", "kind": "observed",
+                "note": "Measured on track (SpeedST)", "kind": "observed",
             })
         else:
             kpis.append({
                 "id": "topSpeed", "label": "Speed trap", "value": None, "unit": "km/h",
                 "driver": None, "team": None, "color": None,
-                "note": "Sin medición de speed trap en esta sesión", "kind": "observed",
+                "note": "No speed trap measurement in this session", "kind": "observed",
             })
 
         # ---- KPI: most laps ---------------------------------------------- #
@@ -342,7 +342,7 @@ def overview():
         if not counts.empty:
             abbr = counts.index[0]
             kpis.append({
-                "id": "mostLaps", "label": "Más vueltas",
+                "id": "mostLaps", "label": "Most laps",
                 "value": int(counts.iloc[0]), "unit": "vueltas",
                 "driver": abbr, "team": df[df["Driver"] == abbr].iloc[0].get("Team"),
                 "color": ctx["colors"].get(abbr, {}).get("color"),
@@ -458,8 +458,8 @@ def _insights(ctx, cleaned, teams, session_best) -> list[dict]:
         gap = num(second["stats"]["median"] - best["stats"]["median"], 3)
         out.append({
             "id": "bestMedian",
-            "text": f"{best['team']} marca la mejor mediana de ritmo, {gap:+.3f} s/vuelta por delante de {second['team']}.",
-            "how": "Mediana de las vueltas representativas de los dos coches del equipo, agrupadas en una sola muestra.",
+            "text": f"{best['team']} sets the best median pace, {gap:+.3f} s/lap ahead of {second['team']}.",
+            "how": "Median of the representative laps of the team's two cars, pooled into a single sample.",
             "metric": num(best["stats"]["median"], 3),
         })
 
@@ -468,8 +468,8 @@ def _insights(ctx, cleaned, teams, session_best) -> list[dict]:
         tight = min(consistent, key=lambda t: t["stats"]["iqr"])
         out.append({
             "id": "consistency",
-            "text": f"{tight['team']} presenta la menor variación de ritmo: {tight['stats']['iqr']:.3f} s en el 50 % central de sus vueltas ({tight['stats']['n']} vueltas).",
-            "how": "Calculado como percentil 75 − percentil 25 de las vueltas representativas. Robusto frente a una vuelta arruinada por tráfico.",
+            "text": f"{tight['team']} shows the smallest pace variation: {tight['stats']['iqr']:.3f} s across the middle 50 % of their laps ({tight['stats']['n']} laps).",
+            "how": "Computed as the 75th minus the 25th percentile of the representative laps. Robust to a lap ruined by traffic.",
             "metric": tight["stats"]["iqr"],
         })
 
@@ -486,15 +486,15 @@ def _insights(ctx, cleaned, teams, session_best) -> list[dict]:
                 top_val = float(others.iloc[0])
                 tied = [d for d, v in others.items() if float(v) == top_val]
                 if len(tied) > 1:
-                    text = (f"{' y '.join(tied[:3])} comparten la mayor speed trap de la sesión: "
+                    text = (f"{' and '.join(tied[:3])} share the session's highest speed trap: "
                             f"{top_val:.0f} km/h.")
                 else:
                     delta = num(top_val - float(others.iloc[1]), 1)
-                    text = (f"{best_st['Driver']} registró la mayor speed trap: {top_val:.0f} km/h, "
+                    text = (f"{best_st['Driver']} recorded the highest speed trap: {top_val:.0f} km/h, "
                             f"{delta:+.1f} km/h sobre {others.index[1]}.")
                 out.append({
                     "id": "speedTrap", "text": text,
-                    "how": "Máximo de SpeedST (punto de medición fijo del circuito) entre todas las vueltas del piloto. El timing publica esta lectura redondeada al km/h, así que los empates son reales.",
+                    "how": "Maximum SpeedST (a fixed measuring point on the circuit) across all of the driver's laps. Timing publishes this reading rounded to the km/h, so ties are real.",
                     "metric": num(top_val, 1),
                 })
 
@@ -502,8 +502,8 @@ def _insights(ctx, cleaned, teams, session_best) -> list[dict]:
     if evo and evo["improvementSec"] and evo["improvementSec"] > 0.15:
         out.append({
             "id": "trackEvolution",
-            "text": f"La pista mejoró unos {evo['improvementSec']:.2f} s ({evo['improvementPct']:.1f} %) entre el inicio y el mejor momento de la sesión.",
-            "how": "Mejor vuelta limpia de la primera ventana temporal frente a la mejor de toda la sesión, en ventanas de igual duración.",
+            "text": f"The track improved by about {evo['improvementSec']:.2f} s ({evo['improvementPct']:.1f} %) between the start and the session's best moment.",
+            "how": "Best clean lap of the first time window against the best of the whole session, in windows of equal length.",
             "metric": evo["improvementSec"],
         })
 
@@ -517,8 +517,8 @@ def _insights(ctx, cleaned, teams, session_best) -> list[dict]:
         gap = num(ordered[1][1] - ordered[0][1], 3)
         out.append({
             "id": "compounds",
-            "text": f"El mejor crono en {ordered[0][0].lower()} es {gap:+.3f} s más rápido que en {ordered[1][0].lower()}.",
-            "how": "Mejor vuelta representativa registrada con cada compuesto en esta sesión.",
+            "text": f"The best time on {ordered[0][0].lower()} is {gap:+.3f} s quicker than on {ordered[1][0].lower()}.",
+            "how": "Best representative lap recorded on each compound in this session.",
             "metric": gap,
         })
 
@@ -552,8 +552,8 @@ def _sector_weakness(ctx, cleaned) -> dict | None:
         return None
     return {
         "id": "sectorLoss",
-        "text": f"{worst['team']} concentra su mayor pérdida relativa en S{worst['sector']}: {worst['loss']:+.3f} s respecto al mejor sector de la sesión.",
-        "how": "Mejor sector del equipo frente al mejor sector absoluto, en proporción al tiempo del sector. Solo vueltas representativas.",
+        "text": f"{worst['team']} loses the most, relatively, in S{worst['sector']}: {worst['loss']:+.3f} s against the session's best sector.",
+        "how": "The team's best sector against the outright best sector, in proportion to the sector time. Representative laps only.",
         "metric": num(worst["loss"], 3),
     }
 
@@ -612,15 +612,15 @@ def _snapshot(ctx, cleaned, teams, session_best) -> dict:
 
 def _methodology_overview(ctx, report) -> dict:
     return {
-        "source": "FastF1 — timing oficial de F1 (vueltas, sectores, speed traps) y datos meteorológicos de la sesión.",
+        "source": "FastF1 \u2014 official F1 timing (laps, sectors, speed traps) and session weather data.",
         "filtering": (
-            f"Vueltas representativas: se descartan vueltas sin tiempo, de entrada/salida de boxes, "
-            f"anuladas, con SC/VSC/bandera roja, con amarilla, y las que superan el "
-            f"{report['threshold']:.0%} de la {report['basis']}."
+            f"Representative laps: laps with no time, pit in/out laps, deleted laps, laps under "
+            f"SC/VSC/red flag, laps under yellow, and anything above "
+            f"{report['threshold']:.0%} of the {report['basis']} are discarded."
         ),
-        "calculation": "Los KPI de vuelta rápida y speed trap son mediciones directas. El ritmo mediano agrupa las vueltas de los dos coches de cada equipo en una sola muestra.",
-        "assumptions": "Se asume que las vueltas restantes son intentos representativos; no se puede detectar tráfico de forma fiable con los datos públicos.",
-        "limitations": "En libres los coches llevan cargas de combustible distintas y desconocidas, así que el ritmo mediano no es directamente comparable entre equipos con programas diferentes.",
+        "calculation": "The fastest-lap and speed-trap KPIs are direct measurements. Median pace pools the laps of each team's two cars into a single sample.",
+        "assumptions": "The remaining laps are assumed to be representative attempts; traffic cannot be detected reliably from public data.",
+        "limitations": "In practice the cars carry different and unknown fuel loads, so median pace is not directly comparable between teams running different programmes.",
     }
 
 
@@ -637,7 +637,7 @@ def pace():
         cleaned, report = clean_laps(df, kind)
         if cleaned.empty:
             return None, api_error(
-                "No hay vueltas representativas suficientes en esta sesión para analizar el ritmo.", 404)
+                "There are not enough representative laps in this session to analyse pace.", 404)
 
         session_best = num(cleaned["secs"].min(), 3)
         order = order_by_results(session, sorted(cleaned["Driver"].unique()))
@@ -693,16 +693,16 @@ def pace():
             "filtering": report,
             "compoundsUsed": sorted({c for d in drivers for c in d["compounds"]}),
             "methodology": {
-                "source": "Tiempos por vuelta del timing oficial de F1 vía FastF1.",
+                "source": "Lap times from official F1 timing via FastF1.",
                 "filtering": (
-                    f"Vueltas representativas: sin tiempo, entrada/salida de boxes, anuladas, "
-                    f"SC/VSC/roja y amarilla quedan fuera. Además se descarta todo lo que supere el "
-                    f"{report['threshold']:.0%} de la {report['basis']} "
+                    f"Representative laps: no time, pit in/out, deleted, SC/VSC/red and yellow are "
+                    f"left out. Anything above {report['threshold']:.0%} of the "
+                    f"{report['basis']} is also discarded "
                     f"({report['cutoff']:.3f} s)." if report.get("cutoff") else "Vueltas representativas."
                 ),
-                "calculation": "Por piloto se publican la mediana, la mejor vuelta y el 50 % central de sus vueltas (percentil 25 a percentil 75), además de cada vuelta individual. En vista por equipos se agrupan las vueltas de ambos coches en una única muestra — no es la media de dos medianas.",
-                "assumptions": "Cada vuelta que pasa el filtro cuenta como un intento representativo del coche.",
-                "limitations": "No se puede detectar tráfico ni rebufo con los datos públicos; en libres las cargas de combustible son desconocidas y distintas entre equipos.",
+                "calculation": "Per driver, the median, the best lap and the middle 50 % of their laps (25th to 75th percentile) are published, plus every individual lap. In the team view the laps of both cars are pooled into a single sample \u2014 it is not the mean of two medians.",
+                "assumptions": "Every lap that passes the filter counts as a representative attempt by the car.",
+                "limitations": "Traffic and tows cannot be detected from public data; in practice the fuel loads are unknown and differ between teams.",
             },
         }
         return (payload, session), None
@@ -799,7 +799,7 @@ def sectors():
         session, df, kind = ctx["session"], ctx["df"], ctx["kind"]
         cleaned, report = clean_laps(df, kind)
         if cleaned.empty:
-            return None, api_error("No hay vueltas representativas para el análisis por sectores.", 404)
+            return None, api_error("There are no representative laps for the sector analysis.", 404)
 
         cols = ("Sector1Time", "Sector2Time", "Sector3Time")
         best_sector = {}
@@ -868,11 +868,11 @@ def sectors():
             "timing": _timing_tables(ctx, cleaned, df),
             "filtering": report,
             "methodology": {
-                "source": "Tiempos de sector y velocidades de paso del timing oficial de F1 vía FastF1.",
-                "filtering": "Solo vueltas representativas (mismo filtro que en Ritmo). Los sectores sin medición se muestran como «—», nunca como cero.",
-                "calculation": "Matriz por sectores: mejor sector personal de cada piloto y su diferencia con el mejor sector absoluto de la sesión. Vuelta ideal = mejor S1 + mejor S2 + mejor S3 del piloto, que casi siempre proceden de vueltas distintas.",
-                "assumptions": "Un sector es válido si el timing publicó su tiempo; no se reconstruye ningún sector ausente.",
-                "limitations": "La vuelta ideal es teórica: nadie ha dado esa vuelta. Sirve como techo del rendimiento, no como resultado.",
+                "source": "Sector times and trap speeds from official F1 timing via FastF1.",
+                "filtering": "Representative laps only (the same filter as in Pace). Sectors with no measurement are shown as \u201c\u2014\u201d, never as zero.",
+                "calculation": "Sector matrix: each driver's personal best sector and its gap to the session's outright best sector. Ideal lap = the driver's best S1 + best S2 + best S3, which almost always come from different laps.",
+                "assumptions": "A sector is valid if timing published its time; no missing sector is reconstructed.",
+                "limitations": "The ideal lap is theoretical: nobody drove it. It is a performance ceiling, not a result.",
             },
         }
         return (payload, session), None
@@ -943,10 +943,10 @@ def _timing_tables(ctx, cleaned, df):
 # 4. Speed — distributions, ranking, aero proxy
 # --------------------------------------------------------------------------- #
 SPEED_CHANNELS = {
-    "ST": ("SpeedST", "Speed trap", "Punto de medición fijo del circuito"),
-    "I1": ("SpeedI1", "Intermedio 1", "Velocidad de paso por el primer punto intermedio"),
-    "I2": ("SpeedI2", "Intermedio 2", "Velocidad de paso por el segundo punto intermedio"),
-    "FL": ("SpeedFL", "Línea de meta", "Velocidad al cruzar la línea de meta"),
+    "ST": ("SpeedST", "Speed trap", "Fixed measuring point on the circuit"),
+    "I1": ("SpeedI1", "Intermediate 1", "Speed through the first intermediate point"),
+    "I2": ("SpeedI2", "Intermediate 2", "Speed through the second intermediate point"),
+    "FL": ("SpeedFL", "Finish line", "Speed crossing the finish line"),
 }
 
 
@@ -1007,11 +1007,11 @@ def speed():
                 (k for k, v in channels.items() if v.get("available")), None),
             "filtering": report,
             "methodology": {
-                "source": "Velocidades de paso publicadas por el timing de F1 (SpeedI1, SpeedI2, SpeedFL, SpeedST) vía FastF1.",
-                "filtering": "Una muestra por vuelta representativa. Las vueltas sin lectura no cuentan: no se sustituyen por cero.",
-                "calculation": "Para cada piloto (o equipo, agrupando las vueltas de ambos coches) se publican la mediana, el 50 % central de las lecturas (percentil 25 a percentil 75), el máximo y P90/P95 cuando hay muestras suficientes.",
-                "assumptions": "Todas las lecturas de un mismo canal proceden del mismo punto del circuito, así que son comparables entre coches.",
-                "limitations": "La velocidad depende de rebufo, DRS, despliegue eléctrico y carga de combustible. SpeedST NO es lo mismo que la punta máxima de telemetría: son puntos de medición distintos.",
+                "source": "Trap speeds published by F1 timing (SpeedI1, SpeedI2, SpeedFL, SpeedST) via FastF1.",
+                "filtering": "One sample per representative lap. Laps with no reading do not count: they are not replaced by zero.",
+                "calculation": "For each driver (or team, pooling both cars' laps) the median, the middle 50 % of the readings (25th to 75th percentile), the maximum and P90/P95 are published when there are enough samples.",
+                "assumptions": "Every reading from the same channel comes from the same point on the circuit, so they are comparable between cars.",
+                "limitations": "Speed depends on tows, DRS, electrical deployment and fuel load. SpeedST is NOT the same as the telemetry top speed: they are different measuring points.",
             },
         }
         return (payload, session), None
@@ -1034,7 +1034,7 @@ def speed_profile():
         session, df, kind = ctx["session"], ctx["df"], ctx["kind"]
         cleaned, _ = clean_laps(df, kind)
         if cleaned.empty or "SpeedST" not in cleaned:
-            return None, api_error("Sin lecturas de speed trap para esta sesión.", 404)
+            return None, api_error("No speed trap readings for this session.", 404)
 
         lap_distance = _lap_distance(session)
         rows = []
@@ -1063,7 +1063,7 @@ def speed_profile():
                 "n": int(len(lap_secs)),
             })
         if len(rows) < 3:
-            return None, api_error("Se necesitan al menos tres equipos con vueltas representativas.", 404)
+            return None, api_error("At least three teams with representative laps are needed.", 404)
 
         med_lap = float(np.median([r["lapSeconds"] for r in rows]))
         med_speed = float(np.median([r["avgLapSpeed"] for r in rows])) if lap_distance else None
@@ -1085,27 +1085,27 @@ def speed_profile():
                 "lapSeconds": num(med_lap, 3),
             },
             "axisLabels": {
-                "x": "Velocidad media de vuelta (km/h)",
-                "y": "Velocidad Speed Trap (km/h)",
-                "xNormalised": "Δ velocidad media de vuelta (%)",
+                "x": "Average lap speed (km/h)",
+                "y": "Speed trap (km/h)",
+                "xNormalised": "\u0394 average lap speed (%)",
                 "yNormalised": "Δ Speed Trap (km/h)",
             },
             "quadrants": {
-                "xPositive": "Más velocidad media de vuelta",
-                "yPositive": "Más velocidad en recta",
+                "xPositive": "More average lap speed",
+                "yPositive": "More straight-line speed",
             },
             "disclaimer": (
-                "Indicador comparativo. No mide directamente drag, downforce ni eficiencia "
-                "aerodinámica. La velocidad en recta y la velocidad media de vuelta también "
-                "dependen de neumáticos, carga de combustible, despliegue eléctrico, DRS, "
-                "rebufo, tráfico y de la ejecución del piloto."
+                "A comparative indicator. It does not directly measure drag, downforce or "
+                "aerodynamic efficiency. Straight-line speed and average lap speed also depend "
+                "on tyres, fuel load, electrical deployment, DRS, tows, traffic and on how the "
+                "driver executed the lap."
             ),
             "methodology": {
-                "source": "Tiempos por vuelta y SpeedST de las vueltas representativas, más la distancia de vuelta medida en la telemetría de posición.",
-                "filtering": "Se agrupan las vueltas representativas de ambos coches de cada equipo; se necesitan al menos 3 vueltas por equipo.",
-                "calculation": "Eje X: distancia de vuelta dividida entre la mediana del tiempo por vuelta del equipo, en km/h. Eje Y: mediana de SpeedST del equipo. Las líneas centrales son la mediana de la parrilla en cada eje. La vista Expert resta esas medianas para mostrar las mismas dos magnitudes como diferencias.",
-                "assumptions": "Todos los coches recorren la misma distancia de vuelta, la medida en la vuelta rápida de la sesión.",
-                "limitations": "No separa el efecto del motor, el rebufo, el DRS ni la carga de combustible. SpeedST es el punto de medición del circuito, no la punta máxima de la telemetría.",
+                "source": "Lap times and SpeedST from the representative laps, plus the lap distance measured in the position telemetry.",
+                "filtering": "The representative laps of each team's two cars are pooled; at least 3 laps per team are needed.",
+                "calculation": "X axis: lap distance divided by the team's median lap time, in km/h. Y axis: the team's median SpeedST. The centre lines are the grid median on each axis. The Expert view subtracts those medians to show the same two quantities as differences.",
+                "assumptions": "Every car covers the same lap distance, the one measured on the session's fastest lap.",
+                "limitations": "It does not separate engine, tow, DRS or fuel-load effects. SpeedST is the circuit's measuring point, not the telemetry top speed.",
             },
         }
         return (payload, session), None
@@ -1140,7 +1140,7 @@ def throttle():
         basis = "distance" if (request.args.get("basis") or "time").lower() == "distance" else "time"
         cleaned, report = clean_laps(df, kind)
         if cleaned.empty:
-            return None, api_error("No hay vueltas representativas con telemetría en esta sesión.", 404)
+            return None, api_error("There are no representative laps with telemetry in this session.", 404)
 
         rows = []
         for abbr, grp in cleaned.groupby("Driver"):
@@ -1193,7 +1193,7 @@ def throttle():
             })
         if not any(r["available"] for r in rows):
             return None, api_error(
-                "La telemetría de esta sesión no incluye el canal de acelerador.", 404)
+                "This session's telemetry does not include the throttle channel.", 404)
         # Unusable rows sort last rather than first.
         rows.sort(key=lambda r: (r["full"] is None, -(r["full"] or 0)))
 
@@ -1206,17 +1206,17 @@ def throttle():
             "thresholds": dict(DRIVING_STATE),
             "filtering": report,
             "methodology": {
-                "source": "Telemetría del coche (canales de acelerador y freno) vía FastF1.",
-                "filtering": f"Se usa {'la vuelta limpia más rápida' if mode != 'median' else 'la vuelta limpia más cercana a la mediana'} de cada piloto. Una vuelta cuyo canal de acelerador viene plano se marca como sin dato en vez de contarse como 0 %.",
+                "source": "Car telemetry (throttle and brake channels) via FastF1.",
+                "filtering": f"Each driver's {'quickest clean lap' if mode != 'median' else 'clean lap closest to the median'} is used. A lap whose throttle channel comes through flat is marked as having no data rather than counted as 0 %.",
                 "calculation": (
-                    "Cada intervalo entre muestras se clasifica en UN solo estado, por orden de prioridad: "
-                    f"freno (pedal pisado) → a fondo (acelerador ≥ {DRIVING_STATE['full_throttle_pct']:.0f} %) → "
-                    f"coast (acelerador ≤ {DRIVING_STATE['coast_throttle_pct']:.0f} % sin freno) → gas parcial (el resto). "
-                    "Los cuatro porcentajes suman 100 % por construcción. La ponderación es el tiempo real "
-                    "entre muestras, o la distancia recorrida si se elige «por distancia»."
+                    "Each interval between samples is classified into ONE state, in priority order: "
+                    f"braking (pedal pressed) \u2192 full throttle (throttle \u2265 {DRIVING_STATE['full_throttle_pct']:.0f} %) \u2192 "
+                    f"coasting (throttle \u2264 {DRIVING_STATE['coast_throttle_pct']:.0f} % with no brake) \u2192 partial throttle (the rest). "
+                    "The four percentages add to 100 % by construction. The weighting is the real time "
+                    "between samples, or the distance covered if \u201cby distance\u201d is selected."
                 ),
-                "assumptions": "Los umbrales son explícitos: la telemetría rara vez marca un 100 % limpio y sostenido.",
-                "limitations": "Depende de la vuelta elegida y del tráfico. Coast es un estado observado del pedal: NO es lo mismo que un lift & coast de gestión energética, que se estima aparte.",
+                "assumptions": "The thresholds are explicit: telemetry rarely shows a clean, sustained 100 %.",
+                "limitations": "It depends on the lap chosen and on traffic. Coasting is an observed pedal state: it is NOT the same as an energy-management lift and coast, which is estimated separately.",
             },
         }
         return (payload, session), None
@@ -1255,7 +1255,7 @@ def longruns():
         stints = detect_stints(df, kind, min_laps=min_laps, session=session)
         if not stints:
             return None, api_error(
-                f"No hay tandas de al menos {min_laps} vueltas limpias en esta sesión.", 404)
+                f"There are no stints of at least {min_laps} clean laps in this session.", 404)
 
         coeff, coeff_source = fuel_coefficient(df, kind)
         for s in stints:
@@ -1276,11 +1276,11 @@ def longruns():
             "minLaps": min_laps,
             "fuel": {"coefficient": coeff, "source": coeff_source, "modelled": True},
             "methodology": {
-                "source": "Tiempos por vuelta, compuesto y vida del neumático del timing oficial vía FastF1.",
-                "filtering": f"Una tanda cuenta como long run con {min_laps} o más vueltas utilizables: se quitan entradas/salidas de boxes, vueltas anuladas, SC/VSC/roja y todo lo que esté más de un 5 % por encima de la mediana de la propia tanda (tráfico, vuelta de enfriamiento).",
-                "calculation": "Por tanda: mediana, media, variación central (percentil 75 − percentil 25) y pendiente de degradación por mínimos cuadrados sobre (vida del neumático, tiempo por vuelta). La pendiente solo se ajusta con 4 muestras o más.",
-                "assumptions": f"La corrección de combustible es un MODELO: se supone un efecto de {coeff:.3f} s por vuelta de combustible ({coeff_source}) y se lleva cada vuelta al nivel de combustible de la primera vuelta de la tanda.",
-                "limitations": "En libres la carga inicial de combustible es desconocida, así que las tandas de equipos distintos no son directamente comparables. Degradación y combustible están confundidos dentro de una tanda; separarlos exige un supuesto externo.",
+                "source": "Lap times, compound and tyre life from official timing via FastF1.",
+                "filtering": f"A stint counts as a long run with {min_laps} or more usable laps: pit in/out laps, deleted laps, SC/VSC/red and anything more than 5 % above the stint's own median (traffic, a cool-down lap) are removed.",
+                "calculation": "Per stint: median, mean, central spread (75th minus 25th percentile) and a least-squares degradation slope over (tyre life, lap time). The slope is only fitted with 4 samples or more.",
+                "assumptions": f"The fuel correction is a MODEL: a fuel effect of {coeff:.3f} s per lap is assumed ({coeff_source}) and every lap is carried to the fuel level of the stint's first lap.",
+                "limitations": "In practice the starting fuel load is unknown, so stints from different teams are not directly comparable. Degradation and fuel are confounded within a stint; separating them needs an outside assumption.",
             },
         }
         return (payload, session), None
@@ -1377,7 +1377,7 @@ def liftcoast():
                 "liftCoast": lc,
             })
         if not out:
-            return None, api_error("No hay telemetría utilizable para las vueltas seleccionadas.", 404)
+            return None, api_error("There is no usable telemetry for the selected laps.", 404)
 
         payload = {
             **ctx["meta"],
@@ -1386,21 +1386,21 @@ def liftcoast():
             "excluded": dropped,
             "thresholds": {"drivingState": dict(DRIVING_STATE), "liftAndCoast": dict(LIFT_AND_COAST)},
             "methodology": {
-                "source": "Telemetría de acelerador, freno, velocidad y distancia de las vueltas seleccionadas (FastF1).",
-                "filtering": "Se descartan los canales que vienen inservibles (por ejemplo un acelerador plano): ese piloto queda fuera de esta métrica concreta, no del resto. Además se rechaza la vuelta entera si entra o sale de boxes, transcurre bajo SC/VSC o bandera amarilla, o ha sido anulada: en esos contextos el piloto levanta por orden, no por gestión.",
+                "source": "Throttle, brake, speed and distance telemetry from the selected laps (FastF1).",
+                "filtering": "Channels that arrive unusable (a flat throttle trace, say) are discarded: that driver drops out of this metric alone, not the rest. The whole lap is also rejected if it enters or leaves the pits, runs under SC/VSC or a yellow flag, or was deleted: in those contexts the driver lifts because they were told to, not to manage anything.",
                 "calculation": (
-                    "Un tramo cuenta como lift & coast estimado cuando: el piloto venía con el acelerador por encima del "
-                    f"{LIFT_AND_COAST['prior_throttle_pct']:.0f} % en los {LIFT_AND_COAST['prior_lookback_m']:.0f} m previos; "
-                    f"el acelerador cae a {DRIVING_STATE['coast_throttle_pct']:.0f} % o menos sin tocar el freno; el coche pierde "
-                    f"al menos {LIFT_AND_COAST['min_speed_drop_kmh']:.0f} km/h; el tramo dura al menos "
-                    f"{LIFT_AND_COAST['min_duration_s']:.2f} s y {LIFT_AND_COAST['min_distance_m']:.0f} m; y una frenada real empieza "
-                    f"antes de {LIFT_AND_COAST['max_gap_to_brake_s']:.0f} s o {LIFT_AND_COAST['max_gap_to_brake_m']:.0f} m después."
+                    "A stretch counts as an estimated lift and coast when: the driver came in with the throttle above "
+                    f"{LIFT_AND_COAST['prior_throttle_pct']:.0f} % over the previous {LIFT_AND_COAST['prior_lookback_m']:.0f} m; "
+                    f"the throttle drops to {DRIVING_STATE['coast_throttle_pct']:.0f} % or less without touching the brake; the car loses "
+                    f"at least {LIFT_AND_COAST['min_speed_drop_kmh']:.0f} km/h; the stretch lasts at least "
+                    f"{LIFT_AND_COAST['min_duration_s']:.2f} s and {LIFT_AND_COAST['min_distance_m']:.0f} m; and a real braking event starts "
+                    f"within {LIFT_AND_COAST['max_gap_to_brake_s']:.0f} s or {LIFT_AND_COAST['max_gap_to_brake_m']:.0f} m afterwards."
                 ),
-                "assumptions": "Que un levantamiento sostenido antes de una frenada, viniendo de acelerador alto, responde a una decisión de gestión y no a la conducción de la curva.",
+                "assumptions": "That a sustained lift before a braking zone, coming off high throttle, is a management decision and not how the corner was driven.",
                 "limitations": (
-                    "ESTIMACIÓN. El feed público no publica ninguna orden de gestión de energía ni de combustible, así que "
-                    "esto no puede observarse, solo inferirse. No distingue un lift por ahorro de un lift por tráfico, por "
-                    "bandera o por un error de referencia de frenada, y no cuantifica energía: es una métrica de conducción."
+                    "ESTIMATE. The public feed publishes no energy or fuel management call at all, so this cannot be "
+                    "observed, only inferred. It does not tell a saving lift from a lift for traffic, for a flag or for "
+                    "a missed braking reference, and it quantifies no energy: it is a driving metric."
                 ),
             },
         }
@@ -1446,14 +1446,14 @@ def dominance():
                 "compound": lap.get("Compound") if isinstance(lap.get("Compound"), str) else None,
             })
         if len(tels) < 2:
-            return None, api_error("Se necesitan dos pilotos con telemetría para el mapa de dominancia.", 404)
+            return None, api_error("Two drivers with telemetry are needed for the dominance map.", 404)
 
         ref = tels[0]
         dist = ref["Distance"].to_numpy(dtype=float)
         n_seg = _mini_sector_count(float(dist[-1]))
         dom = mini_sector_dominance(tels, n_seg)
         if dom is None:
-            return None, api_error("No se pudo calcular la dominancia por mini-sectores.", 404)
+            return None, api_error("Mini-sector dominance could not be computed.", 404)
 
         step = max(1, len(dist) // 900)
         idx = slice(None, None, step)
@@ -1489,11 +1489,11 @@ def dominance():
             "lapDistance": num(float(dist[-1]), 1),
             "corners": corners,
             "methodology": {
-                "source": "Telemetría de posición y tiempo de FastF1 para las vueltas seleccionadas.",
-                "filtering": "Se comparan las vueltas elegidas (por defecto la más rápida de cada piloto).",
-                "calculation": f"El trazado se divide en {n_seg} mini-sectores de igual distancia. En cada uno se compara el TIEMPO empleado, no la velocidad máxima, con la máxima precisión disponible y antes de redondear. Cada mini-sector se adjudica siempre al piloto con menor tiempo de tránsito: no se usa umbral de empate. Si dos tiempos resultaran exactamente iguales, gana quien llega antes al final del mini-sector (menor tiempo acumulado).",
-                "assumptions": "Todas las vueltas cubren el mismo recorrido; la distancia medida se normaliza a 0–1 para que la comparación sea justa aunque el trazado registrado difiera unos metros.",
-                "limitations": "Un margen muy pequeño sigue siendo un margen: en mini-sectores decididos por milésimas el resultado depende de la resolución de la señal de posición, así que el margen se publica junto al ganador.",
+                "source": "Position and time telemetry from FastF1 for the selected laps.",
+                "filtering": "The chosen laps are compared (by default each driver's quickest).",
+                "calculation": f"The lap is split into {n_seg} mini-sectors of equal distance. In each one the TIME taken is compared, not the top speed, at full precision and before rounding. Every mini-sector is always awarded to the driver with the lowest transit time: no tie threshold is used. If two times came out exactly equal, it goes to whoever reaches the end of the mini-sector first (lower elapsed time).",
+                "assumptions": "Every lap covers the same route; the measured distance is normalised to 0\u20131 so the comparison is fair even if the recorded track length differs by a few metres.",
+                "limitations": "A very small margin is still a margin: in mini-sectors decided by thousandths the result depends on the resolution of the position signal, so the margin is published next to the winner.",
             },
         }
         return (payload, session), None
@@ -1515,7 +1515,7 @@ def section_ranking():
     def build():
         rule = (request.args.get("rule") or "fastest").strip().lower()
         if rule not in SECTION_RULES:
-            return None, api_error(f"Regla de vuelta no válida: {rule!r}.", 400)
+            return None, api_error(f"Invalid lap rule: {rule!r}.", 400)
         wanted = parse_section_request(request.args)
         ctx, err = _prepare(telemetry=True)
         if err:
@@ -1542,7 +1542,7 @@ def section_ranking():
                     "color": info.get("color"), "styleIndex": info.get("styleIndex", 0),
                     "lap": clean(lap.get("LapNumber")) if lap is not None else None,
                     "code": "no_lap" if lap is None else "telemetry_unusable",
-                    "reason": reason or "La telemetría de su vuelta no es utilizable",
+                    "reason": reason or "The telemetry from their lap is not usable",
                 })
                 continue
             cars.append(car)
@@ -1564,7 +1564,7 @@ def _section_lap(session, abbr, rule, key, ctx, event_key):
     """
     driver_laps = session.laps.pick_drivers(abbr)
     if driver_laps is None or driver_laps.empty:
-        return None, None, "Sin vueltas en esta sesión"
+        return None, None, "No laps in this session"
     lap_no = None
     if rule == "representative":
         ref = LapRef(SessionRef(ctx["year"], event_key or "session", ctx["round"], ctx["code"]),
@@ -1572,15 +1572,15 @@ def _section_lap(session, abbr, rule, key, ctx, event_key):
         try:
             lap_no = int(_resolve_lap(session, ref).get("LapNumber"))
         except (ComparisonValidationError, TypeError, ValueError):
-            return None, None, "Sin vuelta representativa: ninguna pasa el filtro de vueltas limpias"
+            return None, None, "No representative lap: none passes the clean-lap filter"
     try:
         lap, tel = _lap_telemetry(session, abbr, lap_no, key)
     except ComparisonValidationError:
-        return None, None, "Su vuelta no existe en esta sesión"
+        return None, None, "Their lap does not exist in this session"
     if lap is None:
         timed = "LapTime" in driver_laps and driver_laps["LapTime"].notna().any()
-        return (None, None, "Sin vuelta válida con telemetría utilizable" if timed
-                else "Sin vuelta cronometrada en esta sesión")
+        return (None, None, "No valid lap with usable telemetry" if timed
+                else "No timed lap in this session")
     return lap, tel, None
 
 
@@ -1602,8 +1602,8 @@ def circuit_dominance():
         mode = "selected" if wanted else "field"
         if wanted and not DOMINANCE["min_drivers"] <= len(wanted) <= DOMINANCE["max_drivers"]:
             return None, api_error(
-                f"Elige entre {DOMINANCE['min_drivers']} y {DOMINANCE['max_drivers']} pilotos: "
-                f"con más, casi ningún tramo tiene un ganador distinguible.", 400)
+                f"Pick between {DOMINANCE['min_drivers']} and {DOMINANCE['max_drivers']} drivers: "
+                f"with more, almost no segment has a distinguishable winner.", 400)
         ctx, err = _prepare(telemetry=True)
         if err:
             return None, err
@@ -1614,11 +1614,11 @@ def circuit_dominance():
         # telemetry is loaded, so the refusal costs nothing.
         if mode == "selected" and not _corners(session):
             return None, (jsonify({
-                "error": "Este circuito no publica tabla de curvas y la segmentación deducida de la "
-                         "vuelta no basta para adjudicar el circuito a un piloto: en pruebas a "
-                         "ciegas, quién domina cambia en 2 a 4 de cada 16 sesiones y no hay forma "
-                         "de saber de antemano en cuáles. El ranking por tramo y la vista de "
-                         "parrilla completa sí están disponibles.",
+                "error": "This circuit publishes no corner table, and the segmentation deduced "
+                         "from the lap is not enough to award the circuit to a driver: in blind "
+                         "tests, who dominates changes in 2 to 4 of every 16 sessions and there "
+                         "is no way to know in advance which ones. The segment ranking and the "
+                         "full-grid view are available.",
                 "code": "derived_geometry_low_confidence",
                 "details": {"geometry": {"source": "derived", "status": "derived_low_confidence"}},
             }), 422)
@@ -1626,7 +1626,7 @@ def circuit_dominance():
         missing = [d for d in wanted if d not in available]
         if missing:
             return None, api_error(
-                f"No están en esta sesión: {', '.join(missing)}.", 404)
+                f"Not in this session: {', '.join(missing)}.", 404)
 
         frame = lap_frame(session)
         kept, exclusions = clean_laps(frame, kind)
@@ -1656,11 +1656,11 @@ def circuit_dominance():
                     "driver": abbr, "name": info.get("name") or abbr, "team": info.get("team"),
                     "color": info.get("color"), "styleIndex": info.get("styleIndex", 0),
                     "code": "no_clean_laps",
-                    "reason": "Sin vueltas limpias con telemetría utilizable en esta sesión",
+                    "reason": "No clean laps with usable telemetry in this session",
                 })
         if len(fleet) < DOMINANCE["min_drivers"]:
             return None, api_error(
-                "Hacen falta al menos dos pilotos con vueltas limpias utilizables.", 404)
+                "At least two drivers with usable clean laps are needed.", 404)
 
         every = [car for entry in fleet.values() for car in entry["cars"]]
         reference = choose_reference(every)
@@ -1717,7 +1717,7 @@ def pitanalysis():
             return None, err
         session, df, kind = ctx["session"], ctx["df"], ctx["kind"]
         if kind != "race":
-            return None, api_error("El análisis de paradas solo aplica a carreras y sprints.", 404)
+            return None, api_error("Pit stop analysis only applies to races and sprints.", 404)
 
         # Elapsed session time at the line, per driver per lap: the basis for
         # every gap in this payload.
@@ -1785,7 +1785,7 @@ def pitanalysis():
                 })
 
         if not stops:
-            return None, api_error("No se detectaron paradas en esta sesión.", 404)
+            return None, api_error("No pit stops were detected in this session.", 404)
 
         for stop in stops:
             stop["swing"] = (
@@ -1820,17 +1820,17 @@ def pitanalysis():
             "duels": duels,
             "unavailable": {
                 "stationary": (
-                    "El tiempo parado en el box no se publica en los datos abiertos de F1: "
-                    "el timing solo marca la entrada y la salida del pit lane. Lo que se muestra "
-                    "es el tránsito completo por el carril, que incluye la conducción de entrada y salida."
+                    "Stationary time in the box is not published in F1's open data: timing only "
+                    "marks entry to and exit from the pit lane. What is shown is the complete "
+                    "transit of the lane, which includes driving in and driving out."
                 ),
             },
             "methodology": {
-                "source": "Marcas de entrada y salida del pit lane, tiempos por vuelta y posiciones del timing oficial vía FastF1.",
-                "filtering": "Se descartan tránsitos fuera del rango 5–180 s, que indican datos incoherentes o una parada bajo bandera roja.",
-                "calculation": "Tránsito = salida menos entrada del pit lane. Coste neto = (vuelta de entrada + vuelta de salida) menos dos vueltas al ritmo representativo del propio piloto. El hueco al reincorporarse es la diferencia de tiempo acumulado con el coche que va justo delante en la vuelta de salida.",
-                "assumptions": "El ritmo representativo del piloto aproxima lo que habría hecho esas dos vueltas sin parar.",
-                "limitations": "No se puede separar el tiempo parado del tránsito por el carril. Bajo Safety Car el coste real de parar baja mucho y estas cifras lo sobreestiman.",
+                "source": "Pit lane entry and exit marks, lap times and positions from official timing via FastF1.",
+                "filtering": "Transits outside the 5\u2013180 s range are discarded, as they indicate inconsistent data or a stop under a red flag.",
+                "calculation": "Transit = pit lane exit minus entry. Net cost = (in lap + out lap) minus two laps at the driver's own representative pace. The gap on rejoining is the elapsed-time difference to the car immediately ahead on the out lap.",
+                "assumptions": "The driver's representative pace approximates what they would have done on those two laps without stopping.",
+                "limitations": "Stationary time cannot be separated from the lane transit. Under a Safety Car the real cost of stopping drops a lot and these figures overstate it.",
             },
         }
         return (payload, session), None
@@ -1932,7 +1932,7 @@ def degradation_v2():
         session, df, kind = ctx["session"], ctx["df"], ctx["kind"]
         cleaned, report = clean_laps(df, kind)
         if cleaned.empty:
-            return None, api_error("No hay vueltas representativas para analizar la degradación.", 404)
+            return None, api_error("There are no representative laps to analyse degradation.", 404)
 
         coeff, coeff_source = fuel_coefficient(df, kind)
         total_laps = int(df["LapNumber"].max())
@@ -1975,7 +1975,7 @@ def degradation_v2():
 
         if not groups:
             return None, api_error(
-                f"Ninguna combinación de compuesto llega a {MIN_DEG_SAMPLES} vueltas representativas.", 404)
+                f"No compound reaches {MIN_DEG_SAMPLES} representative laps.", 404)
 
         payload = {
             **ctx["meta"],
@@ -1984,11 +1984,11 @@ def degradation_v2():
             "totalLaps": total_laps,
             "filtering": report,
             "methodology": {
-                "source": "Tiempos por vuelta, compuesto y vida del neumático del timing oficial vía FastF1.",
-                "filtering": f"Solo vueltas representativas. Un compuesto necesita al menos {MIN_DEG_SAMPLES} para que se ajuste una tendencia.",
-                "calculation": f"La pendiente es una regresión por mínimos cuadrados sobre (vida del neumático, tiempo por vuelta). En modo corregido se resta antes el efecto del combustible: {coeff:.3f} s por cada vuelta que quedaba por delante ({coeff_source}).",
-                "assumptions": "Se asume que el efecto del combustible es lineal y común a todos los coches.",
-                "limitations": "Degradación y combustible actúan a la vez; sin la corrección, el coche aligerándose puede cancelar una degradación real y hacer que la pendiente parezca negativa. La versión corregida es MODELADA, no observada.",
+                "source": "Lap times, compound and tyre life from official timing via FastF1.",
+                "filtering": f"Representative laps only. A compound needs at least {MIN_DEG_SAMPLES} for a trend to be fitted.",
+                "calculation": f"The slope is a least-squares regression over (tyre life, lap time). In corrected mode the fuel effect is subtracted first: {coeff:.3f} s for every lap still to come ({coeff_source}).",
+                "assumptions": "The fuel effect is assumed to be linear and common to every car.",
+                "limitations": "Degradation and fuel act at the same time; without the correction, the car getting lighter can cancel real degradation and make the slope look negative. The corrected version is MODELLED, not observed.",
             },
         }
         return (payload, session), None
@@ -2050,7 +2050,7 @@ def racetrace():
             return None, err
         if ctx["kind"] != "race":
             return None, api_error(
-                "La traza de carrera sólo existe en carreras y sprints.", 422)
+                "The race trace only exists for races and sprints.", 422)
         payload = build_race_trace(
             ctx["session"], year=ctx["year"], round_number=ctx["round"],
             session_code=ctx["code"], event_key=canonical_event_key(
@@ -2059,7 +2059,7 @@ def racetrace():
         payload["event"] = ctx["meta"].get("event")
         payload["location"] = ctx["meta"].get("location")
         if not payload.get("available"):
-            return None, api_error(payload.get("reason") or "Sin traza de carrera.", 404)
+            return None, api_error(payload.get("reason") or "No race trace.", 404)
         return (payload, ctx["session"]), None
 
     return _cached("racetrace", build)
@@ -2153,7 +2153,7 @@ def lapcompare():
                 "_d": d, "_tel": tel, "_lap": lap,
             })
         if not entries:
-            return None, api_error("Ninguna de las vueltas pedidas tiene telemetría utilizable.", 404)
+            return None, api_error("None of the requested laps has usable telemetry.", 404)
         single = len(entries) == 1
 
         ref = entries[0]
@@ -2221,7 +2221,7 @@ def lapcompare():
                 "available": not single,
                 "seriesCount": len(entries),
                 "reason": None if not single
-                          else "Una sola vuelta seleccionada: delta y dominancia necesitan una segunda vuelta",
+                          else "Only one lap selected: delta and dominance need a second lap",
             },
             "distance": [num(v, 1) for v in grid],
             "lapDistance": num(float(ref["lapDistance"]), 1),
@@ -2231,15 +2231,15 @@ def lapcompare():
             "sectorBounds": _sector_bounds(ref["_lap"], ref["_tel"], float(ref["lapDistance"])),
             "deltaConvention": {
                 "reference": ref["driver"],
-                "positive": f"por encima de 0 = {ref['driver']} va por delante",
-                "negative": f"por debajo de 0 = el otro piloto va por delante",
+                "positive": f"above 0 = {ref['driver']} is ahead",
+                "negative": f"below 0 = the other driver is ahead",
             },
             "methodology": {
-                "source": "Telemetría de coche y posición de FastF1 para las vueltas seleccionadas.",
-                "filtering": "Vueltas elegidas por el usuario; por defecto la más rápida de cada piloto.",
-                "calculation": "Todos los canales se re-muestrean sobre una malla común de FRACCIÓN de vuelta (0–1) y se dibujan sobre la distancia de la vuelta de referencia. El delta es la diferencia de tiempo transcurrido en cada punto.",
-                "assumptions": "Las dos vueltas empiezan y acaban en la línea de meta; normalizar por fracción garantiza que el delta final coincide con la diferencia real de tiempo de vuelta.",
-                "limitations": "La telemetría está muestreada a intervalos irregulares e interpolada; los picos muy cortos pueden suavizarse ligeramente. Las aceleraciones longitudinal y lateral NO se transmiten: se derivan de la velocidad y de la curvatura de la trazada registrada, así que son estimaciones comparables entre pilotos de la misma sesión, no los valores del telemetry del equipo. La fase de conducción es una clasificación DERIVADA de los pedales (freno, gas a fondo, levantado, parcial); no es el despliegue de la unidad de potencia.",
+                "source": "Car and position telemetry from FastF1 for the selected laps.",
+                "filtering": "Laps chosen by the user; by default each driver's quickest.",
+                "calculation": "Every channel is resampled onto a common grid of lap FRACTION (0\u20131) and drawn against the reference lap's distance. The delta is the difference in elapsed time at each point.",
+                "assumptions": "Both laps start and end on the finish line; normalising by fraction guarantees that the final delta matches the real lap-time difference.",
+                "limitations": "Telemetry is sampled at irregular intervals and interpolated; very short peaks may be smoothed slightly. Longitudinal and lateral acceleration are NOT broadcast: they are derived from speed and from the curvature of the recorded line, so they are estimates comparable between drivers in the same session, not the team's own telemetry values. The driving phase is a classification DERIVED from the pedals (braking, full throttle, lifting, partial); it is not power unit deployment.",
             },
         }
         return (payload, session), None
@@ -2438,18 +2438,18 @@ def _resolve_energy_lap(session, df, kind, abbr, lap_no, rule):
     laps = session.laps.pick_drivers(abbr)
     if laps is None or laps.empty:
         raise ComparisonValidationError(
-            f"No hay vueltas de {abbr} en esta sesión.",
+            f"There are no laps for {abbr} in this session.",
             code="driver_not_found", status=422, details={"driver": abbr})
 
     if rule == "manual" or lap_no:
         if not lap_no:
             raise ComparisonValidationError(
-                f"La regla manual necesita un número de vuelta para {abbr}.",
+                f"The manual rule needs a lap number for {abbr}.",
                 code="missing_lap_number", status=400, details={"driver": abbr})
         sub = laps[laps["LapNumber"] == lap_no]
         if sub.empty:
             raise ComparisonValidationError(
-                f"La vuelta {lap_no} de {abbr} no existe en esta sesión.",
+                f"Lap {lap_no} for {abbr} does not exist in this session.",
                 code="manual_lap_not_found", status=422,
                 details={"driver": abbr, "requestedLapNumber": lap_no})
         return sub.iloc[0], "manual"
@@ -2461,13 +2461,13 @@ def _resolve_energy_lap(session, df, kind, abbr, lap_no, rule):
         candidates = candidates[candidates["secs"].notna()]
         if candidates.empty:
             raise ComparisonValidationError(
-                f"No hay una vuelta representativa para {abbr}.",
+                f"There is no representative lap for {abbr}.",
                 code="representative_lap_not_found", status=422, details={"driver": abbr})
         number = int(candidates.loc[candidates["secs"].idxmin()]["LapNumber"])
         sub = laps[laps["LapNumber"] == number]
         if sub.empty:
             raise ComparisonValidationError(
-                f"No se pudo resolver la vuelta representativa de {abbr}.",
+                f"The representative lap for {abbr} could not be resolved.",
                 code="representative_lap_not_found", status=422, details={"driver": abbr})
         return sub.iloc[0], "representative"
 
@@ -2477,7 +2477,7 @@ def _resolve_energy_lap(session, df, kind, abbr, lap_no, rule):
         lap = None
     if lap is None or pd.isna(lap.get("LapNumber")):
         raise ComparisonValidationError(
-            f"No hay una vuelta rápida utilizable para {abbr}.",
+            f"There is no usable quickest lap for {abbr}.",
             code="fastest_lap_not_found", status=422, details={"driver": abbr})
     return lap, "fastest"
 
@@ -2538,12 +2538,12 @@ def energy_detail():
         picks = _energy_picks(df)
         rule = (request.args.get("rule") or "fastest").strip().lower()
         if rule not in VALID_ENERGY_RULES:
-            return None, api_error(f"Regla de vuelta no válida: {rule!r}.", 400)
+            return None, api_error(f"Invalid lap rule: {rule!r}.", 400)
         model = _energy_context(ctx)
         if model.regulation.version == "unsupported":
             return None, api_error(
-                "El modelo energético cubre el reglamento de 2026. "
-                f"{ctx['year']} usa una unidad de potencia distinta y no se estima.", 404)
+                "The energy model covers the 2026 regulations. "
+                f"{ctx['year']} uses a different power unit and is not estimated.", 404)
 
         corners = _corners(session)
         lap_distance = _lap_distance(session)
@@ -2582,7 +2582,7 @@ def energy_detail():
 
         if not drivers:
             return None, api_error(
-                "No hay telemetría utilizable para estimar la energía de estas vueltas.", 404)
+                "There is no usable telemetry to estimate energy for these laps.", 404)
 
         # Manual-lap choices for the drivers on screen. The lap frame is already
         # loaded, so this costs nothing and saves the UI a second round trip.
@@ -2671,16 +2671,16 @@ def ideal_lap_endpoint():
             "drivers": rows,
             "deletedLapsExcluded": excluded_deleted,
             "methodology": {
-                "source": "Tiempos de sector de FastF1 para cada vuelta de la sesión.",
-                "filtering": "Se excluyen por completo las vueltas borradas por los "
-                             "comisarios. Un sector solo se usa si tiene tiempo propio.",
-                "calculation": "Vuelta ideal = mejor S1 + mejor S2 + mejor S3, que "
-                               "normalmente proceden de tres vueltas distintas. "
-                               "Potencial = ideal − mejor vuelta real.",
-                "assumptions": "Los tres sectores son combinables como suma de tiempos.",
-                "limitations": "Es aritmética sobre tiempos de sector, no una vuelta "
-                               "reconstruida: no existe telemetría continua de la vuelta "
-                               "ideal y no se sintetiza ninguna.",
+                "source": "Sector times from FastF1 for every lap of the session.",
+                "filtering": "Laps deleted by the stewards are excluded entirely. A sector is "
+                             "only used if it has a time of its own.",
+                "calculation": "Ideal lap = best S1 + best S2 + best S3, which normally come "
+                               "from three different laps. "
+                               "Potential = ideal minus the real best lap.",
+                "assumptions": "The three sectors can be combined as a sum of times.",
+                "limitations": "It is arithmetic on sector times, not a reconstructed lap: there "
+                               "is no continuous telemetry of the ideal lap and none is "
+                               "synthesised.",
             },
         }
         return (payload, session), None
@@ -2711,12 +2711,12 @@ def energy_roster():
             laps = session.laps.pick_drivers(abbr)
             if laps is None or laps.empty:
                 drivers.append({"driver": abbr, "available": False,
-                                "reason": "Sin vueltas en esta sesión", "laps": []})
+                                "reason": "No laps in this session", "laps": []})
                 continue
             if not model_supported:
                 drivers.append({
                     "driver": abbr, "available": False,
-                    "reason": f"El modelo energético no cubre el reglamento de {ctx['year']}",
+                    "reason": f"The energy model does not cover the {ctx['year']} regulations",
                     "laps": []})
                 continue
             try:
@@ -2725,7 +2725,7 @@ def energy_roster():
                 probe = None
             if probe is None:
                 drivers.append({"driver": abbr, "available": False,
-                                "reason": "Sin vuelta cronometrada utilizable", "laps": []})
+                                "reason": "No usable timed lap", "laps": []})
                 continue
             eligibility = lap_energy_eligibility(probe)
             info = ctx["colors"].get(abbr, {})
@@ -2749,15 +2749,15 @@ def energy_roster():
             "requiredChannels": list(ENERGY_REQUIRED_CHANNELS),
             "minSamples": ENERGY_THRESHOLDS["min_samples"],
             "methodology": {
-                "source": "Canales de coche de FastF1 para la vuelta rápida de cada piloto.",
-                "filtering": "Comprobación de entrada únicamente: canales presentes y "
-                             f"al menos {ENERGY_THRESHOLDS['min_samples']} muestras válidas.",
-                "calculation": "No se ejecuta el modelo energético para poblar esta lista; "
-                               "solo se verifican sus entradas.",
-                "assumptions": "La vuelta rápida sirve de sonda para el piloto. Una vuelta "
-                               "concreta se valida al analizarla.",
-                "limitations": "Que las entradas existan no garantiza que el modelo converja "
-                               "para una vuelta dada.",
+                "source": "FastF1 car channels for each driver's quickest lap.",
+                "filtering": "Input check only: channels present and at least "
+                             f"{ENERGY_THRESHOLDS['min_samples']} valid samples.",
+                "calculation": "The energy model is not run to populate this list; only its "
+                               "inputs are checked.",
+                "assumptions": "The quickest lap acts as a probe for the driver. A specific lap "
+                               "is validated when it is analysed.",
+                "limitations": "Inputs existing does not guarantee that the model converges for "
+                               "a given lap.",
             },
         }
         return (payload, session), None
@@ -2783,7 +2783,7 @@ def energy_ranking():
         model = _energy_context(ctx)
         if model.regulation.version == "unsupported":
             return None, api_error(
-                "El modelo energético cubre el reglamento de 2026.", 404)
+                "The energy model covers the 2026 regulations.", 404)
 
         fastest = df.dropna(subset=["secs"]).sort_values("secs").drop_duplicates("Driver")
         order = order_by_results(session, list(fastest["Driver"]))
@@ -2844,7 +2844,7 @@ def energy_ranking():
 
         if not rows:
             return None, api_error(
-                "Ninguna vuelta de esta sesión soporta una estimación energética.", 404)
+                "No lap in this session supports an energy estimate.", 404)
 
         payload = {
             **ctx["meta"],
@@ -2875,11 +2875,11 @@ def energy_race():
         session, df = ctx["session"], ctx["df"]
         if ctx["kind"] != "race":
             return None, api_error(
-                "La evolución por vuelta sólo tiene sentido en carrera o sprint.", 400)
+                "Lap-by-lap evolution only makes sense in a race or sprint.", 400)
         picks = _energy_picks(df, limit=4)
         model = _energy_context(ctx)
         if model.regulation.version == "unsupported":
-            return None, api_error("El modelo energético cubre el reglamento de 2026.", 404)
+            return None, api_error("The energy model covers the 2026 regulations.", 404)
 
         max_laps = min(int(request.args.get("laps", 20) or 20), 40)
         drivers = []
@@ -2924,7 +2924,7 @@ def energy_race():
             })
 
         if not drivers:
-            return None, api_error("No hay vueltas utilizables para la evolución energética.", 404)
+            return None, api_error("There are no usable laps for the energy evolution.", 404)
         payload = {
             **ctx["meta"],
             "model": model.to_json(),
