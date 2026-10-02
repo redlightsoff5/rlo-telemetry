@@ -313,7 +313,7 @@ class NegativeSlopes(unittest.TestCase):
         # Only one compound was measured, so the median of the measured slopes
         # is that compound's slope.
         self.assertAlmostEqual(medium["slope"], soft["slope"], places=4)
-        self.assertIn("medidos", medium["fallbackSource"])
+        self.assertIn("measured in this race", medium["fallbackSource"])
 
     def test_the_fallback_still_charges_for_running_a_tyre_longer(self):
         """The consequence that mattered: with a zero slope a 40-lap stint cost

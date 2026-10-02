@@ -298,7 +298,7 @@ class SingleLapComparisonTests(MultiSessionComparisonTests):
         self.assertEqual(len(payload["series"]), 1)
         self.assertFalse(payload["comparative"]["available"])
         self.assertEqual(payload["comparative"]["seriesCount"], 1)
-        self.assertIn("necesitan una segunda vuelta", payload["comparative"]["reason"])
+        self.assertIn("need a second lap", payload["comparative"]["reason"])
 
     def test_a_missing_comparisons_key_is_a_single_lap_not_an_error(self):
         payload = self.service.compare({
@@ -326,7 +326,7 @@ class SingleLapComparisonTests(MultiSessionComparisonTests):
         }).payload["series"][0]
         self.assertNotIn("delta", series)
         self.assertFalse(series["channelAvailability"]["delta"]["available"])
-        self.assertIn("segunda vuelta", series["channelAvailability"]["delta"]["reason"])
+        self.assertIn("second lap", series["channelAvailability"]["delta"]["reason"])
 
     def test_a_single_lap_has_no_dominance(self):
         payload = self.service.compare({

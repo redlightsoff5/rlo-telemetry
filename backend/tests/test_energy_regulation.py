@@ -29,7 +29,7 @@ class CanonicalValueTests(unittest.TestCase):
         self.assertEqual(window.article, "C5.2.9")
         self.assertEqual(window.basis, R.REGULATION)
         # It is a SPAN, not a battery capacity, and the note has to say so.
-        self.assertIn("NO es la capacidad", window.note)
+        self.assertIn("NOT the battery capacity", window.note)
 
     def test_mguk_peak_power_is_350_kw_from_c5_2_7(self):
         self.assertAlmostEqual(R.MAX_ERSK_DC_KW, 350.0, places=9)
@@ -89,7 +89,7 @@ class NotPublishedTests(unittest.TestCase):
         card = R.regulation_card(R.get_energy_regulation(2026, "Miami Grand Prix", "Q"))
         applied = [row for row in card["rows"] if row.get("known") is False]
         self.assertTrue(applied, "the card must carry the unconfirmed applied value")
-        self.assertIn("no confirmado", applied[0]["text"])
+        self.assertIn("not publicly confirmed", applied[0]["text"])
         self.assertEqual(applied[0]["article"], "B7.2.1(b)")
 
     def test_the_regulatory_envelope_is_shown_step_by_step(self):
@@ -99,7 +99,7 @@ class NotPublishedTests(unittest.TestCase):
         self.assertIn("8.5 MJ", texts)      # the regulation's own default
         self.assertIn("7 MJ", texts)        # C5.2.10(i) circuit reduction
         self.assertIn("4 MJ", texts)        # C5.2.10(ii) qualifying floor
-        self.assertIn("Clasificación", labels)
+        self.assertIn("Qualifying", labels)
 
 
 class EventOverrideTests(unittest.TestCase):
@@ -118,7 +118,7 @@ class EventOverrideTests(unittest.TestCase):
         card = R.regulation_card(R.get_energy_regulation(2026, "Miami Grand Prix", "Q"))
         self.assertFalse(card["eventLimit"]["applied"])
         self.assertEqual(card["eventLimit"]["limits"], [])
-        self.assertIn("Sin límite específico", card["eventLimit"]["text"])
+        self.assertIn("No verified event-specific limit", card["eventLimit"]["text"])
         self.assertEqual(card["eventLimit"]["article"], "B7.2.1(b)")
 
     def test_a_configured_override_replaces_the_limit(self):

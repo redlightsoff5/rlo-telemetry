@@ -9,7 +9,7 @@
 
 import { $, el, mount, clear, fillSelect, debounce } from "./dom.js";
 import { api, getWithWake } from "./api.js";
-import { state, SESSION_LABELS, SESSION_ES, SESSION_SHORT, currentSections, labelFor, sessionKind, readUrl, writeUrl } from "./state.js";
+import { state, SESSION_LABELS, SESSION_DISPLAY, SESSION_SHORT, currentSections, labelFor, sessionKind, readUrl, writeUrl } from "./state.js";
 import { rememberComparison, recallComparison } from "./sessionMemory.js";
 import { comparisonAnchoredToSession } from "./telemetryState.js";
 import { errorState, emptyState, loadingState } from "./ui/states.js";
@@ -135,10 +135,10 @@ function wireControls() {
     state.event = event;
     const options = event.sessions
       .map((name) => ({ name, code: SESSION_LABELS[name] || name }))
-      .filter((s) => SESSION_ES[s.code]);
+      .filter((s) => SESSION_DISPLAY[s.code]);
     fillSelect(nodes.sessionSel, options, {
       value: (s) => s.code,
-      label: (s) => SESSION_ES[s.code],
+      label: (s) => SESSION_DISPLAY[s.code],
       placeholder: "Choose a session…",
     });
     const preferred = options.find((o) => o.code === "R") || options.find((o) => o.code === "Q") || options[0];

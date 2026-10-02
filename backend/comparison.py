@@ -23,7 +23,7 @@ import numpy as np
 import pandas as pd
 
 from core import (
-    SESSION_ES,
+    SESSION_DISPLAY,
     SESSION_LABELS,
     driver_colors,
     event_meta,
@@ -79,7 +79,7 @@ def canonical_event_key(value: str) -> str:
     """Stable lowercase event key, normally derived from circuit location."""
     if not isinstance(value, str) or not value.strip():
         raise ComparisonValidationError(
-            "Cada sesión necesita un eventKey.", code="missing_event_key", status=400)
+            "Every session needs an eventKey.", code="missing_event_key", status=400)
     ascii_value = unicodedata.normalize("NFKD", value).encode("ascii", "ignore").decode("ascii")
     return re.sub(r"[^a-z0-9]+", "-", ascii_value.lower()).strip("-")
 
@@ -89,7 +89,7 @@ def canonical_session_code(value: str) -> str:
     code = SESSION_ALIASES.get(code, code)
     if code not in VALID_SESSION_CODES:
         raise ComparisonValidationError(
-            f"Sesión no válida: {value!r}.", code="invalid_session", status=400,
+            f"Invalid session: {value!r}.", code="invalid_session", status=400,
             details={"valid": sorted(VALID_SESSION_CODES)},
         )
     return code
@@ -127,7 +127,7 @@ class SessionRef:
     def from_payload(cls, raw: dict) -> "SessionRef":
         if not isinstance(raw, dict):
             raise ComparisonValidationError(
-                "La identidad de sesión debe ser un objeto.", code="invalid_session_ref", status=400)
+                "The session identity must be an object.", code="invalid_session_ref", status=400)
         return cls(
             year=_positive_int(raw.get("year"), "year", required=True),
             event_key=canonical_event_key(raw.get("eventKey")),
@@ -161,23 +161,23 @@ class LapRef:
     def from_payload(cls, raw: dict) -> "LapRef":
         if not isinstance(raw, dict):
             raise ComparisonValidationError(
-                "Cada vuelta debe ser un objeto.", code="invalid_lap_ref", status=400)
+                "Every lap must be an object.", code="invalid_lap_ref", status=400)
         nested = raw.get("sessionRef")
         session_raw = nested if isinstance(nested, dict) else raw
         driver = str(raw.get("driver") or "").strip().upper()
         if not driver:
             raise ComparisonValidationError(
-                "Cada vuelta necesita un piloto.", code="missing_driver", status=400)
+                "Every lap needs a driver.", code="missing_driver", status=400)
         rule = str(raw.get("selectionRule") or "fastest").strip().lower()
         if rule not in VALID_SELECTION_RULES:
             raise ComparisonValidationError(
-                f"Regla de vuelta no válida: {rule!r}.", code="invalid_selection_rule", status=400,
+                f"Invalid lap rule: {rule!r}.", code="invalid_selection_rule", status=400,
                 details={"valid": sorted(VALID_SELECTION_RULES)},
             )
         lap_number = _positive_int(raw.get("lapNumber"), "lapNumber", required=rule == "manual")
         if rule != "manual" and lap_number is not None:
             raise ComparisonValidationError(
-                "lapNumber solo se admite con selectionRule=manual.",
+                "lapNumber is only accepted with selectionRule=manual.",
                 code="unexpected_lap_number", status=400,
             )
         return cls(SessionRef.from_payload(session_raw), driver, lap_number, rule)
@@ -200,10 +200,10 @@ class ComparisonRequest:
     def from_payload(cls, raw: dict) -> "ComparisonRequest":
         if not isinstance(raw, dict):
             raise ComparisonValidationError(
-                "El cuerpo debe ser un objeto JSON.", code="invalid_request", status=400)
+                "The body must be a JSON object.", code="invalid_request", status=400)
         if "reference" not in raw:
             raise ComparisonValidationError(
-                "Falta la vuelta de referencia.", code="missing_reference", status=400)
+                "The reference lap is missing.", code="missing_reference", status=400)
         # A single lap is a complete analysis: speed, channels, map, playback and
         # corners all mean something on their own. Only the comparative
         # quantities need a second lap, and those are omitted rather than faked.
@@ -212,7 +212,7 @@ class ComparisonRequest:
             comparisons = []
         if not isinstance(comparisons, list):
             raise ComparisonValidationError(
-                "comparisons debe ser una lista.",
+                "comparisons must be a list.",
                 code="invalid_comparisons", status=400,
             )
         parsed = cls(
@@ -221,7 +221,7 @@ class ComparisonRequest:
         )
         if 1 + len(parsed.comparisons) > MAX_COMPARISON_SERIES:
             raise ComparisonValidationError(
-                f"Se admiten hasta {MAX_COMPARISON_SERIES} vueltas por comparación.",
+                f"Up to {MAX_COMPARISON_SERIES} laps per comparison are accepted.",
                 code="too_many_series", status=400,
             )
         return parsed
@@ -269,7 +269,7 @@ def _canonical_key_from_event(record) -> str:
     if isinstance(event_name, str) and event_name.strip():
         return canonical_event_key(event_name)
     raise ComparisonValidationError(
-        "FastF1 no devolvió información suficiente para identificar el circuito.",
+        "FastF1 returned too little information to identify the circuit.",
         code="missing_circuit_identity", status=422,
     )
 
@@ -303,13 +303,13 @@ class EventResolver:
                     matches.append(int(round_number))
         if not matches:
             raise ComparisonValidationError(
-                f"No se encontró el evento {ref.event_key!r} en {ref.year}.",
+                f"Event {ref.event_key!r} was not found in {ref.year}.",
                 code="event_not_found", status=422,
                 details={"year": ref.year, "eventKey": ref.event_key},
             )
         if len(set(matches)) != 1:
             raise ComparisonValidationError(
-                f"El eventKey {ref.event_key!r} no identifica un único evento en {ref.year}.",
+                f"The eventKey {ref.event_key!r} does not identify a single event in {ref.year}.",
                 code="ambiguous_event_key", status=422,
                 details={"year": ref.year, "eventKey": ref.event_key, "rounds": sorted(set(matches))},
             )
@@ -446,14 +446,14 @@ def _resolve_lap(session, ref: LapRef):
     driver_laps = _source_laps(session, ref.driver)
     if driver_laps is None or driver_laps.empty:
         raise ComparisonValidationError(
-            f"No hay vueltas de {ref.driver} en la sesión solicitada.",
+            f"There are no laps for {ref.driver} in the requested session.",
             code="driver_not_found", status=422, details=ref.payload(),
         )
     if ref.selection_rule == "manual":
         lap = _lap_by_number(driver_laps, ref.lap_number)
         if lap is None:
             raise ComparisonValidationError(
-                f"La vuelta manual {ref.lap_number} de {ref.driver} no existe.",
+                f"{ref.driver}’s manual lap {ref.lap_number} does not exist.",
                 code="manual_lap_not_found", status=422, details=ref.payload(),
             )
         return lap
@@ -461,7 +461,7 @@ def _resolve_lap(session, ref: LapRef):
         lap = _fastest_lap(driver_laps)
         if lap is None:
             raise ComparisonValidationError(
-                f"No hay una vuelta rápida utilizable para {ref.driver}.",
+                f"There is no usable fastest lap for {ref.driver}.",
                 code="fastest_lap_not_found", status=422, details=ref.payload(),
             )
         return lap
@@ -474,7 +474,7 @@ def _resolve_lap(session, ref: LapRef):
     candidates = candidates[candidates["secs"].notna()]
     if candidates.empty:
         raise ComparisonValidationError(
-            f"No hay una vuelta representativa para {ref.driver}.",
+            f"There is no representative lap for {ref.driver}.",
             code="representative_lap_not_found", status=422,
             details={**ref.payload(), "exclusions": report},
         )
@@ -482,7 +482,7 @@ def _resolve_lap(session, ref: LapRef):
     lap = _lap_by_number(driver_laps, int(row["LapNumber"]))
     if lap is None:
         raise ComparisonValidationError(
-            f"No se pudo resolver la vuelta representativa de {ref.driver}.",
+            f"{ref.driver}’s representative lap could not be resolved.",
             code="representative_lap_not_found", status=422, details=ref.payload(),
         )
     return lap
@@ -646,7 +646,7 @@ def _layout_compatibility(series: list[dict], session_corners: dict) -> dict:
     event_keys = {item["eventKey"] for item in series}
     if len(event_keys) != 1:
         raise ComparisonValidationError(
-            "Las vueltas pertenecen a eventos distintos.", code="different_events", status=422,
+            "The laps belong to different events.", code="different_events", status=422,
             details={"eventKeys": sorted(event_keys)},
         )
     reference_distance = float(series[0]["lapDistance"])
@@ -664,7 +664,7 @@ def _layout_compatibility(series: list[dict], session_corners: dict) -> dict:
         })
         if ratio > LAYOUT_REJECT_DISTANCE_RATIO:
             raise ComparisonValidationError(
-                "La longitud registrada indica trazados incompatibles.",
+                "The recorded length indicates incompatible layouts.",
                 code="incompatible_layout", status=422,
                 details={"referenceDistance": reference_distance, "source": item["source"],
                          "sourceDistance": distance, "differenceRatio": ratio},
@@ -673,20 +673,20 @@ def _layout_compatibility(series: list[dict], session_corners: dict) -> dict:
             warnings.append({
                 "code": "lap_distance_difference",
                 "seriesId": item["id"],
-                "message": "La longitud registrada difiere; la comparación usa fracción de vuelta normalizada.",
+                "message": "The recorded length differs; the comparison uses a normalised lap fraction.",
                 "differenceRatio": num(ratio, 4),
             })
         if not corners:
             warnings.append({
                 "code": "missing_circuit_geometry",
                 "seriesId": item["id"],
-                "message": "FastF1 no publicó geometría de curvas para esta sesión.",
+                "message": "FastF1 published no corner geometry for this session.",
             })
     corner_counts = {layout["cornerCount"] for layout in layouts if layout["cornerCount"] is not None}
     if len(corner_counts) > 1:
         warnings.append({
             "code": "corner_metadata_changed",
-            "message": "El número de curvas publicado cambia entre sesiones; se usa la geometría de referencia.",
+            "message": "The published corner count changes between sessions; the reference geometry is used.",
             "cornerCounts": sorted(corner_counts),
         })
     return {
@@ -757,7 +757,7 @@ class ComparisonService:
                 raise
             except Exception as exc:  # noqa: BLE001
                 raise ComparisonValidationError(
-                    f"No se pudo cargar {session_ref.year} R{session_ref.round} {session_ref.session}: {exc}",
+                    f"Could not load {session_ref.year} R{session_ref.round} {session_ref.session}: {exc}",
                     code="session_load_failed", status=502,
                     details=session_ref.payload(),
                 ) from exc
@@ -769,7 +769,7 @@ class ComparisonService:
             aliases = _event_aliases(event)
             if session_ref.event_key not in aliases:
                 raise ComparisonValidationError(
-                    "El round solicitado no corresponde al eventKey indicado.",
+                    "The requested round does not correspond to the eventKey given.",
                     code="event_round_mismatch", status=422,
                     details={"requested": session_ref.payload(), "loadedAliases": sorted(aliases)},
                 )
@@ -820,7 +820,7 @@ class ComparisonService:
             lap_number = int(lap.get("LapNumber")) if pd.notna(lap.get("LapNumber")) else None
             if lap_number is None:
                 raise ComparisonValidationError(
-                    f"La vuelta resuelta de {canonical_ref.driver} no tiene número.",
+                    f"{canonical_ref.driver}’s resolved lap carries no number.",
                     code="lap_number_unavailable", status=422, details=canonical_ref.payload(),
                 )
             try:
@@ -837,7 +837,7 @@ class ComparisonService:
                 "location": session_meta[key].get("location"),
                 "country": session_meta[key].get("country"),
                 "sessionName": SESSION_LABELS.get(canonical_ref.session_ref.session),
-                "sessionLabel": SESSION_ES.get(canonical_ref.session_ref.session),
+                "sessionLabel": SESSION_DISPLAY.get(canonical_ref.session_ref.session),
             }
             driver = _driver_details(session, canonical_ref.driver, lap)
             source = {
@@ -863,7 +863,7 @@ class ComparisonService:
                 item = {"id": series_id, "source": source, "reason": telemetry_error}
                 if position == 0:
                     raise ComparisonValidationError(
-                        "La vuelta de referencia no tiene telemetría fundamental utilizable.",
+                        "The reference lap has no usable fundamental telemetry.",
                         code="reference_telemetry_unavailable", status=422, details=item,
                     )
                 excluded.append(item)
@@ -872,7 +872,7 @@ class ComparisonService:
             channels, availability, sampled = _resampled_channels(telemetry, fraction)
             if sampled is None:
                 raise ComparisonValidationError(
-                    "La telemetría resuelta no se pudo re-muestrear por distancia.",
+                    "The resolved telemetry could not be resampled by distance.",
                     code="resampling_failed", status=422, details={"seriesId": series_id},
                 )
             elapsed = np.asarray(sampled["time"], dtype=float)
@@ -916,7 +916,7 @@ class ComparisonService:
 
         if not entries:
             raise ComparisonValidationError(
-                "Se necesita al menos una vuelta con Distance y Time utilizables.",
+                "At least one lap with usable Distance and Time is required.",
                 code="insufficient_telemetry", status=422,
                 details={"excluded": excluded},
             )
@@ -924,7 +924,7 @@ class ComparisonService:
         ids = [entry["id"] for entry in entries]
         if len(set(ids)) != len(ids):
             raise ComparisonValidationError(
-                "La misma vuelta aparece más de una vez en la comparación.",
+                "The same lap appears more than once in the comparison.",
                 code="duplicate_series", status=422, details={"seriesIds": ids},
             )
 
@@ -937,7 +937,7 @@ class ComparisonService:
                 # as a "delta" channel would dress a tautology up as a result.
                 entry["channelAvailability"]["delta"] = {
                     "available": False,
-                    "reason": "El delta necesita una segunda vuelta con la que comparar",
+                    "reason": "The delta needs a second lap to compare against",
                 }
             else:
                 entry["delta"] = _json_array(entry["_elapsed"] - reference_elapsed, 3)
@@ -953,7 +953,7 @@ class ComparisonService:
                 [entry["_telemetry"] for entry in entries], mini_sector_count)
             if dominance is None:
                 raise ComparisonValidationError(
-                    "No se pudo calcular la dominancia con las vueltas resueltas.",
+                    "Dominance could not be computed from the resolved laps.",
                     code="dominance_unavailable", status=422,
                 )
 
@@ -1013,7 +1013,7 @@ class ComparisonService:
                 "available": not single,
                 "seriesCount": len(entries),
                 "reason": None if not single
-                          else "Una sola vuelta seleccionada: delta y dominancia necesitan una segunda vuelta",
+                          else "One lap selected: delta and dominance need a second lap",
             },
             "compatibility": compatibility,
             "deltaConvention": {

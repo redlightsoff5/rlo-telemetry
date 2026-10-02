@@ -235,13 +235,13 @@ class TimeGainTests(unittest.TestCase):
 
     def test_adjacent_segments_with_the_same_winner_become_one_region(self):
         """One gain across two corners and the straight joining them is ONE gain."""
-        run = {"T7", "Salida T7", "T8"}
+        run = {"T7", "Exit of T7", "T8"}
         regions = time_gain_regions(self.segments, self._times(run), self.ids)
         self.assertEqual(len(regions), 1, "not three separate entries in the top list")
         self.assertEqual(regions[0]["label"], "T7–T8", "named for the corners it spans")
         self.assertEqual(regions[0]["seriesId"], "B")
         self.assertAlmostEqual(regions[0]["seconds"], 0.3, places=6)
-        self.assertEqual(regions[0]["segments"], ["T7", "Salida T7", "T8"])
+        self.assertEqual(regions[0]["segments"], ["T7", "Exit of T7", "T8"])
 
     def test_a_segment_the_other_series_won_splits_the_run(self):
         """Two gains with someone else's ground between them stay two gains."""
@@ -254,11 +254,11 @@ class TimeGainTests(unittest.TestCase):
         self.assertEqual(regions[0]["label"], "T4")
 
     def test_a_link_is_named_for_the_corner_it_leads_out_of(self):
-        regions = time_gain_regions(self.segments, self._times({"Salida T5"}), self.ids)
-        self.assertEqual(regions[0]["label"], "Salida T5")
+        regions = time_gain_regions(self.segments, self._times({"Exit of T5"}), self.ids)
+        self.assertEqual(regions[0]["label"], "Exit of T5")
 
     def test_regions_never_share_a_segment_or_a_metre(self):
-        times = self._times({"T2", "T3", "T7", "Salida T9"})
+        times = self._times({"T2", "T3", "T7", "Exit of T9"})
         regions = time_gain_regions(self.segments, times, self.ids, limit=10)
         labels = [label for region in regions for label in region["segments"]]
         self.assertEqual(len(labels), len(set(labels)), "a segment appears in one region only")

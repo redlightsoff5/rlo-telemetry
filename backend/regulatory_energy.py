@@ -365,53 +365,53 @@ def get_energy_regulation(year: int, event: str | None = None,
             year=int(year), event=event, session=code, session_kind=kind,
             version="unsupported",
             limits={},
-            notes=[f"El modelo energético sólo cubre el reglamento 2026. "
-                   f"{year} usa una unidad de potencia distinta y no se estima."],
+            notes=[f"The energy model only covers the 2026 regulations. "
+                   f"{year} uses a different power unit and is not estimated."],
         )
 
     limits: dict[str, Limit] = {}
 
     limits["mguk_dc_power"] = Limit(
         value=MAX_ERSK_DC_KW, unit="kW", basis=REGULATION, article="C5.2.7",
-        note="Potencia DC absoluta del ERS-K, en despliegue y en recuperación.")
+        note="The ERS-K's absolute DC power, both deploying and recovering.")
 
     limits["recovery_power"] = Limit(
         value=MAX_ERSK_DC_KW, unit="kW", basis=REGULATION, article="C5.2.7",
-        note="C5.2.7 dice «absolute», así que el mismo techo aplica cargando.")
+        note="C5.2.7 says \u201cabsolute\u201d, so the same ceiling applies while charging.")
 
     limits["es_window"] = Limit(
         value=ES_WINDOW_MJ, unit="MJ", basis=REGULATION, article="C5.2.9",
-        note="Diferencia máxima entre el estado de carga máximo y el mínimo "
-             "con el coche en pista. NO es la capacidad de la batería.")
+        note="The maximum difference between the highest and lowest state of charge "
+             "with the car on track. It is NOT the battery capacity.")
 
     limits["mguk_torque"] = Limit(
         value=MAX_MGUK_TORQUE_NM, unit="Nm", basis=REGULATION, article="C5.2.11",
-        note="Referido al régimen del cigüeñal. Por debajo de ~6.700 rpm "
-             "limita más que los 350 kW.")
+        note="Referred to crankshaft speed. Below about 6,700 rpm it binds "
+             "harder than the 350 kW does.")
 
     # The one that genuinely cannot be resolved from public documents.
     if kind == "quali":
         recharge = Limit(
             value=None, unit="MJ", basis=NOT_PUBLISHED, article="C5.2.10(i)(ii)",
             low=RECHARGE_QUALI_FLOOR_MJ, high=RECHARGE_DEFAULT_MJ,
-            note="En Clasificación y Clasificación Sprint la FIA puede bajar el "
-                 "límite hasta no menos de 4 MJ (C5.2.10ii). El valor aplicado a "
-                 "esta prueba se publica sólo a los equipos (B7.2.1b), así que "
-                 "aquí es un rango, no un número.")
+            note="In Qualifying and Sprint Qualifying the FIA may lower the limit to "
+                 "no less than 4 MJ (C5.2.10ii). The value applied to this event is "
+                 "published only to the teams (B7.2.1b), so here it is a range, not "
+                 "a number.")
     else:
         recharge = Limit(
             value=None, unit="MJ", basis=NOT_PUBLISHED, article="C5.2.10(i)",
             low=RECHARGE_CIRCUIT_REDUCED_MJ, high=RECHARGE_DEFAULT_MJ,
-            note="8,5 MJ por defecto, reducible a 7 MJ en los circuitos donde la "
-                 "FIA determina que no puede recuperarse más (C5.2.10i). El valor "
-                 "aplicado se publica sólo a los equipos (B7.2.1b).")
+            note="8.5 MJ by default, reducible to 7 MJ at circuits where the FIA "
+                 "determines that no more can be recovered (C5.2.10i). The applied "
+                 "value is published only to the teams (B7.2.1b).")
     limits["recharge_per_lap"] = recharge
 
     if kind == "race":
         limits["overtake_bonus"] = Limit(
             value=RECHARGE_OVERTAKE_BONUS_MJ, unit="MJ", basis=REGULATION_DEFAULT,
-            article="C5.2.10(iii)", note="Recarga adicional por vuelta cuando "
-            "Overtake está habilitado y activado al cruzar la línea.")
+            article="C5.2.10(iii)", note="Extra recharge per lap when Overtake is "
+            "enabled and active as the car crosses the line.")
         modes = ("normal", "overtake", "power_limited")
     else:
         modes = ("normal",)
@@ -419,25 +419,25 @@ def get_energy_regulation(year: int, event: str | None = None,
     limits["min_mass"] = Limit(
         value=(MIN_MASS_QUALI_KG if kind == "quali" else MIN_MASS_OTHER_KG),
         unit="kg", basis=REGULATION, article="C4.1",
-        note="Más la Masa Nominal de Neumáticos, que publica el suministrador "
-             f"(C4.7) y no está en el reglamento. Se estima en "
+        note="Plus the Nominal Tyre Mass, which the supplier publishes (C4.7) and "
+             f"which is not in the regulations. It is estimated at "
              f"{NOMINAL_TYRE_MASS_KG:.0f} kg.")
 
     notes = []
     if kind == "race":
         notes.append(
-            "En Carrera y Sprint existe Overtake (B7.2.2) y la curva de "
-            "C5.2.8(iii) en los sectores que la FIA designa. El feed público de "
-            "2026 no publica ni el estado de Overtake ni esos sectores, así que "
-            "el modelo usa la envolvente normal y lo dice.")
+            "In a Race and a Sprint, Overtake exists (B7.2.2) and so does the "
+            "C5.2.8(iii) curve on the sectors the FIA designates. The public 2026 "
+            "feed publishes neither the Overtake state nor those sectors, so the "
+            "model uses the normal envelope and says so.")
     else:
         notes.append(
-            "Overtake no existe fuera de Carrera y Sprint (B7.2.2), así que la "
-            "envolvente aplicable es la de C5.2.8(i) sin excepciones.")
+            "Overtake does not exist outside a Race or a Sprint (B7.2.2), so the "
+            "applicable envelope is C5.2.8(i) with no exceptions.")
     notes.append(
-        "El documento por competición del artículo B7.2.1(b) — curvas ajustadas, "
-        "límite de recarga aplicado, sectores, línea de detección — se entrega a "
-        "los equipos y no es público. Lo que no se puede leer, aquí no se inventa.")
+        "The per-Competition document of article B7.2.1(b) \u2014 adjusted curves, "
+        "applied recharge limit, sectors, detection line \u2014 is handed to the teams "
+        "and is not public. What cannot be read is not invented here.")
 
     # A publicly verifiable per-Competition value, if one has been configured,
     # replaces the range for that limit. Nothing is configured today.
@@ -445,7 +445,7 @@ def get_energy_regulation(year: int, event: str | None = None,
     for name, limit in overrides.items():
         limits[name] = limit
     if overrides:
-        notes.append("Se aplica un límite específico verificado para esta prueba.")
+        notes.append("A verified event-specific limit is applied.")
 
     return EnergyRegulation(
         year=int(year), event=event, session=code, session_kind=kind,
@@ -461,11 +461,11 @@ def regulation_card(reg: EnergyRegulation) -> dict:
     """
     rows = []
     for key, label in (
-        ("es_window", "Ventana utilizable del ES"),
-        ("mguk_dc_power", "Potencia MGU-K (pico)"),
-        ("recovery_power", "Recuperación (pico)"),
-        ("mguk_torque", "Par MGU-K"),
-        ("min_mass", "Masa mínima"),
+        ("es_window", "Usable ES window"),
+        ("mguk_dc_power", "MGU-K power (peak)"),
+        ("recovery_power", "Recovery (peak)"),
+        ("mguk_torque", "MGU-K torque"),
+        ("min_mass", "Minimum mass"),
     ):
         lim = reg.limits.get(key)
         if lim is None:
@@ -489,25 +489,25 @@ def regulation_card(reg: EnergyRegulation) -> dict:
     recharge = reg.limits.get("recharge_per_lap")
     if recharge is not None:
         rows.append({
-            "label": "Recarga por vuelta · valor de la prueba",
-            "text": "no confirmado públicamente", "article": "B7.2.1(b)",
+            "label": "Recharge per lap · the event's value",
+            "text": "not publicly confirmed", "article": "B7.2.1(b)",
             "basis": NOT_PUBLISHED, "known": False,
-            "note": "La FIA entrega el valor aplicado a los Competidores cuatro semanas "
-                    "antes de cada prueba. No es público, así que aquí no se inventa.",
+            "note": "The FIA hands the applied value to the Competitors four weeks before "
+                    "each event. It is not public, so it is not invented here.",
         })
 
     envelope = [
         {"label": "Base", "text": f"{RECHARGE_DEFAULT_MJ:g} MJ", "article": "C5.2.10"},
-        {"label": "Reducible en ciertos circuitos",
+        {"label": "Reducible at certain circuits",
          "text": f"{RECHARGE_CIRCUIT_REDUCED_MJ:g} MJ", "article": "C5.2.10(i)"},
     ]
     if reg.session_kind == "quali":
         envelope.append({
-            "label": "En Clasificación y Clas. Sprint, reducible a no menos de",
+            "label": "In Qualifying and Sprint Qualifying, reducible to no less than",
             "text": f"{RECHARGE_QUALI_FLOOR_MJ:g} MJ", "article": "C5.2.10(ii)"})
     if reg.session_kind == "race":
         envelope.append({
-            "label": "Adicional con Overtake",
+            "label": "Extra with Overtake",
             "text": f"+{RECHARGE_OVERTAKE_BONUS_MJ:g} MJ", "article": "C5.2.10(iii)"})
     doc = DOCUMENTS["technical"]
     # The per-Competition override, stated as absent rather than left out. A UI
@@ -516,18 +516,17 @@ def regulation_card(reg: EnergyRegulation) -> dict:
     event_limit = {
         "applied": bool(reg.event_overrides),
         "limits": list(reg.event_overrides),
-        "text": ("Sin límite específico verificado para esta prueba"
+        "text": ("No verified event-specific limit for this event"
                  if not reg.event_overrides
-                 else "Aplicado: " + ", ".join(reg.event_overrides)),
+                 else "Applied: " + ", ".join(reg.event_overrides)),
         "article": "B7.2.1(b)",
-        "note": ("El documento por competición no es público, así que no se "
-                 "configura ningún valor específico salvo que exista una fuente "
-                 "verificable."),
+        "note": ("The per-Competition document is not public, so no event-specific "
+                 "value is configured unless a verifiable source exists."),
     }
     return {
         "rows": rows,
         "rechargeEnvelope": envelope,
-        "rechargeEnvelopeLabel": "Envolvente reglamentaria de recarga por vuelta",
+        "rechargeEnvelopeLabel": "The regulatory recharge-per-lap envelope",
         "eventLimit": event_limit,
         "session": reg.session,
         "sessionKind": reg.session_kind,

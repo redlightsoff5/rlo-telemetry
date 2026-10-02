@@ -42,7 +42,7 @@ export const SESSION_LABELS = {
   "Practice 1": "FP1", "Practice 2": "FP2", "Practice 3": "FP3",
   Qualifying: "Q", Sprint: "S", "Sprint Qualifying": "SQ", "Sprint Shootout": "SQ", Race: "R",
 };
-export const SESSION_ES = {
+export const SESSION_DISPLAY = {
   FP1: "Practice 1", FP2: "Practice 2", FP3: "Practice 3",
   Q: "Qualifying", SQ: "Sprint Qualifying", S: "Sprint", R: "Race",
 };
@@ -114,7 +114,7 @@ export function exportContext() {
   const meta = state.meta;
   return {
     event: meta?.event || state.event?.name || "",
-    session: meta?.sessionLabel || SESSION_ES[state.session] || state.session || "",
+    session: meta?.sessionLabel || SESSION_DISPLAY[state.session] || state.session || "",
     year: state.year,
   };
 }

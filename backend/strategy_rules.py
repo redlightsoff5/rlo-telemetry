@@ -139,23 +139,23 @@ def tyre_rule(strategies, *, kind: str = "race") -> dict:
             "applies": False,
             "minSlickCompounds": 0,
             "wetFieldShare": round(share, 3),
-            "reason": "un sprint no tiene requisito de compuestos",
+            "reason": "a sprint carries no compound requirement",
         }
     if drivers and share >= STRATEGY_RULES["wet_field_share"]:
         return {
             "applies": False,
             "minSlickCompounds": 0,
             "wetFieldShare": round(share, 3),
-            "reason": f"carrera en mojado: {round(100 * share)} % del campo montó "
-                      "intermedios o lluvia, así que el requisito de dos compuestos "
-                      "de seco no es exigible con estos datos",
+            "reason": f"a wet race: {round(100 * share)} % of the field fitted "
+                      "intermediates or wets, so the two dry compound requirement is "
+                      "not enforceable from this data",
         }
     return {
         "applies": True,
         "minSlickCompounds": STRATEGY_RULES["min_slick_compounds"],
         "wetFieldShare": round(share, 3),
-        "reason": "carrera en seco: hacen falta al menos dos compuestos de seco "
-                  "distintos, salvo que se monten intermedios o lluvia",
+        "reason": "a dry race: at least two different dry compounds are needed, "
+                  "unless intermediates or wets are fitted",
     }
 
 
@@ -353,7 +353,7 @@ def validate_plan(plan, rules: dict) -> dict:
     if not plan:
         return {
             "valid": False, "priceable": False, "status": "invalid",
-            "errors": [_error("empty_plan", "Una estrategia necesita al menos una tanda.")],
+            "errors": [_error("empty_plan", "A strategy needs at least one stint.")],
             "blockers": [], "warnings": [], "stints": [], "stops": [],
             "sigmaFactors": [], "extrapolatedLaps": 0,
         }
@@ -366,12 +366,12 @@ def validate_plan(plan, rules: dict) -> dict:
         end = int(end) if end is not None and end == end else None
         laps = (end - start + 1) if end is not None else None
         if end is None:
-            errors.append(_error("missing_end", f"La tanda {i + 1} no dice en qué vuelta acaba.", i))
+            errors.append(_error("missing_end", f"Stint {i + 1} does not say which lap it ends on.", i))
         elif laps is not None and laps < STRATEGY_RULES["min_stint_laps"]:
             errors.append(_error(
                 "non_positive_stint",
-                f"La tanda {i + 1} acabaría en la vuelta {end}, antes de empezar "
-                f"(la anterior llega a la {start - 1}).", i))
+                f"Stint {i + 1} would end on lap {end}, before it begins "
+                f"(the previous one runs to {start - 1}).", i))
         if i < len(plan) - 1 and end is not None:
             stops.append(end)
 
@@ -380,8 +380,8 @@ def validate_plan(plan, rules: dict) -> dict:
         if age < 1 or age > STRATEGY_RULES["max_start_age"]:
             errors.append(_error(
                 "invalid_start_age",
-                f"La tanda {i + 1} empezaría con una vida de neumático de {age:g} vueltas, "
-                "que no es un juego posible.", i))
+                f"Stint {i + 1} would start on a tyre with {age:g} laps of life, "
+                "which is not a possible set.", i))
             age = max(1.0, min(age, float(STRATEGY_RULES["max_start_age"])))
 
         name = stint.get("compound")
@@ -405,29 +405,29 @@ def validate_plan(plan, rules: dict) -> dict:
         if not name:
             blockers.append(_error(
                 "missing_compound",
-                f"El timing no dice qué compuesto llevaba la tanda {i + 1}.", i))
+                f"Timing does not say which compound stint {i + 1} was on.", i))
             entry["status"] = "unsupported"
         elif spec is None:
             blockers.append(_error(
                 "unknown_compound",
-                f"No hay ninguna vuelta de {name} en esta carrera con la que estimar "
-                "su ritmo.", i))
+                f"There is no lap on {name} in this race from which to estimate "
+                "its pace.", i))
             entry["status"] = "unsupported"
         elif spec.get("status") == "unsupported":
             blockers.append(_error(
                 "unsupported_compound",
-                (f"{name} se rodó, pero no dejó vueltas limpias suficientes para "
-                 "medir su degradación aquí"
+                (f"{name} was run, but left too few clean laps to measure its "
+                 "degradation here"
                  if spec.get("excludedFromFit") else
-                 f"No se midió degradación para {name} en esta carrera")
-                + ": una tanda con este compuesto no se puede valorar sin inventar "
-                  "el desgaste.", i))
+                 f"No degradation was measured for {name} in this race")
+                + ": a stint on this compound cannot be priced without inventing "
+                  "the wear.", i))
             entry["status"] = "unsupported"
         elif spec.get("status") == "low_confidence":
             warnings.append(_error(
                 "low_confidence_compound",
-                f"La degradación de {name} no se pudo medir por sí sola en esta carrera; "
-                "se usa una pendiente prestada de los compuestos que sí se midieron.", i))
+                f"{name}’s degradation could not be measured on its own in this race; "
+                "a slope borrowed from the compounds that were measured is used instead.", i))
             entry["status"] = "low_confidence"
 
         # ---- support: how far past its evidence does this stint run? -------
@@ -435,19 +435,19 @@ def validate_plan(plan, rules: dict) -> dict:
             if overshoot > limit:
                 blockers.append(_error(
                     "beyond_support",
-                    f"La tanda {i + 1} llegaría a {end_age:g} vueltas de vida con "
-                    f"{name}, cuando el dato más viejo de esta carrera es {max_supported:g}. "
-                    f"Más de {limit} vueltas por encima no se ha comprobado nunca: "
-                    "el modelo no lo valora en vez de extrapolarlo.", i))
+                    f"Stint {i + 1} would reach {end_age:g} laps of life on "
+                    f"{name}, when the oldest reading in this race is {max_supported:g}. "
+                    f"More than {limit} laps beyond that has never been checked: "
+                    "the model refuses to price it rather than extrapolate.", i))
                 entry["status"] = "unsupported"
             else:
                 entry["status"] = "extrapolated"
                 entry["sigmaFactor"] = extrapolation_sigma_factor(overshoot)
                 warnings.append(_error(
                     "extrapolated",
-                    f"La tanda {i + 1} pasa {overshoot:g} vueltas del neumático más viejo "
-                    f"visto con {name} ({max_supported:g}). Se valora, pero con más "
-                    "incertidumbre.", i))
+                    f"Stint {i + 1} runs {overshoot:g} laps past the oldest tyre seen "
+                    f"on {name} ({max_supported:g}). It is priced, but with more "
+                    "uncertainty.", i))
 
         detail.append(entry)
         if end is not None:
@@ -459,19 +459,19 @@ def validate_plan(plan, rules: dict) -> dict:
         if last_end < race_laps:
             errors.append(_error(
                 "distance_short",
-                f"El plan acaba en la vuelta {last_end} y la carrera tiene {race_laps}."))
+                f"The plan ends on lap {last_end} and the race is {race_laps} laps."))
         elif last_end > race_laps:
             errors.append(_error(
                 "distance_long",
-                f"El plan llega a la vuelta {last_end} y la carrera tiene {race_laps}."))
+                f"The plan runs to lap {last_end} and the race is {race_laps} laps."))
 
     # ---- pit sequence -----------------------------------------------------
     if len(set(stops)) != len(stops):
-        errors.append(_error("duplicate_stop", "Dos paradas caen en la misma vuelta."))
+        errors.append(_error("duplicate_stop", "Two stops fall on the same lap."))
     if race_laps and any(lap >= race_laps for lap in stops):
         errors.append(_error(
             "stop_after_finish",
-            "Una parada cae en la última vuelta o después: no queda carrera para aprovecharla."))
+            "A stop falls on the last lap or later: there is no race left to use it."))
 
     # ---- the tyre rule ----------------------------------------------------
     # A car that did not reach the flag was never required to have used two
@@ -487,33 +487,33 @@ def validate_plan(plan, rules: dict) -> dict:
     if rule.get("applies") and not complete:
         warnings.append(_error(
             "incomplete_race",
-            "El coche no llegó al final, así que el requisito de dos compuestos "
-            "todavía no le era exigible."))
+            "The car did not reach the flag, so the two-compound requirement was not "
+            "yet binding on it."))
     elif rule.get("applies") and not wet_used:
         need = int(rule.get("minSlickCompounds") or STRATEGY_RULES["min_slick_compounds"])
         if unknown_class:
             warnings.append(_error(
                 "unclassified_compound",
-                f"No se sabe si {', '.join(sorted(set(map(str, unknown_class))))} es un "
-                "compuesto de seco, así que el requisito de dos compuestos no se comprueba."))
+                f"It is not known whether {', '.join(sorted(set(map(str, unknown_class))))} is "
+                "a dry compound, so the two-compound requirement is not checked."))
         elif len(slicks) < need:
             errors.append(_error(
                 "tyre_rule",
-                f"Un plan de carrera en seco tiene que usar al menos {need} compuestos de "
-                f"seco distintos. Este usa {len(slicks) or 'uno'}"
+                f"A dry-race plan has to use at least {need} different dry compounds. "
+                f"This one uses {len(slicks) or 'one'}"
                 + (f" ({', '.join(sorted(slicks))})." if slicks else ".")))
     elif rule.get("applies") and wet_used and complete:
         warnings.append(_error(
             "tyre_rule_waived",
-            "Montar intermedios o lluvia exime del requisito de dos compuestos de seco."))
+            "Fitting intermediates or wets waives the two dry compound requirement."))
 
     # ---- what the caller needs to widen the band --------------------------
     hypothetical = [s for s in plan if not s.get("observed")]
     if hypothetical and any(s.get("startAge", 1) == 1 for s in hypothetical):
         warnings.append(_error(
             "tyre_sets_unknown",
-            "Una tanda inventada se supone con juego nuevo: los datos públicos no dicen "
-            "qué juegos le quedaban al piloto."))
+            "An invented stint is assumed to be on a new set: public data does not say "
+            "which sets the driver had left."))
 
     # Worst thing true about the plan, in order of how much it matters. Illegal
     # beats unpriceable beats extrapolated beats borrowed-slope beats fine.

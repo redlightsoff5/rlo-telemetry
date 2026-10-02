@@ -1882,7 +1882,7 @@ def keymoments():
     gain_txt = [f"{m[0]} +{m[1]} (P{m[2]}→P{m[3]})" for m in movers if m[1] >= 2][:3]
     lose_txt = [f"{m[0]} {m[1]} (P{m[2]}→P{m[3]})" for m in sorted(movers, key=lambda m: m[1]) if m[1] <= -2][:2]
     if gain_txt or lose_txt:
-        events.append({"lap": 1, "type": "start", "text": "🚦 Salida — " + " · ".join(gain_txt + lose_txt)})
+        events.append({"lap": 1, "type": "start", "text": "🚦 Start — " + " · ".join(gain_txt + lose_txt)})
 
     # On-track overtakes inside the top 10 (skip pit-cycle and neutralised laps).
     for lap in range(2, total_laps + 1):

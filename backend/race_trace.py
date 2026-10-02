@@ -104,7 +104,7 @@ def build_race_trace(session, *, year: int, round_number: int, session_code: str
     if laps is None or laps.empty:
         return {"schemaVersion": "1.0", "drivers": [], "totalLaps": 0,
                 "events": _empty_events(), "available": False,
-                "reason": "La sesión no publicó vueltas cronometradas."}
+                "reason": "The session published no timed laps."}
 
     results = _results_index(session)
     series_id = lambda abbr: f"{year}:{event_key}:r{round_number}:{session_code}:{abbr}"
@@ -152,7 +152,7 @@ def build_race_trace(session, *, year: int, round_number: int, session_code: str
     if not rows:
         return {"schemaVersion": "1.0", "drivers": [], "totalLaps": 0,
                 "events": _empty_events(), "available": False,
-                "reason": "Sin tiempos acumulados utilizables en esta sesión."}
+                "reason": "No usable cumulative times in this session."}
 
     all_laps = sorted({number for per_lap in rows.values() for number in per_lap})
     total_laps = max(all_laps) if all_laps else 0
@@ -317,25 +317,24 @@ def _segments(red_laps: list, all_laps: list) -> list:
 
 def _methodology() -> dict:
     return {
-        "source": "Timing oficial vía FastF1: Laps.Time, Laps.Position, Laps.TrackStatus, "
-                  "Laps.PitInTime/PitOutTime, Laps.Compound/Stint/TyreLife y la tabla de "
-                  "resultados de la sesión.",
-        "filtering": "Ninguno. Se publican todas las vueltas cronometradas de todos los "
-                     "pilotos; la selección de cuáles se dibujan es del cliente.",
-        "calculation": "El tiempo acumulado es el reloj de sesión al cruzar la línea, no la "
-                       "suma de tiempos de vuelta redondeados. La diferencia al líder es ese "
-                       "acumulado menos el del líder EN LA MISMA VUELTA. Las vueltas de "
-                       "retraso son las que el líder llevaba completadas en el instante en "
-                       "que ese coche cruzó la línea.",
-        "assumptions": "El líder de una vuelta es quien la completó antes. La posición es la "
-                       "que publica el timing, no una reconstrucción.",
-        "limitations": "Todo es de granularidad de VUELTA. El estado de pista dice que una "
-                       "vuelta se corrió bajo coche de seguridad, no en qué metros, así que "
-                       "no se dibuja ninguna banda dentro de una vuelta. Un abandono se marca "
-                       "en la última vuelta registrada y no en un momento dentro de ella. El "
-                       "tiempo acumulado no se re-basa tras una bandera roja: el reloj corre "
-                       "con los coches parados, y las vueltas afectadas se señalan en vez de "
-                       "corregirse en silencio.",
+        "source": "Official timing via FastF1: Laps.Time, Laps.Position, Laps.TrackStatus, "
+                  "Laps.PitInTime/PitOutTime, Laps.Compound/Stint/TyreLife and the "
+                  "session’s results table.",
+        "filtering": "None. Every timed lap of every driver is published; which ones "
+                     "get drawn is the client’s choice.",
+        "calculation": "Cumulative time is the session clock as the car crosses the line, "
+                       "not the sum of rounded lap times. The gap to the leader is that "
+                       "cumulative figure minus the leader’s ON THE SAME LAP. Laps down "
+                       "are the laps the leader had completed at the moment that car "
+                       "crossed the line.",
+        "assumptions": "The leader of a lap is whoever completed it first. The position is "
+                       "the one timing publishes, not a reconstruction.",
+        "limitations": "Everything is at LAP granularity. Track status says a lap was run "
+                       "under a safety car, not over which metres, so no band is drawn "
+                       "inside a lap. A retirement is marked on the last recorded lap and "
+                       "not at a moment within it. Cumulative time is not re-based after a "
+                       "red flag: the clock runs with the cars stopped, and the affected "
+                       "laps are flagged rather than quietly corrected.",
     }
 
 

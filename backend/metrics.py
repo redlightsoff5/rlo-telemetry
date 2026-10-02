@@ -180,7 +180,7 @@ def clean_laps(df: pd.DataFrame, kind: str, *, exclude_yellow: bool = True,
         "threshold": thr,
         "benchmark": num(bench, 3),
         "cutoff": num(cutoff, 3),
-        "basis": "mediana de la sesión" if kind == "race" else "vuelta más rápida de la sesión",
+        "basis": "the session median" if kind == "race" else "the session’s fastest lap",
     }
     return step, report
 
@@ -456,8 +456,8 @@ def fuel_coefficient(df: pd.DataFrame, kind: str) -> tuple[float, str]:
         if slopes:
             coeff = -float(np.median(slopes))
             lo, hi = FUEL_COEFF_BOUNDS
-            return round(min(max(coeff, lo), hi), 4), "ajustado con las vueltas de esta carrera"
-    return FUEL_EFFECT_S_PER_LAP, "constante del modelo RLO (no ajustable en sesiones cortas)"
+            return round(min(max(coeff, lo), hi), 4), "fitted from this race’s own laps"
+    return FUEL_EFFECT_S_PER_LAP, "the RLO model constant (not fittable in short sessions)"
 
 
 def fuel_correct_stint(points: list[dict], coeff: float) -> list[dict]:
@@ -1023,7 +1023,7 @@ def lap_segments(windows: list, lap_distance: float) -> list:
     span = float(lap_distance) if lap_distance and float(lap_distance) > 0 else None
     if not windows or span is None:
         return ([] if span is None
-                else [{"kind": "link", "label": "Vuelta completa", "start": 0.0,
+                else [{"kind": "link", "label": "Whole lap", "start": 0.0,
                        "end": num(span, 1), "corner": None, "after": None}])
     segments = []
     cursor = 0.0
@@ -1036,7 +1036,7 @@ def lap_segments(windows: list, lap_distance: float) -> list:
                 # A link is named for the corner it leads out of, because that is
                 # how a driver describes it: "the exit of 12", not "the bit
                 # between 12 and 13".
-                "label": f"Salida T{previous}" if previous else "Hasta T"
+                "label": f"Exit of T{previous}" if previous else "Up to T"
                          f"{window['number']}",
                 "start": num(cursor, 1), "end": num(start, 1),
                 "corner": None, "after": previous,
@@ -1056,7 +1056,7 @@ def lap_segments(windows: list, lap_distance: float) -> list:
         previous = segments[-1]["corner"] if segments and segments[-1]["corner"] else None
         segments.append({
             "kind": "link",
-            "label": f"Salida T{previous}" if previous else "Hasta meta",
+            "label": f"Exit of T{previous}" if previous else "Up to the finish",
             "start": num(cursor, 1), "end": num(span, 1),
             "corner": None, "after": previous,
         })

@@ -79,7 +79,7 @@ class LapAnalysisService(ComparisonService):
             lap_number = int(lap.get("LapNumber")) if pd.notna(lap.get("LapNumber")) else None
             if lap_number is None:
                 raise ComparisonValidationError(
-                    f"La vuelta resuelta de {canonical_ref.driver} no tiene número.",
+                    f"{canonical_ref.driver}’s resolved lap carries no number.",
                     code="lap_number_unavailable", status=422,
                     details=canonical_ref.payload())
 
@@ -121,7 +121,7 @@ class LapAnalysisService(ComparisonService):
             if reason:
                 if position == 0:
                     raise ComparisonValidationError(
-                        "La vuelta de referencia no tiene telemetría fundamental utilizable.",
+                        "The reference lap has no usable fundamental telemetry.",
                         code="reference_telemetry_unavailable", status=422,
                         details={**entry, "reason": reason})
                 excluded.append({**entry, "reason": reason})
@@ -149,7 +149,7 @@ class LapAnalysisService(ComparisonService):
 
         if not series:
             raise ComparisonValidationError(
-                "Ninguna de las vueltas pedidas tiene telemetría utilizable.",
+                "None of the requested laps has usable telemetry.",
                 code="insufficient_telemetry", status=422, details={"excluded": excluded})
 
         # The corner table and "where the lap was won" share one geometry.
@@ -218,7 +218,7 @@ class LapAnalysisService(ComparisonService):
                 "available": len(series) > 1,
                 "seriesCount": len(series),
                 "reason": (None if len(series) > 1 else
-                           "Una sola vuelta seleccionada: las diferencias necesitan una segunda"),
+                           "One lap selected: the differences need a second one"),
             },
             "channelAvailability": _channel_summary(
                 [{"id": item["id"], "channelAvailability": item["availability"]}
@@ -236,30 +236,32 @@ class LapAnalysisService(ComparisonService):
                 "processingMs": num(duration_ms, 1),
             },
             "methodology": {
-                "source": "Telemetría FastF1 de cada vuelta exactamente identificada.",
+                "source": "FastF1 telemetry from each exactly identified lap.",
                 "cornerTable": (
-                    "Cada curva se mide sobre una ventana que no se solapa con la de "
-                    "ninguna otra: centrada en la referencia de curva publicada, cortada "
-                    "en el punto medio hasta la curva vecina y limitada a 200 m por lado. "
-                    "Velocidad de entrada y de salida son la velocidad en el primer y el "
-                    "último metro de esa ventana; la mínima es la más baja dentro de ella. "
-                    "El inicio de frenada usa la misma detección validada que el análisis "
-                    "de frenada. La recuperación de gas es el primer cruce del 20 % que se "
-                    "mantiene 15 m; el gas a fondo, el del 99 %. El delta es el tiempo de "
-                    "ventana menos el de la misma ventana en la serie de referencia."),
+                    "Each corner is measured over a window that overlaps no other: centred "
+                    "on the published corner reference, cut at the midpoint to the "
+                    "neighbouring corner and capped at 200 m per side. Entry and exit speed "
+                    "are the speed at the first and last metre of that window; the minimum "
+                    "is the lowest inside it. The braking start uses the same validated "
+                    "detection as the braking analysis. Throttle pick-up is the first "
+                    "crossing of 20 % that holds for 15 m; full throttle, the 99 % one. The "
+                    "delta is the window time minus the same window’s time in the "
+                    "reference series."),
                 "timeGain": (
-                    "La vuelta se parte en curvas y enlaces que cubren todos los metros "
-                    "sin solaparse. En cada tramo gana la serie con menos tiempo, y el "
-                    "margen es la diferencia con la segunda. Los tramos consecutivos con "
-                    "el mismo ganador se agrupan en una región y sus márgenes se suman, "
-                    "para no contar dos veces una misma ganancia."),
-                "filtering": ("La vuelta la fija el LapRef: rápida, representativa canónica o "
-                              "manual exacta. Ninguna métrica vuelve a elegir vuelta."),
-                "calculation": ("Frenada, lift & coast y estados de conducción con los mismos "
-                                "umbrales validados del análisis de sesión actual."),
-                "assumptions": "La geometría de curvas de la serie de referencia describe todas.",
-                "limitations": ("Deceleración y G lateral se derivan de velocidad y trazada: son "
-                                "estimaciones comparables entre series, no telemetría del equipo."),
+                    "The lap is split into corners and links that cover every metre without "
+                    "overlapping. Each segment is won by the series with the lowest time, "
+                    "and the margin is the gap to the second. Consecutive segments with the "
+                    "same winner are grouped into one region and their margins summed, so "
+                    "one gain is never counted twice."),
+                "filtering": ("The lap is fixed by the LapRef: fastest, canonical "
+                              "representative or an exact manual one. No metric picks a lap "
+                              "again."),
+                "calculation": ("Braking, lift & coast and driving states use the same "
+                                "validated thresholds as the current session analysis."),
+                "assumptions": "The reference series’ corner geometry describes them all.",
+                "limitations": ("Deceleration and lateral g are derived from speed and the "
+                                "recorded line: they are estimates comparable between series, "
+                                "not team telemetry."),
             },
         }
         return ComparisonResult(payload=payload, sessions=list(loaded.sessions.values()))
@@ -340,15 +342,15 @@ def _braking_for(telemetry, corners):
     """Per-corner braking, or an explicit unavailable rather than empty rows."""
     if not corners:
         return {"available": False, "corners": [],
-                "reason": "El circuito no publicó geometría de curvas"}
+                "reason": "The circuit published no corner geometry"}
     if not telemetry_quality(telemetry).get("brake"):
         return {"available": False, "corners": [],
-                "reason": "El canal de freno no es utilizable en esta vuelta"}
+                "reason": "The brake channel is not usable on this lap"}
     try:
         rows = corner_braking(_braking_channels(telemetry), corners)
     except Exception as exc:  # noqa: BLE001
         return {"available": False, "corners": [],
-                "reason": f"No se pudo calcular la frenada ({type(exc).__name__})"}
+                "reason": f"The braking could not be computed ({type(exc).__name__})"}
     return {"available": True, "reason": None, "corners": rows}
 
 

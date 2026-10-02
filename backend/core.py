@@ -62,9 +62,9 @@ SESSION_LABELS = {
     "Q": "Qualifying",
     "R": "Race",
 }
-SESSION_ES = {
-    "FP1": "Libres 1", "FP2": "Libres 2", "FP3": "Libres 3",
-    "SQ": "Clasificación Sprint", "S": "Sprint", "Q": "Clasificación", "R": "Carrera",
+SESSION_DISPLAY = {
+    "FP1": "Practice 1", "FP2": "Practice 2", "FP3": "Practice 3",
+    "SQ": "Sprint Qualifying", "S": "Sprint", "Q": "Qualifying", "R": "Race",
 }
 
 # Which broad family a session belongs to. Several metrics are session-aware:
@@ -89,17 +89,17 @@ def session_kind(code: str) -> str:
 # User-facing errors
 # --------------------------------------------------------------------------- #
 NO_SESSION_DATA_MSG = (
-    "Aún no hay datos de vueltas / telemetría para esta sesión. Parece que la "
-    "sesión es futura o acaba de terminar — F1 publica la telemetría detallada un "
-    "rato después de que se dispute la sesión, así que inténtalo más tarde."
+    "There is no lap or telemetry data for this session yet. It looks like the "
+    "session is in the future or has only just finished — F1 publishes detailed "
+    "telemetry a while after a session runs, so try again later."
 )
 
 CDN_OR_CONNECTION_MSG = (
-    "No se pudieron obtener los datos de vueltas / telemetría de los servidores de "
-    "F1 para esta sesión. Suele ser temporal — espera un momento y pulsa el botón "
-    "otra vez. Si sigue fallando, puede que el CDN de F1 esté bloqueando tu "
-    "conexión: desconecta cualquier VPN y usa una red normal de casa/oficina. (Los "
-    "resultados y la clasificación siguen funcionando — vienen de otra fuente.)"
+    "The lap and telemetry data for this session could not be fetched from F1’s "
+    "servers. This is usually temporary — wait a moment and press the button "
+    "again. If it keeps failing, F1’s CDN may be blocking your connection: turn "
+    "off any VPN and use an ordinary home or office network. (Results and the "
+    "standings still work — they come from a different source.)"
 )
 
 
@@ -486,7 +486,7 @@ def event_meta(session, year, rnd, code) -> dict:
     meta = {
         "year": year, "round": rnd, "session": str(code).upper(),
         "sessionName": SESSION_LABELS.get(str(code).upper(), getattr(session, "name", code)),
-        "sessionLabel": SESSION_ES.get(str(code).upper(), getattr(session, "name", code)),
+        "sessionLabel": SESSION_DISPLAY.get(str(code).upper(), getattr(session, "name", code)),
         "kind": session_kind(code),
         "event": None, "location": None, "country": None, "date": None,
     }

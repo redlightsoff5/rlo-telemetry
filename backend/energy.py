@@ -1363,7 +1363,7 @@ def grade_confidence(sig: LapSignals, dyn: Dynamics, mguk: MgukEstimate,
     excluded = [k for k in ENERGY_EXCLUSIONS if lap_flags.get(k)]
     if excluded:
         return {"level": "NONE", "score": 0,
-                "reasons": [f"Vuelta excluida: {', '.join(excluded)}."],
+                "reasons": [f"Lap excluded: {', '.join(excluded)}."],
                 "detail": {"excludedBy": excluded}}
 
     total_t = float(np.sum(dyn.dt))

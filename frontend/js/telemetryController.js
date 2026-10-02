@@ -8,7 +8,7 @@
 import { el, mount, clear } from "./dom.js";
 import { api } from "./api.js";
 import {
-  state, writeUrl, exportContext, SESSION_LABELS, SESSION_ES,
+  state, writeUrl, exportContext, SESSION_LABELS, SESSION_DISPLAY,
 } from "./state.js";
 import { chartCard } from "./ui/card.js";
 import { searchableMulti, groupByTeam } from "./ui/controls.js";
@@ -787,11 +787,11 @@ export async function buildTelemetryController({
         const event = schedule.events.find((item) => canonicalEventKey(item.location || item.name) === currentRef.eventKey);
         if (!event) throw new Error("The current event does not exist in that season.");
         const options = event.sessions.map((name) => ({ name, code: SESSION_LABELS[name] || name }))
-          .filter((item) => SESSION_ES[item.code]);
+          .filter((item) => SESSION_DISPLAY[item.code]);
         mount(session, options.map((item) => el("option", {
           value: item.code,
           selected: item.code === state.session || (state.session === "Q" && item.code === "Q"),
-        }, SESSION_ES[item.code] || item.name)));
+        }, SESSION_DISPLAY[item.code] || item.name)));
         session.disabled = false;
         session.dataset.round = event.round;
         await prepareCatalogue();

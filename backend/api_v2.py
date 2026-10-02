@@ -311,7 +311,7 @@ def overview():
         if teams:
             best_team = teams[0]
             kpis.append({
-                "id": "medianPace", "label": "Mejor ritmo mediano",
+                "id": "medianPace", "label": "Best median pace",
                 "value": secs_to_str(best_team["stats"]["median"]), "unit": None,
                 "driver": best_team["team"], "team": best_team["team"],
                 "color": best_team["color"],
@@ -698,7 +698,7 @@ def pace():
                     f"Representative laps: no time, pit in/out, deleted, SC/VSC/red and yellow are "
                     f"left out. Anything above {report['threshold']:.0%} of the "
                     f"{report['basis']} is also discarded "
-                    f"({report['cutoff']:.3f} s)." if report.get("cutoff") else "Vueltas representativas."
+                    f"({report['cutoff']:.3f} s)." if report.get("cutoff") else "Representative laps."
                 ),
                 "calculation": "Per driver, the median, the best lap and the middle 50 % of their laps (25th to 75th percentile) are published, plus every individual lap. In the team view the laps of both cars are pooled into a single sample \u2014 it is not the mean of two medians.",
                 "assumptions": "Every lap that passes the filter counts as a representative attempt by the car.",
@@ -1892,13 +1892,13 @@ def _undercut_duels(stops, position, elapsed, df):
             was_ahead = margin_before > 0
             now_ahead = margin_after > 0
             if was_ahead != now_ahead:
-                outcome = "undercut logrado" if now_ahead else "overcut del rival"
+                outcome = "undercut worked" if now_ahead else "overcut by the rival"
             elif gained > 0:
-                outcome = "mantiene y saca ventaja"
+                outcome = "holds and extends"
             elif gained < 0:
-                outcome = "mantiene pero pierde ventaja"
+                outcome = "holds but loses ground"
             else:
-                outcome = "sin cambio"
+                outcome = "no change"
             duels.append({
                 "driver": abbr, "rival": rival, "color": stop["color"],
                 "stopLap": lap, "rivalStopLap": rival_next, "settledLap": settle,

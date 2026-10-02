@@ -347,7 +347,7 @@ def _resolve_slopes(fits: dict) -> dict:
     fallback, source = None, None
     if measured:
         fallback = float(np.median(measured))
-        source = "mediana de los compuestos medidos en esta carrera"
+        source = "the median of the compounds measured in this race"
     elif fits:
         pooled = next((f.get("pooledSlope") for f in fits.values()), None)
         pooled_se = next((f.get("pooledSlopeStdError") for f in fits.values()), None)
@@ -356,7 +356,7 @@ def _resolve_slopes(fits: dict) -> dict:
         # this" with a number that was equally unmeasurable.
         if pooled is not None and pooled_se is not None and pooled > sigma * pooled_se:
             fallback = float(pooled)
-            source = "pendiente agrupada de todos los compuestos de esta carrera"
+            source = "a pooled slope over every compound in this race"
 
     for fit in fits.values():
         if fit["status"] == "measured":
@@ -618,7 +618,7 @@ def pit_loss_model(df: pd.DataFrame, data: pd.DataFrame,
         "regimes": {"green": {"status": "unavailable", "samples": 0},
                     "vsc": {"status": "unavailable", "samples": 0},
                     "sc": {"status": "unavailable", "samples": 0}},
-        "source": "valor por defecto: no se observaron paradas verdes utilizables",
+        "source": "a default value: no usable green-flag stops were observed",
     }
     if df is None or df.empty:
         return default
@@ -649,7 +649,7 @@ def pit_loss_model(df: pd.DataFrame, data: pd.DataFrame,
             "seconds": green["seconds"], "sigma": green["sigma"],
             "samples": green["samples"], "median": green["median"],
             "spread": green["spread"], "regime": "green", "status": "measured",
-            "source": "mediana de las paradas en verde, base local por régimen",
+            "source": "the median of green-flag stops, with a local baseline per regime",
         }
     elif historical_green and len(historical_green) >= PIT_LOSS["min_regime_samples"]:
         # Circuit-specific fallback: green stops from earlier runnings of THIS
@@ -660,15 +660,15 @@ def pit_loss_model(df: pd.DataFrame, data: pd.DataFrame,
             "seconds": hist["seconds"], "sigma": hist["sigma"],
             "samples": hist["samples"], "median": hist["median"],
             "spread": hist["spread"], "regime": "historical", "status": "historical",
-            "source": "sin paradas verdes suficientes en esta carrera; "
-                      "mediana historica de este circuito",
+            "source": "not enough green-flag stops in this race; "
+                      "this circuit’s historical median",
         }
     else:
         published = {
             "seconds": PIT_LOSS["default_s"], "sigma": PIT_LOSS["default_sigma_s"],
             "samples": green["samples"], "median": green["median"],
             "spread": green["spread"], "regime": "default", "status": "low_confidence",
-            "source": "paradas verdes insuficientes y sin historico; valor por defecto",
+            "source": "too few green-flag stops and no history; a default value",
         }
 
     return {
