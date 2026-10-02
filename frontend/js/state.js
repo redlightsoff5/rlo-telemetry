@@ -43,11 +43,11 @@ export const SESSION_LABELS = {
   Qualifying: "Q", Sprint: "S", "Sprint Qualifying": "SQ", "Sprint Shootout": "SQ", Race: "R",
 };
 export const SESSION_ES = {
-  FP1: "Libres 1", FP2: "Libres 2", FP3: "Libres 3",
-  Q: "Clasificación", SQ: "Clasificación Sprint", S: "Sprint", R: "Carrera",
+  FP1: "Practice 1", FP2: "Practice 2", FP3: "Practice 3",
+  Q: "Qualifying", SQ: "Sprint Qualifying", S: "Sprint", R: "Race",
 };
 export const SESSION_SHORT = {
-  FP1: "FP1", FP2: "FP2", FP3: "FP3", Q: "QUALI", SQ: "SQ", S: "SPRINT", R: "CARRERA",
+  FP1: "FP1", FP2: "FP2", FP3: "FP3", Q: "QUALI", SQ: "SQ", S: "SPRINT", R: "RACE",
 };
 
 /** Which section families exist for each kind of session (spec-driven order). */
@@ -63,25 +63,25 @@ const SESSION_SECTIONS = {
 const ENERGY_FIRST_YEAR = 2026;
 
 export const SECTION_LABELS = {
-  overview: "Resumen",
-  laps: "Vueltas",
-  pace: "Ritmo",
-  sectors: "Sectores y velocidad",
-  telemetry: "Telemetría",
-  energy: "Energía",
-  tyres: "Neumáticos",
-  race: "Carrera",
-  strategy: "Estrategia",
+  overview: "Overview",
+  laps: "Laps",
+  pace: "Pace",
+  sectors: "Sectors and speed",
+  telemetry: "Telemetry",
+  energy: "Energy",
+  tyres: "Tyres",
+  race: "Race",
+  strategy: "Strategy",
 };
 
 export const SEASON_SECTIONS = ["standings", "championship", "development", "h2h", "ranking", "season"];
 export const SEASON_LABELS = {
-  standings: "Clasificación",
-  championship: "Campeonato",
-  development: "Desarrollo",
-  h2h: "Cara a cara",
+  standings: "Standings",
+  championship: "Championship",
+  development: "Development",
+  h2h: "Head to head",
   ranking: "Ranking",
-  season: "Resumen",
+  season: "Overview",
 };
 
 export function sessionKind(code) {

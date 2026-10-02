@@ -11,14 +11,14 @@
     gtag('js', new Date());
     gtag('config', 'G-VGBCE496YC');
   </script>
-  <title>RLO·TELEMETRY — Análisis de datos de Fórmula 1</title>
-  <meta name="description" content="Plataforma de análisis de Fórmula 1: distribución de ritmo, sectores, velocidad, telemetría, estrategia y temporada. Datos reales vía FastF1. Por Red Lights Off." />
+  <title>RLO·TELEMETRY — Formula 1 data analysis</title>
+  <meta name="description" content="A Formula 1 analysis platform: pace distribution, sectors, speed, telemetry, strategy and season. Real data via FastF1. By Red Lights Off." />
   <meta name="theme-color" content="#0b0c0e" />
   <link rel="icon" type="image/png" href="logo.png" />
   <link rel="apple-touch-icon" href="logo.png" />
   <meta property="og:type" content="website" />
-  <meta property="og:title" content="RLO·TELEMETRY — Análisis de datos de F1" />
-  <meta property="og:description" content="Distribución de ritmo, matriz de sectores, velocidad, telemetría y estrategia. Datos reales de Fórmula 1." />
+  <meta property="og:title" content="RLO·TELEMETRY — F1 data analysis" />
+  <meta property="og:description" content="Pace distribution, sector matrix, speed, telemetry and strategy. Real Formula 1 data." />
   <meta property="og:image" content="logo.png" />
   <meta property="og:url" content="https://telemetry.redlightsoff.com" />
   <meta name="twitter:card" content="summary" />
@@ -37,14 +37,14 @@
       <div class="wordmark">RLO<span>·TELEMETRY</span></div>
     </div>
 
-    <div class="context-switch" id="context-switch" role="tablist" aria-label="Contexto de análisis">
-      <button type="button" role="tab" data-context="session" aria-selected="true">Sesión</button>
-      <button type="button" role="tab" data-context="season" aria-selected="false">Temporada</button>
+    <div class="context-switch" id="context-switch" role="tablist" aria-label="Analysis context">
+      <button type="button" role="tab" data-context="session" aria-selected="true">Session</button>
+      <button type="button" role="tab" data-context="season" aria-selected="false">Season</button>
     </div>
 
     <div class="topbar-spacer"></div>
 
-    <button type="button" class="icon-link" id="help-btn">Cómo se usa</button>
+    <button type="button" class="icon-link" id="help-btn">How to use it</button>
     <a class="icon-link optional" href="https://instagram.com/redlightsoff5" target="_blank" rel="noopener">Instagram</a>
     <a class="icon-link optional" href="https://buymeacoffee.com/redlightsoff5" target="_blank" rel="noopener">Apoyar</a>
   </header>
@@ -53,18 +53,18 @@
     <!-- Session picker, collapses into the context header once loaded -->
     <div id="picker" class="picker">
       <div class="field">
-        <label class="micro" for="sel-season">Temporada</label>
+        <label class="micro" for="sel-season">Season</label>
         <select id="sel-season"></select>
       </div>
       <div class="field">
-        <label class="micro" for="sel-event">Gran Premio</label>
+        <label class="micro" for="sel-event">Grand Prix</label>
         <select id="sel-event" disabled></select>
       </div>
       <div class="field">
-        <label class="micro" for="sel-session">Sesión</label>
+        <label class="micro" for="sel-session">Session</label>
         <select id="sel-session" disabled></select>
       </div>
-      <button id="load-btn" class="btn btn-primary" type="button" disabled>Cargar</button>
+      <button id="load-btn" class="btn btn-primary" type="button" disabled>Load</button>
     </div>
 
     <div id="context-header" class="context-header hidden"></div>
@@ -74,9 +74,9 @@
   </main>
 
   <footer class="footer">
-    <b>RLO·TELEMETRY</b> — datos vía <a href="https://docs.fastf1.dev/" target="_blank" rel="noopener">FastF1</a> y Ergast.
-    La primera carga de una sesión descarga los datos de los servidores de F1; después queda en caché.
-    Todas las métricas derivadas indican su método de cálculo.
+    <b>RLO·TELEMETRY</b> — data via <a href="https://docs.fastf1.dev/" target="_blank" rel="noopener">FastF1</a> and Ergast.
+    A session's first load downloads the data from F1's servers; after that it is cached.
+    Every derived metric states how it was calculated.
   </footer>
 
   <script type="module" src="js/main.js"></script>

@@ -1,7 +1,7 @@
 /* ==========================================================================
    RLO·TELEMETRY — application shell
    --------------------------------------------------------------------------
-   Owns the two contexts (Sesión / Temporada), the session picker, the sticky
+   Owns the two contexts (Session / Season), the session picker, the sticky
    context header, the contextual section navigation and the view router.
    View modules are imported on demand: opening Ritmo never downloads the
    telemetry code.
@@ -90,10 +90,10 @@ async function init() {
   state.telemetryTab = url.telemetryTab;
 
   try {
-    setStatus("Conectando con el servidor…");
+    setStatus("Connecting to the server…");
     const { seasons } = await getWithWake("/api/seasons", {
       onWait: (attempt, total) =>
-        setStatus(`Despertando el servidor… (intento ${attempt}/${total}, puede tardar hasta un minuto)`),
+        setStatus(`Waking the server… (attempt ${attempt}/${total}, this can take up to a minute)`),
     });
     state.seasons = seasons;
     fillSelect(nodes.seasonSel, seasons, { label: (y) => String(y) });
@@ -104,7 +104,7 @@ async function init() {
     await loadSchedule(year, url);
   } catch (error) {
     mount(nodes.status, errorState(
-      "No se pudo conectar con el servidor. Puede estar arrancando.",
+      "Could not connect to the server. It may still be starting up.",
       () => init()));
     return;
   }
@@ -139,7 +139,7 @@ function wireControls() {
     fillSelect(nodes.sessionSel, options, {
       value: (s) => s.code,
       label: (s) => SESSION_ES[s.code],
-      placeholder: "Elige sesión…",
+      placeholder: "Choose a session…",
     });
     const preferred = options.find((o) => o.code === "R") || options.find((o) => o.code === "Q") || options[0];
     if (preferred) nodes.sessionSel.value = preferred.code;
@@ -237,7 +237,7 @@ async function loadSchedule(year, url) {
     fillSelect(nodes.eventSel, events, {
       value: (e) => e.round,
       label: (e) => `R${e.round} · ${e.name}`,
-      placeholder: "Elige Gran Premio…",
+      placeholder: "Choose a Grand Prix…",
     });
     nodes.eventSel.disabled = false;
     // Default to the most recent event that has already happened.
@@ -251,7 +251,7 @@ async function loadSchedule(year, url) {
       }
     }
   } catch (error) {
-    setStatus(`No se pudo cargar el calendario ${year}: ${error.message}`, "error");
+    setStatus(`Could not load the ${year} calendar: ${error.message}`, "error");
   }
 }
 
@@ -277,7 +277,7 @@ async function loadSession(preferredSection, { push = true } = {}) {
 
   /* Re-selecting the session already on screen is not a load. Tearing the page
      down to rebuild the identical thing is the single most expensive way to do
-     nothing, and it is what "Cargar" used to do every time. */
+     nothing, and it is what "Load" used to do every time. */
   if (state.loaded && state.context === "session"
       && state.year === year && state.round === round && state.session === code) {
     nodes.picker.classList.add("hidden");
@@ -311,8 +311,8 @@ async function loadSession(preferredSection, { push = true } = {}) {
      or not anything had happened, which is a progress bar that does not measure
      progress. */
   const steps = loadingState([
-    "Cargando la sesión desde los servidores de F1",
-    "Construyendo el análisis",
+    "Loading the session from F1's servers",
+    "Building the analysis",
   ]);
   mount(nodes.view, steps);
 
@@ -371,7 +371,7 @@ function renderContextHeader({ loading = false } = {}) {
           nodes.picker.classList.toggle("hidden");
           if (!nodes.picker.classList.contains("hidden")) nodes.picker.scrollIntoView({ block: "nearest" });
         },
-      }, "Cambiar sesión")));
+      }, "Change session")));
   nodes.contextHeader.classList.remove("hidden");
   nodes.picker.classList.add("hidden");
   nodes.nav.classList.add("with-context");
@@ -446,7 +446,7 @@ async function renderSection() {
   const loader = VIEWS[section];
   if (!loader) {
     disposeCharts();
-    mount(nodes.view, emptyState("Sección no disponible", "Elige otra sección en la navegación."));
+    mount(nodes.view, emptyState("Section not available", "Pick another section in the navigation."));
     return;
   }
   setViewBusy(true);
@@ -469,7 +469,7 @@ async function renderSection() {
   }
 }
 
-/** Keep the Sesión / Temporada chips agreeing with where the app actually is. */
+/** Keep the Session / Season chips agreeing with where the app actually is. */
 /* Fire-and-forget. Only for seasons the energy model actually covers, so a
    2024 session does not ask the server to prepare something it will refuse. */
 function warmEnergy() {
@@ -516,13 +516,13 @@ function showWelcome() {
   mount(nodes.view,
     el("div.section-head",
       el("div",
-        el("h2", {}, "Elige una sesión"),
-        el("p.lede", {}, "Selecciona temporada, Gran Premio y sesión, y pulsa Cargar. La aplicación mostrará solo los análisis que tienen sentido para ese tipo de sesión.")),
+        el("h2", {}, "Choose a session"),
+        el("p.lede", {}, "Pick a season, Grand Prix and session, then press Load. The app only shows the analyses that make sense for that kind of session.")),
       el("div.rule")),
     el("div.snapshot-grid",
-      infoCard("Ritmo", "El ritmo de cada piloto en tres marcas: la mediana, la mejor vuelta y el 50 % central de sus vueltas — no solo el mejor crono, sino lo repetible que es."),
-      infoCard("Sectores y velocidad", "Matriz por sectores, vuelta ideal teórica, tabla de tiempos y distribución de velocidades por punto de medición."),
-      infoCard("Telemetría", "Comparación de vueltas sincronizada por distancia, dominancia por mini-sectores y mapas de velocidad."),
+      infoCard("Pace", "Each driver's pace in three marks: the median, the best lap and the middle 50 % of their laps — not just the best time, but how repeatable it is."),
+      infoCard("Sectors and speed", "Sector matrix, theoretical ideal lap, timing table and speed distribution by measuring point."),
+      infoCard("Telemetry", "Lap comparison synchronised by distance, mini-sector dominance and speed maps."),
     ));
 }
 
@@ -535,19 +535,19 @@ function infoCard(title, text) {
 /* ---------------- Help ---------------- */
 function openHelp() {
   const body = el("div.panel-body",
-    el("h4", {}, "Cómo funciona"),
-    el("p", {}, "La aplicación tiene dos contextos. Sesión analiza una sesión concreta; Temporada analiza el campeonato completo. El conmutador está arriba a la izquierda."),
-    el("h4", {}, "Empieza en tres pasos"),
-    el("p", {}, "1 · Elige temporada, Gran Premio y sesión. 2 · Pulsa Cargar. 3 · Recorre las secciones: cada una responde a una pregunta distinta, de lo general a lo concreto."),
-    el("h4", {}, "La primera carga tarda"),
-    el("p", {}, "La primera vez que se abre una sesión se descargan los datos de los servidores de F1 (unos 10–30 s). Después quedan en caché y se abren al instante."),
-    el("h4", {}, "Navegación contextual"),
-    el("p", {}, "Las secciones cambian según el tipo de sesión: unos libres no muestran herramientas de carrera, y una carrera no muestra la proyección de ritmo desde tandas largas de libres."),
-    el("h4", {}, "Método y exportación"),
-    el("p", {}, "Cada gráfico con cálculos derivados tiene un botón «ⓘ Método» que explica fuente, filtrado, cálculo, supuestos y limitaciones. El botón «↓ Exportar» ofrece PNG, CSV y composiciones para redes en 16:9, 4:5 y 1:1."),
-    el("h4", {}, "Datos ausentes"),
-    el("p", {}, "Cuando una medición no existe se muestra «—». Nunca se sustituye por un cero."));
-  openPanel("Cómo usar RLO·TELEMETRY", body);
+    el("h4", {}, "How it works"),
+    el("p", {}, "The app has two contexts. Session analyses one specific session; Season analyses the whole championship. The switch is at the top left."),
+    el("h4", {}, "Start in three steps"),
+    el("p", {}, "1 · Pick a season, Grand Prix and session. 2 · Press Load. 3 · Work through the sections: each answers a different question, from the general to the specific."),
+    el("h4", {}, "The first load takes a while"),
+    el("p", {}, "The first time a session is opened, the data is downloaded from F1's servers (about 10–30 s). After that it is cached and opens instantly."),
+    el("h4", {}, "Contextual navigation"),
+    el("p", {}, "The sections change with the kind of session: a practice session shows no race tools, and a race shows no pace projection from practice long runs."),
+    el("h4", {}, "Method and export"),
+    el("p", {}, "Every chart with derived calculations has an “ⓘ Method” button explaining source, filtering, calculation, assumptions and limitations. The “↓ Export” button offers PNG, CSV and social compositions in 16:9, 4:5 and 1:1."),
+    el("h4", {}, "Missing data"),
+    el("p", {}, "When a measurement does not exist it shows “—”. It is never replaced by a zero."));
+  openPanel("How to use RLO·TELEMETRY", body);
 }
 
 init();

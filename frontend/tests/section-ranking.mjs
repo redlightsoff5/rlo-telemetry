@@ -292,7 +292,7 @@ assert.match(block, /api\.sectionRanking\(state\.base, sectionQuery\(ui\.choice\
   "the card asks the server; it computes no segment time of its own");
 assert.doesNotMatch(block, /np\.interp|interp\(|segment_transit/, "no second implementation");
 assert.match(block, /card\.setChart\(chart, spec\)/, "PNG, social and full screen all come from the chart");
-assert.match(block, /card\.opts\.exportTitle = title\.toUpperCase\(\)/, "the image carries CURVA T20");
+assert.match(block, /card\.opts\.exportTitle = title\.toUpperCase\(\)/, "the image carries TURN 20");
 assert.match(block, /csvRows\(ui\.payload\)/, "CSV is the same rows");
 assert.match(block, /highlight: highlightReadout\(data\)/, "and the Vmax readout is the same rows too");
 assert.match(block, /state\.sectionRange = null/, "a telemetry handoff is consumed once");
@@ -300,15 +300,20 @@ assert.match(block, /handoff\.session\.year === state\.year/, "and only for the 
 assert.match(block, /\$\{title\}: \$\{section\.provenance\}/,
   "the note says where the segment's edges came from");
 assert.match(sectorsSrc, /≈ " : ""\}\+\$\{row\.delta\.toFixed\(3\)\}/, "the table marks a gap inside the resolution");
-assert.match(sectorsSrc, /Fuera del ranking/, "and lists who is missing, with the reason");
+assert.match(sectorsSrc, /Left out of the ranking/, "and lists who is missing, with the reason");
 
 const picker = sectorsSrc.split("function sectionPicker")[1].split("function rankingTable")[0];
 assert.match(picker, /segmentsOfType\(catalogue, typeSelect\.value\)/,
   "the segment list is the server's catalogue, filtered by type");
 assert.match(picker, /cornerTargets\(corners, from\.value\)\.filter\(\(o\) => o\.value !== from\.value\)/,
   "a combination cannot be a corner with itself, and cannot run backwards");
-assert.doesNotMatch(picker, /"Recta |"Tramo |"Curva |Sector \$\{/,
-  "the picker names nothing: every label comes from the catalogue");
+/* Control labels like "Segment" are fine; BUILDING a segment name here is not,
+   because then the picker and the chart could disagree about what a piece is
+   called. The test looks for name construction, not for the word. */
+assert.doesNotMatch(picker, /`(Turn|Straight|Section|Sector) /,
+  "the picker builds no segment name: every one comes from the catalogue");
+assert.doesNotMatch(picker, /"(Turn|Straight|Section) \$\{/,
+  "and none is assembled from a template either");
 /* Nothing on the client may turn the straightness back into a word — that is
    the whole point of publishing it as a number. */
 const clientSrc = await read("../js/sectionRanking.js");

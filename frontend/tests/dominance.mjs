@@ -253,7 +253,7 @@ assert.match(block, /dominanceCsvRows\(ui\.payload, visible\(\)\)/,
   "the CSV is the rows on screen");
 assert.match(block, /geometryNotice\(data\)/,
   "and a derived partition is flagged on the card, not silently drawn");
-assert.match(block, /data\.segmentGeometry\?\.source === "derived" \? " · geometría derivada"/,
+assert.match(block, /data\.segmentGeometry\?\.source === "derived" \? " · derived geometry"/,
   "and in the map caption, which is what a saved PNG keeps");
 
 const tools0 = viewSrc.split("function loadSegmentTools")[1].split("async function loadDominance")[0];
@@ -281,9 +281,9 @@ assert.match(table, /event\.key === "Enter"/, "reachable from the keyboard too")
 assert.match(viewSrc, /segmentTable\(rows, openRanking\)/, "wired to the same opener as the map");
 
 const tools = viewSrc.split("function loadSegmentTools")[1].split("async function loadDominance")[0];
-assert.match(tools, /"Ranking de tramo"/);
-assert.match(tools, /"Dominio 2–3 pilotos"/);
-assert.match(tools, /"Parrilla completa"/);
+assert.match(tools, /"Segment ranking"/);
+assert.match(tools, /"Circuit dominance · 2–3 drivers"/);
+assert.match(tools, /"Full grid"/);
 assert.match(tools, /if \(started\[mode\]\) return;/,
   "the full field costs a telemetry pass and is paid for only when opened");
 assert.match(tools, /window\.dispatchEvent\(new Event\("resize"\)\)/,
