@@ -1,5 +1,5 @@
 /* ==========================================================================
-   NEUMÁTICOS / ESTRATEGIA
+   TYRES / STRATEGY
    --------------------------------------------------------------------------
    Sub-sections rather than one long scroll: the tyre plan, the real running
    stints, how pace decays with tyre age, what every stop actually cost, and a
@@ -51,10 +51,10 @@ async function renderSection(target, { trackChart }, isRace) {
     const root = el("div");
     root.append(el("div.section-head",
       el("div",
-        el("h2", {}, isRace ? "Estrategia" : "Neumáticos"),
+        el("h2", {}, isRace ? "Strategy" : "Tyres"),
         el("p.lede", {}, isRace
-          ? "Plan de neumáticos, tandas reales, degradación, coste de cada parada y qué habría pasado con otro plan."
-          : "Qué compuesto llevaba cada coche, cómo rodó cada tanda y cómo se degradó el rendimiento.")),
+          ? "Tyre plan, real stints, degradation, the cost of each stop and what another plan would have done."
+          : "Which compound each car ran, how each stint went and how performance degraded.")),
       el("div.rule")));
 
     const tabs = [
@@ -63,7 +63,7 @@ async function renderSection(target, { trackChart }, isRace) {
         ? { id: "stints", label: "Tandas", build: () => stintsCard(longruns, trackChart) }
         : null,
       degradation
-        ? { id: "deg", label: "Degradación", build: () => degradationCard(degradation, trackChart).node }
+        ? { id: "deg", label: "Degradation", build: () => degradationCard(degradation, trackChart).node }
         : null,
       pits ? { id: "pits", label: "Paradas", build: () => pitAnalysisBlock(pits, trackChart) } : null,
       sim ? { id: "lab", label: "Strategy Lab", build: () => strategyLab(sim, trackChart) } : null,
@@ -85,7 +85,7 @@ async function renderSection(target, { trackChart }, isRace) {
       }
       mount(body, tabs.find((t) => t.id === id).build());
     }
-  }, { steps: ["Descargando tandas y paradas", "Ajustando el modelo", "Construyendo la vista"] });
+  }, { steps: ["Downloading stints and stops", "Fitting the model", "Building the view"] });
 }
 
 /* ========================================================================== */
@@ -99,14 +99,14 @@ function strategyCard(data, trackChart) {
 
   const card = chartCard({
     id: "tyre-strategy",
-    title: "Plan de neumáticos",
+    title: "Tyre plan",
     filename: "estrategia-neumaticos",
     methodology: {
-      source: "Datos de neumáticos del timing oficial (compuesto, tanda, vida) vía FastF1.",
-      filtering: "Todas las tandas registradas, incluidas las de una sola vuelta.",
-      calculation: "Cada barra va de la primera a la última vuelta de la tanda; el color es el compuesto y la anchura, las vueltas.",
-      assumptions: "El cambio de tanda se toma tal cual lo publica el timing.",
-      limitations: "En libres una tanda puede ser un programa de pruebas y no una estrategia.",
+      source: "Tyre data from official timing (compound, stint, life) via FastF1.",
+      filtering: "Every recorded stint, including single-lap ones.",
+      calculation: "Each bar runs from the stint's first lap to its last; the colour is the compound and the width is the laps.",
+      assumptions: "The stint change is taken exactly as timing publishes it.",
+      limitations: "In practice a stint may be a test programme rather than a strategy.",
     },
     context: () => exportContext(),
     csv: () => data.drivers.flatMap((d) => d.stints.map((s) => ({
@@ -125,12 +125,12 @@ function strategyCard(data, trackChart) {
     tooltip: ({ row, stint }) => tipHtml(row.label, compoundColor(stint.compound), [
       ["Compuesto", compoundLabel(stint.compound)],
       ["Vueltas", `${stint.startLap} – ${stint.endLap}`],
-      ["Duración", `${stint.laps} vueltas`],
+      ["Length", `${stint.laps} laps`],
       ["Tanda", stint.stint == null ? DASH : stint.stint],
     ]),
   });
   card.setChart(trackChart(createChart(box, spec())), spec);
-  card.setMeta([`${rows.length} pilotos`, `${totalLaps} vueltas`]);
+  card.setMeta([`${rows.length} drivers`, `${totalLaps} laps`]);
   return card;
 }
 
@@ -153,7 +153,7 @@ function stintsCard(data, trackChart) {
     context: () => exportContext(),
     csv: () => visible().flatMap((s) => pointsFor(s).map((p) => ({
       piloto: s.driver, equipo: s.team, tanda: s.stint, compuesto: s.compound,
-      vuelta: p.lap, vidaNeumatico: p.age, tiempo: p.seconds,
+      lap: p.lap, tyreLife: p.age, time: p.seconds,
       modo: ui.pace === "fuel" ? "corregido por combustible" : "bruto",
     }))),
   });
@@ -165,7 +165,7 @@ function stintsCard(data, trackChart) {
   card.setControls([
     segmented({
       label: "Vista",
-      options: [{ value: "trace", label: "Trazado" }, { value: "dist", label: "Distribución" }],
+      options: [{ value: "trace", label: "Trace" }, { value: "dist", label: "Distribution" }],
       value: ui.mode,
       onChange: (v) => { ui.mode = v; chart.update(spec()); },
     }),
@@ -173,7 +173,7 @@ function stintsCard(data, trackChart) {
       label: "Ritmo",
       options: [
         { value: "raw", label: "Bruto", title: "Tiempos observados" },
-        { value: "fuel", label: "Corregido", title: "Estimación modelada sin el efecto del combustible" },
+        { value: "fuel", label: "Corrected", title: "A modelled estimate with the fuel effect removed" },
       ],
       value: ui.pace,
       onChange: (v) => { ui.pace = v; chart.update(spec()); },
@@ -208,19 +208,19 @@ function stintsCard(data, trackChart) {
   function spec() {
     const stints = visible();
     card.setMeta([
-      `${stints.length} tandas`, `mín. ${data.minLaps} vueltas`,
+      `${stints.length} stints`, `min. ${data.minLaps} laps`,
       ui.pace === "fuel" ? "corregido (modelado)" : "observado",
     ]);
     card.setNote(ui.pace === "fuel"
-      ? `Modelado: se elimina el efecto del combustible suponiendo ${num(data.fuel.coefficient, 3)} s por vuelta de carga (${data.fuel.source}). No es un tiempo observado.`
-      : "Cada punto es una vuelta real. La línea discontinua es la tendencia ajustada; nunca sustituye a los datos.");
+      ? `Modelled: the fuel effect is removed assuming ${num(data.fuel.coefficient, 3)} s per lap of load (${data.fuel.source}). It is not an observed time.`
+      : "Each point is a real lap. The dashed line is the fitted trend; it never replaces the data.");
 
     if (!stints.length) {
       return {
         height: () => 180,
         draw(g) {
           g.frame();
-          g.text("Sin tandas con este filtro", g.width / 2, g.height / 2, { align: "center", color: g.t.text3 });
+          g.text("No stints match this filter", g.width / 2, g.height / 2, { align: "center", color: g.t.text3 });
         },
       };
     }
@@ -245,20 +245,20 @@ function stintsCard(data, trackChart) {
       return spreadSpec({
         rows,
         showPoints: true,
-        valueLabel: "Tiempo por vuelta en la tanda",
+        valueLabel: "Lap time within the stint",
         format: (v) => lapTime(v, 1),
         deltaFormat: (v) => (v === 0 ? DASH : delta(v)),
         tooltip: (payload) => (payload.kind === "lap"
           ? tipHtml(payload.row.label, payload.row.color, [
             ["Vuelta", payload.point.payload.lap],
-            ["Vida neumático", `${payload.point.payload.age}`],
+            ["Tyre life", `${payload.point.payload.age}`],
             ["Tiempo", lapTime(payload.point.value)],
           ], payload.row.sublabel)
           : tipHtml(payload.row.label, payload.row.color, [
             ["Mediana", lapTime(payload.row.median)],
             ["Mejor", lapTime(payload.row.best)],
             ["50 % central", `${lapTime(payload.row.p25, 3)} – ${lapTime(payload.row.p75, 3)}`],
-            ["Variación central", `${num(payload.row.stats.q3 - payload.row.stats.q1, 3)} s`],
+            ["Central spread", `${num(payload.row.stats.q3 - payload.row.stats.q1, 3)} s`],
             ["Vueltas", payload.row.n],
           ], payload.row.sublabel)),
       });
@@ -283,18 +283,18 @@ function stintsCard(data, trackChart) {
           } : null,
         };
       }),
-      xLabel: "Vida del neumático (vueltas)",
-      yLabel: "Tiempo por vuelta",
+      xLabel: "Tyre life (laps)",
+      yLabel: "Lap time",
       format: (v) => lapTime(v, 1),
       xFormat: (v) => String(Math.round(v)),
       tooltip: ({ point }) => {
         const s = point.payload.stint;
         return tipHtml(`${s.driver} · tanda ${s.stint}`, s.color, [
           ["Vuelta", point.payload.lap],
-          ["Vida neumático", `${point.payload.age}`],
+          ["Tyre life", `${point.payload.age}`],
           ["Tiempo", lapTime(point.value)],
           ["Compuesto", compoundLabel(s.compound)],
-          ["Degradación", s.degradation != null ? `${delta(s.degradation, 3)} s/vuelta` : DASH],
+          ["Degradation", s.degradation != null ? `${delta(s.degradation, 3)} s/lap` : DASH],
           ["Muestras", s.laps],
         ], ui.pace === "fuel" ? "Corregido por combustible (modelado)" : null);
       },
@@ -303,7 +303,7 @@ function stintsCard(data, trackChart) {
 }
 
 function stintTable(data) {
-  const head = ["Piloto", "Equipo", "Comp.", "Vueltas", "Vida", "Mediana", "Media", "Variación central", "Deg. s/v", "n"]
+  const head = ["Driver", "Team", "Comp.", "Laps", "Life", "Median", "Mean", "Central spread", "Deg. s/lap", "n"]
     .map((label, i) => ({ label, sticky: i === 0, align: i <= 2 ? "left" : "right" }));
   const rows = data.stints.map((s) => [
     driverCell(s.driver, { color: s.color }),
@@ -328,7 +328,7 @@ function stintTable(data) {
       piloto: s.driver, equipo: s.team, compuesto: s.compound,
       inicio: s.startLap, fin: s.endLap, vueltas: s.laps,
       vidaInicio: s.ageStart, vidaFin: s.ageEnd,
-      mediana: s.stats && s.stats.median, media: s.stats && s.stats.mean,
+      median: s.stats && s.stats.median, mean: s.stats && s.stats.mean,
       percentil25_s: s.stats && s.stats.q1,
       percentil75_s: s.stats && s.stats.q3,
       variacion_central_s: s.stats && s.stats.iqr,
@@ -336,7 +336,7 @@ function stintTable(data) {
     })),
   });
   card.setBody(dataTable({ head, rows }));
-  card.setMeta([`${data.stints.length} tandas`, `mín. ${data.minLaps} vueltas limpias`]);
+  card.setMeta([`${data.stints.length} stints`, `min. ${data.minLaps} clean laps`]);
   card.setTableExport(() => ({
     head: head.map((h, i) => ({ label: h.label, align: i <= 2 ? "left" : "right", width: i === 0 ? 1.1 : 1 })),
     rows: data.stints.map((s) => ({
@@ -387,12 +387,12 @@ function degradationCard(data, trackChart) {
 
   const card = chartCard({
     id: "degradation",
-    title: "Degradación por vida del neumático",
+    title: "Degradation by tyre life",
     filename: "degradacion",
     methodology: data.methodology,
     context: () => exportContext(),
     csv: () => Object.values(data.compounds).flatMap((g) => g.points.map((p) => ({
-      compuesto: g.compound, piloto: p.driver, vuelta: p.lap,
+      compound: g.compound, driver: p.driver, lap: p.lap,
       vidaNeumatico: p.age, bruto: p.raw, corregido: p.corrected,
     }))),
   });
@@ -408,7 +408,7 @@ function degradationCard(data, trackChart) {
       label: "Ritmo",
       options: [
         { value: "raw", label: "Bruto", title: "Tiempos observados" },
-        { value: "corrected", label: "Corregido combustible", title: "Estimación modelada" },
+        { value: "corrected", label: "Fuel corrected", title: "A modelled estimate" },
       ],
       value: ui.mode,
       onChange: (v) => { ui.mode = v; chart.update(spec()); },
@@ -441,21 +441,21 @@ function degradationCard(data, trackChart) {
       ...groups.map((g) => `${g.label} ${g.slope != null ? delta(g.slope, 3) : DASH} s/v (n=${g.n})`),
     ]);
     card.setNote(ui.mode === "corrected"
-      ? `Modelado: se resta ${num(data.fuel.coefficient, 3)} s por cada vuelta que quedaba (${data.fuel.source}). Sin esta corrección el coche aligerándose puede enmascarar la degradación real y hacer que la pendiente parezca negativa.`
-      : "Ritmo observado. En carrera el coche se aligera mientras el neumático envejece, así que una pendiente plana o negativa no significa que no haya degradación: compárala con la versión corregida.");
+      ? `Modelled: ${num(data.fuel.coefficient, 3)} s is subtracted for every lap still to come (${data.fuel.source}). Without this correction the car getting lighter can mask real degradation and make the slope look negative.`
+      : "Observed pace. In a race the car gets lighter as the tyre ages, so a flat or negative slope does not mean there is no degradation: compare it with the corrected version.");
 
     return stintTraceSpec({
       showTrend: true,
       connect: false,
       stints: groups,
-      xLabel: "Vida del neumático (vueltas)",
-      yLabel: ui.mode === "corrected" ? "Tiempo corregido por combustible" : "Tiempo por vuelta",
+      xLabel: "Tyre life (laps)",
+      yLabel: ui.mode === "corrected" ? "Fuel-corrected time" : "Lap time",
       format: (v) => lapTime(v, 1),
       xFormat: (v) => String(Math.round(v)),
       tooltip: ({ stint, point }) => tipHtml(compoundLabel(point.payload.compound), stint.color, [
         ["Piloto", point.payload.driver],
         ["Vuelta", point.payload.lap],
-        ["Vida neumático", `${Math.round(point.x)} vueltas`],
+        ["Tyre life", `${Math.round(point.x)} laps`],
         ["Tiempo", lapTime(point.value)],
         ["Pendiente", stint.slope != null ? `${delta(stint.slope, 3)} s/vuelta` : DASH],
         ["Muestras", stint.n],
@@ -472,12 +472,12 @@ function pitAnalysisBlock(data, trackChart) {
 
   const rankCard = chartCard({
     id: "pit-teams",
-    title: "Tránsito por el pit lane, por equipo",
+    title: "Pit lane transit, by team",
     filename: "paradas-equipos",
     methodology: data.methodology,
     context: () => exportContext(),
     csv: () => data.teams.map((t) => ({
-      equipo: t.team, paradas: t.stops, mediana: t.median, mejor: t.best, media: t.mean,
+      team: t.team, stops: t.stops, median: t.median, best: t.best, mean: t.mean,
     })),
   });
   const rankBox = el("div.chart");
@@ -487,7 +487,7 @@ function pitAnalysisBlock(data, trackChart) {
       id: t.team, label: shortTeam(t.team), team: t.team, color: t.color,
       value: t.median, delta: t.best, payload: t,
     })),
-    axisLabel: "Tránsito mediano por el pit lane (s)",
+    axisLabel: "Median pit lane transit (s)",
     format: (v) => `${v.toFixed(1)} s`,
     deltaFormat: (v) => `mejor ${v.toFixed(1)} s`,
     tooltip: (row) => tipHtml(row.team, row.color, [
@@ -502,7 +502,7 @@ function pitAnalysisBlock(data, trackChart) {
   rankCard.setNote(data.unavailable.stationary);
   wrap.append(rankCard.node);
 
-  const head = ["Vuelta", "Piloto", "Tránsito", "Coste neto", "Cambio", "Pos.", "Hueco al salir"]
+  const head = ["Lap", "Driver", "Transit", "Net cost", "Change", "Pos.", "Gap on rejoining"]
     .map((label, i) => ({ label, sticky: i === 0, align: i === 1 || i === 4 ? "left" : "right" }));
   const rows = data.stops.map((s) => [
     el("td.col-driver", {}, `V${s.lap}`),
@@ -518,23 +518,23 @@ function pitAnalysisBlock(data, trackChart) {
   ]);
   const stopsCard = chartCard({
     id: "pit-stops",
-    title: "Todas las paradas",
+    title: "Every stop",
     filename: "paradas",
     methodology: data.methodology,
     context: () => exportContext(),
     csv: () => data.stops.map((s) => ({
-      vuelta: s.lap, piloto: s.driver, equipo: s.team, transito: s.transit,
+      lap: s.lap, driver: s.driver, team: s.team, transit: s.transit,
       costeNeto: s.netLoss, de: s.fromCompound, a: s.toCompound,
       vidaAlParar: s.tyreAgeAtStop, posAntes: s.posBefore, posDespues: s.posAfter,
       huecoAlSalir: s.rejoinGapAhead,
     })),
   });
   stopsCard.setBody(dataTable({ head, rows }));
-  stopsCard.setMeta([`${data.stops.length} paradas`, "tránsito, coste y reincorporación"]);
+  stopsCard.setMeta([`${data.stops.length} stops`, "transit, cost and rejoining"]);
   stopsCard.setTableExport(() => ({
     head: [
-      { label: "Vuelta", width: 0.7 }, { label: "Piloto", width: 1.1, align: "left" },
-      { label: "Tránsito" }, { label: "Coste neto" }, { label: "Cambio", align: "left" },
+      { label: "Lap", width: 0.7 }, { label: "Driver", width: 1.1, align: "left" },
+      { label: "Transit" }, { label: "Net cost" }, { label: "Change", align: "left" },
       { label: "Pos." }, { label: "Hueco" },
     ],
     rows: data.stops.map((s) => ({
@@ -549,11 +549,11 @@ function pitAnalysisBlock(data, trackChart) {
       ],
     })),
   }));
-  stopsCard.setNote("Coste neto = vuelta de entrada + vuelta de salida menos dos vueltas al ritmo del propio piloto. Bajo Safety Car el coste real es mucho menor que el estimado aquí.");
+  stopsCard.setNote("Net cost = in lap + out lap minus two laps at the driver's own pace. Under a Safety Car the real cost is far lower than estimated here.");
   wrap.append(stopsCard.node);
 
   if (data.duels.length) {
-    const dHead = ["Vuelta", "Piloto", "Rival", "Paró en", "Resultado", "Margen"]
+    const dHead = ["Lap", "Driver", "Rival", "Stopped on", "Result", "Margin"]
       .map((label, i) => ({ label, sticky: i === 0, align: i >= 1 && i <= 4 ? "left" : "right" }));
     const dRows = data.duels.map((d) => [
       el("td.col-driver", {}, `V${d.stopLap}`),
@@ -569,11 +569,11 @@ function pitAnalysisBlock(data, trackChart) {
       title: "Undercut y overcut",
       filename: "undercut-overcut",
       methodology: {
-        source: "Posiciones por vuelta y vueltas de parada del timing oficial.",
-        filtering: "Solo pares de coches que iban en posiciones consecutivas justo antes de la primera de las dos paradas: sin eso no estaban peleando entre sí.",
-        calculation: "Se compara el margen en posiciones antes de la primera parada con el margen dos vueltas después de la segunda. Si el orden se invierte a favor del que paró antes es un undercut; si se invierte a favor del que paró después, un overcut.",
-        assumptions: "Dos vueltas bastan para que el coche que sale de boxes esté a ritmo normal.",
-        limitations: "No distingue un undercut real de un adelantamiento en pista o del abandono del rival dentro de la ventana.",
+        source: "Lap-by-lap positions and pit laps from official timing.",
+        filtering: "Only pairs of cars running in consecutive positions just before the first of the two stops: without that they were not racing each other.",
+        calculation: "The positional margin before the first stop is compared with the margin two laps after the second. If the order flips in favour of whoever stopped first it is an undercut; if it flips in favour of whoever stopped later, an overcut.",
+        assumptions: "Two laps are enough for the car leaving the pits to be back at normal pace.",
+        limitations: "It does not tell a real undercut from an on-track pass or from the rival retiring inside the window.",
       },
       context: () => exportContext(),
       csv: () => data.duels.map((d) => ({
@@ -587,8 +587,8 @@ function pitAnalysisBlock(data, trackChart) {
     duelCard.setMeta([`${data.duels.length} duelos detectados`]);
     duelCard.setTableExport(() => ({
       head: [
-        { label: "Vuelta", width: 0.7 }, { label: "Piloto", align: "left" },
-        { label: "Rival", align: "left" }, { label: "Paró en", width: 0.8 },
+        { label: "Lap", width: 0.7 }, { label: "Driver", align: "left" },
+        { label: "Rival", align: "left" }, { label: "Stopped on", width: 0.8 },
         { label: "Resultado", width: 1.8, align: "left" }, { label: "Margen", width: 0.8 },
       ],
       rows: data.duels.map((d) => ({
@@ -601,7 +601,7 @@ function pitAnalysisBlock(data, trackChart) {
         ],
       })),
     }));
-    duelCard.setNote("Margen = posiciones ganadas o perdidas respecto al rival entre el momento de parar y dos vueltas después de que el rival parase.");
+    duelCard.setNote("Margin = positions gained or lost against the rival between stopping and two laps after the rival stopped.");
     wrap.append(duelCard.node);
   }
 
@@ -624,18 +624,18 @@ function cannotPrice(model, unpriceable) {
     title: "Strategy Lab",
     filename: "strategy-lab",
     methodology: {
-      source: "Vueltas limpias reales de esta carrera (FastF1).",
-      filtering: "Filtrado canónico de la aplicación más las 2 primeras vueltas de cada tanda.",
-      calculation: "No se publicó ninguna pendiente de degradación para esta carrera.",
-      assumptions: "Ninguna: no se simuló nada.",
-      limitations: "Una carrera en la que el ritmo no depende de forma medible de la vida del neumático (pista secándose, cambio de condiciones) no permite comparar estrategias sin inventar el desgaste.",
+      source: "Real clean laps from this race (FastF1).",
+      filtering: "The app's canonical filter plus the first 2 laps of each stint.",
+      calculation: "No degradation slope was published for this race.",
+      assumptions: "None: nothing was simulated.",
+      limitations: "A race where pace does not depend measurably on tyre life (a drying track, changing conditions) does not allow strategies to be compared without inventing the wear.",
     },
     context: () => exportContext(),
   });
   card.setBody(emptyState(
-    "No se puede simular esta carrera",
-    `No hay evidencia medible de degradación para ${(unpriceable || []).map(compoundShort).join(", ") || "ningún compuesto"}. `
-    + "Publicar esto como degradación cero haría que una tanda de 40 vueltas costara lo mismo que una de 10."));
+    "This race cannot be simulated",
+    `There is no measurable degradation evidence for ${(unpriceable || []).map(compoundShort).join(", ") || "any compound"}. `
+    + "Publishing that as zero degradation would make a 40-lap stint cost the same as a 10-lap one."));
   return card.node;
 }
 
@@ -648,10 +648,10 @@ function pitLossDetail(model) {
   const pit = model.diagnostics?.pitLoss;
   if (!pit) return null;
   const regimeLabel = {
-    measured: `${pit.samples} paradas en verde`,
-    historical: "sin paradas verdes suficientes · mediana histórica del circuito",
-    low_confidence: "paradas verdes insuficientes · valor por defecto",
-    default: "sin paradas verdes utilizables · valor por defecto",
+    measured: `${pit.samples} green-flag stops`,
+    historical: "not enough green-flag stops · circuit historical median",
+    low_confidence: "insufficient green-flag stops · default value",
+    default: "no usable green-flag stops · default value",
   }[pit.status] || `${pit.samples ?? 0} paradas`;
 
   const state = (key, name) => {
@@ -663,7 +663,7 @@ function pitLossDetail(model) {
 
   return el("div.pit-loss-detail",
     el("span.micro", {}, regimeLabel),
-    isNum(pit.spread) ? el("span.micro", {}, `dispersión ${num(pit.spread, 1)} s`) : null,
+    isNum(pit.spread) ? el("span.micro", {}, `spread ${num(pit.spread, 1)} s`) : null,
     el("span.pit-regimes",
       state("green", "Verde"), state("sc", "SC"), state("vsc", "VSC")));
 }
@@ -686,7 +686,7 @@ function planIssues(check) {
     : null);
   const parts = [
     block("is-error", "Reglas incumplidas", check.errors),
-    block("is-blocked", "Sin evidencia para valorarlo", check.blockers),
+    block("is-blocked", "No evidence to price it", check.blockers),
     block("is-warn", "Con reservas", check.warnings),
   ].filter(Boolean);
   return parts.length ? el("div.plan-issues", parts) : null;
@@ -728,12 +728,12 @@ function strategyLab(model, trackChart) {
     title: "Strategy Lab",
     filename: "strategy-lab",
     methodology: {
-      source: "Vueltas limpias reales de esta carrera (FastF1).",
-      filtering: `Vueltas representativas según el filtrado canónico de la aplicación (sin vueltas de entrada/salida de boxes, borradas, bajo SC/VSC/bandera roja, amarilla, ni fuera de ritmo) y sin las 2 primeras vueltas de cada tanda, que son calentamiento del neumático y no desgaste. Quedan ${model.diagnostics?.laps ?? DASH} vueltas en ${model.diagnostics?.stints ?? DASH} tandas.`,
-      calculation: `Mínimos cuadrados sobre vueltas demediadas por piloto: tiempo = desplazamiento(compuesto) + degradación(compuesto) × vida del neumático. El coeficiente por número de vuelta es un parámetro molesto ACOTADO al rango físico del modelo, no un resultado: mezcla combustible, evolución de pista y condiciones, y los datos públicos no pueden separarlos. Coste de parada ${num(model.pitLoss, 1)} s (±${num(model.pitLossSigma, 1)} s): mediana de las paradas EN VERDE, cada una medida contra las vueltas de su alrededor en el mismo estado de carrera, no contra el ritmo medio del piloto. Las paradas bajo SC o VSC se estiman aparte y sólo si hay muestras suficientes; casi nunca las hay, así que se marcan como no disponibles en vez de mezclarse. Editable.`,
-      assumptions: "El modelo es RELATIVO al ritmo de cada piloto, así que solo compara dos estrategias para el mismo coche. No predice un tiempo total de carrera. Cada tanda de la estrategia real arranca con la vida que el neumático tenía de verdad, nueva o usada; una tanda inventada se supone con juego nuevo, porque los datos públicos dicen si un juego era nuevo pero no qué juegos le quedaban al piloto.",
-      limitations: `El error medido fuera de muestra es de ${num(model.stintSigma, 1)} s por tanda, así que una diferencia menor que la banda no distingue dos estrategias por mucho que el número tenga tres decimales. Cada compuesto solo se valora hasta la vida de neumático que esta carrera llegó a medir; entre 1 y ${(model.rules?.extrapolation?.limitLaps) ?? 10} vueltas por encima se valora con la banda ampliada (×1,25 y ×1,64, medido), y más allá no se valora. No incluye tráfico, Safety Car ni adelantamientos.`,
-      validation: `Un plan pasa por una única capa de validación antes de valorarse: distancia cubierta, tandas positivas y sin solapes, secuencia de paradas, vida de neumático posible, compuestos disponibles, soporte del modelo y ${model.rules?.tyreRule?.applies ? "la regla de dos compuestos de seco (esta carrera la lleva)" : "la regla de dos compuestos (aquí no aplica)"}. Un plan inválido se explica; nunca se corrige por su cuenta.`,
+      source: "Real clean laps from this race (FastF1).",
+      filtering: `Representative laps under the app's canonical filter (no pit in/out laps, no deleted laps, nothing under SC/VSC/red or yellow, nothing off the pace) and without the first 2 laps of each stint, which are tyre warm-up rather than wear. That leaves ${model.diagnostics?.laps ?? DASH} laps across ${model.diagnostics?.stints ?? DASH} stints.`,
+      calculation: `Least squares over per-driver demeaned laps: time = offset(compound) + degradation(compound) × tyre life. The per-lap-number coefficient is a nuisance parameter BOUNDED to the model's physical range, not a result: it mixes fuel, track evolution and conditions, and public data cannot separate them. Pit loss ${num(model.pitLoss, 1)} s (±${num(model.pitLossSigma, 1)} s): the median of GREEN-FLAG stops, each measured against the laps around it in the same race state, not against the driver's average pace. Stops under SC or VSC are estimated separately and only when there are enough samples; there almost never are, so they are marked unavailable rather than mixed in. Editable.`,
+      assumptions: "The model is RELATIVE to each driver's pace, so it only compares two strategies for the same car. It does not predict a total race time. Every stint of the real strategy starts with the life the tyre actually had, new or used; an invented stint is assumed to be on a new set, because public data says whether a set was new but not which sets the driver had left.",
+      limitations: `The measured out-of-sample error is ${num(model.stintSigma, 1)} s per stint, so a difference smaller than the band does not tell two strategies apart however many decimals the number has. Each compound is only priced up to the tyre life this race actually measured; between 1 and ${(model.rules?.extrapolation?.limitLaps) ?? 10} laps beyond that it is priced with a widened band (×1.25 and ×1.64, measured), and further out it is not priced at all. It does not include traffic, Safety Cars or overtaking.`,
+      validation: `A plan goes through a single validation layer before it is priced: distance covered, positive non-overlapping stints, stop sequence, possible tyre life, available compounds, model support and ${model.rules?.tyreRule?.applies ? "the two-compound dry rule (this race carries it)" : "the two-compound rule (it does not apply here)"}. An invalid plan is explained; it is never quietly repaired.`,
     },
     context: () => exportContext(),
     csv: () => cumulative().map((v, i) => ({ vuelta: i + 1, deltaAcumulado: v })),
@@ -746,7 +746,7 @@ function strategyLab(model, trackChart) {
         value: d.driver, label: `${d.driver}${d.position ? ` P${d.position}` : ""}`,
         title: canPrice(d)
           ? undefined
-          : `Esta carrera no puede valorar la estrategia real de ${d.driver}`,
+          : `This race cannot price ${d.driver}'s real strategy`,
       })),
       value: ui.driver,
       onChange: (v) => { ui.driver = v; resetPlan(); render(); },
@@ -767,12 +767,12 @@ function strategyLab(model, trackChart) {
             flexWrap: "wrap", alignItems: "center",
           },
         },
-          el("button.btn.btn-ghost", { type: "button", onclick: addStop }, "+ parada"),
-          el("button.btn.btn-ghost", { type: "button", onclick: removeStop }, "− parada"),
+          el("button.btn.btn-ghost", { type: "button", onclick: addStop }, "+ stop"),
+          el("button.btn.btn-ghost", { type: "button", onclick: removeStop }, "− stop"),
           el("label", {
             style: { display: "flex", gap: "6px", alignItems: "center", marginLeft: "auto" },
           },
-            el("span.micro", {}, "Coste de parada"),
+            el("span.micro", {}, "Pit loss"),
             el("input", {
               type: "number", step: "0.5", min: "10", max: "45", value: String(ui.pitLoss),
               style: {
@@ -981,7 +981,7 @@ function strategyLab(model, trackChart) {
       const from = i === 0 ? 1 : real[i - 1].endLap + 1;
       const used = isNum(s.startAge) && s.startAge > 1;
       return el("span.chip", { "aria-pressed": "true",
-        title: used ? `Juego usado: empezó con ${num(s.startAge, 0)} vueltas de vida` : "Juego nuevo" },
+        title: used ? `Used set: started with ${num(s.startAge, 0)} laps of life` : "New set" },
         el("span.swatch", { style: { background: compoundColor(s.compound) } }),
         `${compoundShort(s.compound)} · V${from}–${s.endLap}${used ? ` · usado (${num(s.startAge, 0)}v)` : ""}`);
     }));
@@ -1005,7 +1005,7 @@ function strategyLab(model, trackChart) {
             render();
           },
         }, compounds.map((c) => el("option", { value: c, selected: c === stint.compound }, compoundLabel(c)))),
-        el("span.micro", {}, "hasta la vuelta"),
+        el("span.micro", {}, "to lap"),
         el("input", {
           type: "number", value: String(isLast ? laps : stint.endLap),
           min: String(min), max: String(laps), disabled: isLast,
@@ -1026,17 +1026,17 @@ function strategyLab(model, trackChart) {
        number that reads "+0.18 s" is not a finding when the band is seconds
        wide. */
     const VERDICT = {
-      faster: ["good", "tu estrategia habría sido más rápida"],
-      slower: ["bad", "tu estrategia habría sido más lenta"],
-      similar: ["", "igual dentro de la incertidumbre del modelo"],
-      unknown: ["", "sin cambios respecto a la estrategia real"],
+      faster: ["good", "your strategy would have been quicker"],
+      slower: ["bad", "your strategy would have been slower"],
+      similar: ["", "the same within the model's uncertainty"],
+      unknown: ["", "no change from the real strategy"],
     };
     const [tone, claim] = priced
       ? VERDICT[b.call]
       : [check.valid ? "" : "bad",
         check.valid
-          ? "esta carrera no tiene datos para valorar este plan"
-          : "esta estrategia no habría sido posible"];
+          ? "this race has no data to price this plan"
+          : "this strategy would not have been possible"];
     verdict.className = `verdict ${tone}`;
     const final = b ? b.total : null;
     mount(verdict,
@@ -1046,14 +1046,14 @@ function strategyLab(model, trackChart) {
           el("span", {}, ["diferencia modelada: ",
             el("b", {}, `${final > 0 ? "+" : "−"}${Math.abs(final).toFixed(1)} s`)]),
           isNum(b.band)
-            ? el("span", {}, ["banda del modelo: ", el("b", {}, `±${b.band.toFixed(1)} s`)])
+            ? el("span", {}, ["model band: ", el("b", {}, `±${b.band.toFixed(1)} s`)])
             : null,
-          el("span", {}, ["ritmo: ", el("b", {}, `${b.pace > 0 ? "+" : "−"}${Math.abs(b.pace).toFixed(1)} s`)]),
-          el("span", {}, ["paradas: ", el("b", {}, `${b.pit > 0 ? "+" : "−"}${Math.abs(b.pit).toFixed(1)} s`)]),
-          el("span", {}, `${b.stops} vs ${b.realStops} paradas`),
+          el("span", {}, ["pace: ", el("b", {}, `${b.pace > 0 ? "+" : "−"}${Math.abs(b.pace).toFixed(1)} s`)]),
+          el("span", {}, ["stops: ", el("b", {}, `${b.pit > 0 ? "+" : "−"}${Math.abs(b.pit).toFixed(1)} s`)]),
+          el("span", {}, `${b.stops} vs ${b.realStops} stops`),
           el("span", {}, `coste ${ui.pitLoss} s`),
           check.status === "extrapolated"
-            ? el("span", {}, `banda ampliada ×${Math.max(...check.sigmaFactors).toFixed(2)}`)
+            ? el("span", {}, `band widened ×${Math.max(...check.sigmaFactors).toFixed(2)}`)
             : null)
         : null,
       planIssues(check),
@@ -1062,11 +1062,11 @@ function strategyLab(model, trackChart) {
          silently substituted plan. */
       realCheck.priceable ? null : el("div.plan-issue.is-blocked",
         el("span.plan-issue-title", {},
-          `La estrategia real de ${driver ? driver.driver : ""} tampoco se puede valorar`),
+          `${driver ? driver.driver : ""}'s real strategy cannot be priced either`),
         el("ul", {}, realCheck.blockers.map((i) => el("li", {}, i.message)))),
       unpriceable.length
         ? el("div.micro", { style: { marginTop: "var(--s-2)" } },
-          `Sin datos de degradación medibles para ${unpriceable.map(compoundShort).join(", ")} en esta carrera: no se ofrecen como opción.`)
+          `No measurable degradation data for ${unpriceable.map(compoundShort).join(", ")} in this race: they are not offered as an option.`)
         : null,
       el("span.badge-derived", { style: { marginTop: "var(--s-2)", display: "inline-block" } }, "modelado"));
 
@@ -1074,7 +1074,7 @@ function strategyLab(model, trackChart) {
     const priceableDrivers = drivers.filter(canPrice).length;
     card.setMeta([
       `${laps} vueltas`,
-      driver && driver.complete === false ? "el coche no acabó la carrera" : null,
+      driver && driver.complete === false ? "the car did not finish the race" : null,
       priceableDrivers < drivers.length
         ? `${priceableDrivers} de ${drivers.length} estrategias reales valorables`
         : null,
@@ -1098,7 +1098,7 @@ function strategyLab(model, trackChart) {
         height: () => 180,
         draw(g) {
           g.frame();
-          g.text(check.valid ? "Sin datos para valorar este plan" : "Plan no válido",
+          g.text(check.valid ? "No data to price this plan" : "Invalid plan",
             g.width / 2, g.height / 2, { align: "center", color: g.t.text3 });
         },
       };
@@ -1118,7 +1118,7 @@ function strategyLab(model, trackChart) {
       zeroLine: true,
       tooltip: ({ x }) => tipHtml(`Vuelta ${x}`, final <= 0 ? "#46c46a" : "#e2544a", [
         ["Δ acumulado", `${values[x - 1] > 0 ? "+" : ""}${num(values[x - 1], 2)} s`],
-        ["Interpretación", values[x - 1] < 0 ? "tu plan va ganando" : "tu plan va perdiendo"],
+        ["Reading", values[x - 1] < 0 ? "your plan is gaining" : "your plan is losing"],
       ], "Modelado"),
     });
   }
