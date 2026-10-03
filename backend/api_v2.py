@@ -295,7 +295,7 @@ def overview():
                 "value": secs_to_str(session_best), "unit": None,
                 "driver": fastest_row["Driver"], "team": fastest_row.get("Team"),
                 "color": ctx["colors"].get(fastest_row["Driver"], {}).get("color"),
-                "note": f"V{int(fastest_row['LapNumber'])}" if pd.notna(fastest_row.get("LapNumber")) else None,
+                "note": f"L{int(fastest_row['LapNumber'])}" if pd.notna(fastest_row.get("LapNumber")) else None,
                 "kind": "observed",
             })
 
@@ -352,15 +352,15 @@ def overview():
         # ---- KPI: conditions --------------------------------------------- #
         conditions = _conditions(session)
         if conditions.get("trackTemp") is not None:
-            kpis.append({"id": "trackTemp", "label": "Temp. pista",
+            kpis.append({"id": "trackTemp", "label": "Track temp.",
                          "value": conditions["trackTemp"], "unit": "°C",
                          "driver": None, "team": None, "color": None,
                          "note": conditions.get("trackTempRange"), "kind": "observed"})
         if conditions.get("airTemp") is not None:
-            kpis.append({"id": "airTemp", "label": "Temp. aire",
+            kpis.append({"id": "airTemp", "label": "Air temp.",
                          "value": conditions["airTemp"], "unit": "°C",
                          "driver": None, "team": None, "color": None,
-                         "note": "Lluvia registrada" if conditions.get("rain") else None,
+                         "note": "Rain recorded" if conditions.get("rain") else None,
                          "kind": "observed"})
 
         payload = {

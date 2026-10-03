@@ -160,7 +160,7 @@ function paceDistributionCard(data, trackChart) {
     segmented({
       label: "Individual laps",
       options: [
-        { value: "off", label: "Ocultar" },
+        { value: "off", label: "Hide" },
         { value: "on", label: "Show", title: "Every lap as a point, coloured by compound" },
       ],
       value: "off",
@@ -883,7 +883,7 @@ function longRunTable(data) {
     { label: "Laps" }, { label: "Life" },
     { label: "Median" }, { label: "Mean" },
     { label: "Central spread", title: "Width of the middle 50 % of the stint's laps: 75th minus 25th percentile" },
-    { label: "Deg. s/v" }, { label: "n" },
+    { label: "Deg. s/lap" }, { label: "n" },
   ];
   const rows = data.stints.map((s) => [
     driverCell(s.driver, { color: s.color }),

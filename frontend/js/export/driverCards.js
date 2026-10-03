@@ -111,7 +111,7 @@ function drawCard(ctx, box, d, t, W) {
   const metaSize = Math.round(box.h * 0.072);
   ctx.font = `600 ${metaSize}px ${t.font}`;
   ctx.fillStyle = t.text2;
-  const meta = [d.lap != null ? `V${d.lap}` : null, d.compound, d.rule]
+  const meta = [d.lap != null ? `L${d.lap}` : null, d.compound, d.rule]
     .filter(Boolean).join("  ·  ");
   ctx.fillText(fit(ctx, meta, inner), left, y);
 

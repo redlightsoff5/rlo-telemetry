@@ -235,6 +235,6 @@ export function openInControl(lapRef, {
 
 export function lapLabel(lapRef) {
   const ref = canonicalLapRef(lapRef);
-  const lap = Number.isInteger(ref.lapNumber) ? ` · V${ref.lapNumber}` : "";
+  const lap = Number.isInteger(ref.lapNumber) ? ` · L${ref.lapNumber}` : "";
   return `${ref.driver} · ${ref.sessionRef.year} ${ref.sessionRef.session}${lap}`;
 }

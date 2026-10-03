@@ -115,7 +115,7 @@ export function selectionUsesComparisonService(lapRefs, currentSession) {
 export function formatSeriesLabel(series, { currentYear, currentSession, includeLap = false } = {}) {
   const parts = [series.driver, String(series.year)];
   if (currentSession && series.session !== currentSession) parts.push(series.session);
-  if (includeLap && Number.isInteger(Number(series.lap))) parts.push(`V${series.lap}`);
+  if (includeLap && Number.isInteger(Number(series.lap))) parts.push(`L${series.lap}`);
   return parts.join(" · ");
 }
 
@@ -139,7 +139,7 @@ export function analysisSubject(entries, { event = "", max = 3 } = {}) {
   if (!parts.length) return null;
   const lapLabel = (entry) => {
     const lap = Number(entry.lap);
-    return Number.isInteger(lap) && lap > 0 ? `V${lap}` : null;
+    return Number.isInteger(lap) && lap > 0 ? `L${lap}` : null;
   };
   if (parts.length === 1) {
     const ref = canonicalLapRef(parts[0].lapRef);

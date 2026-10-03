@@ -58,7 +58,7 @@ async function renderSection(target, { trackChart }, isRace) {
       el("div.rule")));
 
     const tabs = [
-      { id: "plan", label: "Estrategia", build: () => strategyCard(stints, trackChart).node },
+      { id: "plan", label: "Strategy", build: () => strategyCard(stints, trackChart).node },
       longruns && longruns.stints && longruns.stints.length
         ? { id: "stints", label: "Stints", build: () => stintsCard(longruns, trackChart) }
         : null,
@@ -505,7 +505,7 @@ function pitAnalysisBlock(data, trackChart) {
   const head = ["Lap", "Driver", "Transit", "Net cost", "Change", "Pos.", "Gap on rejoining"]
     .map((label, i) => ({ label, sticky: i === 0, align: i === 1 || i === 4 ? "left" : "right" }));
   const rows = data.stops.map((s) => [
-    el("td.col-driver", {}, `V${s.lap}`),
+    el("td.col-driver", {}, `L${s.lap}`),
     driverCell(s.driver, { color: s.color, team: s.team, sticky: false }),
     isNum(s.transit) ? `${s.transit.toFixed(1)} s` : el("td.none", {}, DASH),
     isNum(s.netLoss) ? `${s.netLoss.toFixed(1)} s` : el("td.none", {}, DASH),
@@ -540,7 +540,7 @@ function pitAnalysisBlock(data, trackChart) {
     rows: data.stops.map((s) => ({
       accent: s.color,
       cells: [
-        { text: `V${s.lap}` }, { text: s.driver, bold: true },
+        { text: `L${s.lap}` }, { text: s.driver, bold: true },
         { text: isNum(s.transit) ? `${s.transit.toFixed(1)} s` : DASH },
         { text: isNum(s.netLoss) ? `${s.netLoss.toFixed(1)} s` : DASH, dim: !isNum(s.netLoss) },
         { text: `${s.fromCompoundShort || "?"}→${s.toCompoundShort || "?"}`, mono: false },
@@ -556,10 +556,10 @@ function pitAnalysisBlock(data, trackChart) {
     const dHead = ["Lap", "Driver", "Rival", "Stopped on", "Result", "Margin"]
       .map((label, i) => ({ label, sticky: i === 0, align: i >= 1 && i <= 4 ? "left" : "right" }));
     const dRows = data.duels.map((d) => [
-      el("td.col-driver", {}, `V${d.stopLap}`),
+      el("td.col-driver", {}, `L${d.stopLap}`),
       driverCell(d.driver, { color: d.color, sticky: false }),
       textCell(d.rival),
-      el("td", { style: { textAlign: "left" } }, `V${d.rivalStopLap}`),
+      el("td", { style: { textAlign: "left" } }, `L${d.rivalStopLap}`),
       textCell(d.outcome),
       el("td", { class: d.gained > 0 ? "best" : d.gained < 0 ? "none" : "" },
         `${d.gained > 0 ? "+" : ""}${d.gained}`),
@@ -594,8 +594,8 @@ function pitAnalysisBlock(data, trackChart) {
       rows: data.duels.map((d) => ({
         accent: d.color,
         cells: [
-          { text: `V${d.stopLap}` }, { text: d.driver, bold: true }, { text: d.rival },
-          { text: `V${d.rivalStopLap}` },
+          { text: `L${d.stopLap}` }, { text: d.driver, bold: true }, { text: d.rival },
+          { text: `L${d.rivalStopLap}` },
           { text: d.outcome, mono: false },
           { text: `${d.gained > 0 ? "+" : ""}${d.gained}` },
         ],

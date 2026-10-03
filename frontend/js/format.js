@@ -74,8 +74,8 @@ export const COMPOUND_COLORS = {
 };
 export const COMPOUND_SHORT = { SOFT: "S", MEDIUM: "M", HARD: "H", INTERMEDIATE: "I", WET: "W" };
 export const COMPOUND_LABEL = {
-  SOFT: "Blando", MEDIUM: "Medio", HARD: "Duro",
-  INTERMEDIATE: "Intermedio", WET: "Lluvia",
+  SOFT: "Soft", MEDIUM: "Medium", HARD: "Hard",
+  INTERMEDIATE: "Intermediate", WET: "Wet",
 };
 export const COMPOUND_ORDER = ["SOFT", "MEDIUM", "HARD", "INTERMEDIATE", "WET"];
 

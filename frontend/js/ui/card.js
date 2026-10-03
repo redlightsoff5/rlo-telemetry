@@ -212,13 +212,13 @@ export class ChartCard {
         type: "button",
         title: "Ver a pantalla completa",
         onclick: () => this._expand(),
-      }, "⤢ Ampliar"));
+      }, "⤢ Expand"));
     }
     tools.push(el("button.tool-btn", {
       type: "button",
-      title: "Exportar",
+      title: "Export",
       onclick: (event) => this._openExport(event.currentTarget),
-    }, "↓ Exportar"));
+    }, "↓ Export"));
     mount(this.toolsNode, tools);
   }
 

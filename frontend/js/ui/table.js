@@ -72,7 +72,7 @@ export function exportHead(head) {
 
 /**
  * A table presented as a full card: standard header, methodology, and the same
- * Exportar menu every chart has. The image is a real render of the rows through
+ * Export menu every chart has. The image is a real render of the rows through
  * the table renderer — never a screenshot of the DOM — and it is read at export
  * time, so it always matches the mode and filters currently on screen.
  *

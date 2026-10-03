@@ -790,7 +790,7 @@ function rankingTable(data) {
             : "",
         }, `${row.withinResolution ? "≈ " : ""}+${row.delta.toFixed(3)}`),
       ...metrics.map((m) => speed(row[m.key])),
-      el("td", { title: row.lapTime || "" }, row.lap != null ? `V${row.lap}` : DASH),
+      el("td", { title: row.lapTime || "" }, row.lap != null ? `L${row.lap}` : DASH),
     ]),
   });
 }
@@ -1021,7 +1021,7 @@ function timingTableCard(data) {
         accent: r.color,
         cells: [
           { text: r.driver, bold: true },
-          { text: r.lap == null ? DASH : `V${r.lap}` },
+          { text: r.lap == null ? DASH : `L${r.lap}` },
           { text: lapTime(r.seconds), bold: i === 0, color: i === 0 ? "#e10600" : null },
           { text: i === 0 ? "—" : delta(r.gap) },
           { text: num(r.s1, 3) }, { text: num(r.s2, 3) }, { text: num(r.s3, 3) },

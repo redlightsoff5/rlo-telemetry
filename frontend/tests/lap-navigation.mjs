@@ -221,8 +221,8 @@ assert.equal(byId(openIn.destinationsFor(lapRef("ALO", 8), {
 })).energy.enabled, true);
 
 /* ---- the label carries the identity, not just the driver ---- */
-assert.equal(openIn.lapLabel(lapRef("ALO", 8)), "ALO · 2026 Q · V8");
-assert.equal(openIn.lapLabel(lapRef("ALO", 18, HIST)), "ALO · 2024 Q · V18");
+assert.equal(openIn.lapLabel(lapRef("ALO", 8)), "ALO · 2026 Q · L8");
+assert.equal(openIn.lapLabel(lapRef("ALO", 18, HIST)), "ALO · 2024 Q · L18");
 
 /* ---- lap discovery builds canonical identities, not driver strings ---- */
 const model = await import(modelUrl);

@@ -885,7 +885,7 @@ function workspace(data, dominance, lift, sel, trackChart) {
       return el("button.focus-chip", {
         type: "button",
         dataset: { state },
-        title: `${d.driver} · V${d.lap} · ${d.lapTime}\nClic: enfocar · Doble clic: mostrar u ocultar`,
+        title: `${d.driver} · L${d.lap} · ${d.lapTime}\nClick: focus · Double click: show or hide`,
         onpointerenter: () => { hovered = d.driver; redraw(); },
         onpointerleave: () => { hovered = null; redraw(); },
         onclick: () => {

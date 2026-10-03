@@ -31,7 +31,7 @@ const race = await read("../js/views/race.js");
 /* ---- 1. the selected-lap row must never clip its identity ---------------- */
 /* It clipped because .series-pick was a GRID whose identity column was
    minmax(95px, auto): a grid that does not fit shrinks tracks toward their
-   minimum, so "LEC · 2026 · V60" was cut to 95px of its 140. */
+   minimum, so "LEC · 2026 · L60" was cut to 95px of its 140. */
 assert.doesNotMatch(telemetry, /\.series-pick\s*\{[^}]*grid-template-columns/,
   "the row is not a grid with fixed track minimums");
 assert.match(telemetry, /\.series-pick\s*\{[^}]*display:\s*flex[^}]*flex-wrap:\s*wrap/s,

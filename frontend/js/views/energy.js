@@ -335,7 +335,7 @@ function energySelectorCard(roster, data, rerender) {
         onchange: (event) => { energySel.manual.set(abbr, Number(event.target.value)); rerender(); },
       }, laps.map((lap) => el("option", {
         value: lap.lap, selected: lap.lap === energySel.manual.get(abbr),
-      }, `V${lap.lap}${lap.time ? ` · ${lap.time}` : ""}`)));
+      }, `L${lap.lap}${lap.time ? ` · ${lap.time}` : ""}`)));
       return el("label.energy-manual", el("span.micro", {}, abbr), select);
     })
     : [];
@@ -357,7 +357,7 @@ function energySelectorCard(roster, data, rerender) {
     el("div.energy-laprefs", analysed.map((d) => el("div.energy-lapref",
       el("span.bar", { style: { background: d.color || "#666" } }),
       el("strong", {}, d.driver),
-      el("span.mono", {}, `V${d.lap}`),
+      el("span.mono", {}, `L${d.lap}`),
       el("span.micro", {}, d.lapTime || DASH),
       el("span.tag", {}, LAP_RULE_LABEL[d.selectionRule] || d.selectionRule || "")))),
     unavailable.length
@@ -448,7 +448,7 @@ function summaryCards(data, drivers) {
     return el("div.esum",
       el("header.esum-head",
         el("span.esum-driver", { style: { color: readable(d.color) } }, d.driver),
-        el("span.esum-lap", {}, `V${d.lap} · ${d.lapTime || DASH}`)),
+        el("span.esum-lap", {}, `L${d.lap} · ${d.lapTime || DASH}`)),
       el("div.esum-body",
         row(soc.absolute ? "SoC at start" : "SoC at start (rel.)", percentage(soc.startPct) + band),
         row("Minimum SoC", percentage(soc.minPct)),
@@ -1014,7 +1014,7 @@ function evolutionCard(data, ui, rerender, trackChart) {
     })),
     xLabel: "Lap", yLabel: metric.axis,
     format: metric.format, labelEnds: true,
-    tooltip: (p) => `<div class="tip-title">${p.payload?.driver || ""} · V${p.payload?.lap}</div>`
+    tooltip: (p) => `<div class="tip-title">${p.payload?.driver || ""} · L${p.payload?.lap}</div>`
       + `<table class="tip-table">`
       + `<tr><th>${metric.label}</th><td>${metric.format(p.y)}</td></tr>`
       + `<tr><th>Confianza</th><td>${CONFIDENCE_LABEL[p.payload?.confidence] || DASH}</td></tr></table>`,

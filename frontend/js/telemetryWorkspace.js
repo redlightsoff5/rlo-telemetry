@@ -275,7 +275,7 @@ export function telemetryWorkspace(data, dominance, lift, sel, trackChart, { syn
     rangeControl(),
     segmented({
       label: "Corners",
-      options: [{ value: "on", label: "Mostrar" }, { value: "off", label: "Ocultar" }],
+      options: [{ value: "on", label: "Show" }, { value: "off", label: "Hide" }],
       value: "on",
       onChange: (value) => {
         ui.corners = value === "on";
@@ -404,7 +404,7 @@ export function telemetryWorkspace(data, dominance, lift, sel, trackChart, { syn
         : isHidden(series.id) ? "hidden" : (sel.focus.has(series.id) ? "focus" : "normal");
       return el("button.focus-chip", {
         type: "button", dataset: { state: stateName, seriesId: series.id },
-        title: `${series.fullLabel || series.label} · ${series.lapTime}\nClic: enfocar · Doble clic: mostrar u ocultar`,
+        title: `${series.fullLabel || series.label} · ${series.lapTime}\nClick: focus · Double click: show or hide`,
         onpointerenter: () => { hovered = series.id; redraw(); },
         onpointerleave: () => { hovered = null; redraw(); },
         onclick: () => {
@@ -438,7 +438,7 @@ export function telemetryWorkspace(data, dominance, lift, sel, trackChart, { syn
             renderFocusBar();
             redraw();
           },
-        }, "Solo focus"),
+        }, "Focus only"),
         el("button.tool-btn", {
           type: "button", title: "Drop the focus and show every series again",
           onclick: () => {

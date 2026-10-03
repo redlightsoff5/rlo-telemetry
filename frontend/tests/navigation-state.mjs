@@ -216,15 +216,15 @@ const entry = (driver, year, round, lap) => ({ lapRef: lapRef(driver, year, roun
 const DOT = "\u00b7";
 
 assert.equal(model.analysisSubject([entry("ALO", 2026, 9, 4)], { event: "Silverstone" }),
-  `ALO ${DOT} Silverstone ${DOT} Q ${DOT} V4`, "one lap names the circuit");
+  `ALO ${DOT} Silverstone ${DOT} Q ${DOT} L4`, "one lap names the circuit");
 assert.equal(
   model.analysisSubject([entry("ALO", 2026, 9, 4), entry("ALO", 2025, 12, 8)], { event: "Silverstone" }),
-  `ALO V4 ${DOT} 2026 vs ALO V8 ${DOT} 2025`,
+  `ALO L4 ${DOT} 2026 vs ALO L8 ${DOT} 2025`,
   "a comparison leads with what differs, and drops the circuit they share");
 assert.equal(
   model.analysisSubject([entry("ALO", 2026, 9, 4), entry("ALO", 2025, 12, 8), entry("ALO", 2024, 12, 18)],
     { event: "Silverstone" }),
-  `ALO V4 ${DOT} 2026 vs ALO V8 ${DOT} 2025 vs ALO V18 ${DOT} 2024`,
+  `ALO L4 ${DOT} 2026 vs ALO L8 ${DOT} 2025 vs ALO L18 ${DOT} 2024`,
   "three laps of one driver stay three distinct laps");
 // Long selections say how many are not shown rather than running off the line.
 assert.match(model.analysisSubject(

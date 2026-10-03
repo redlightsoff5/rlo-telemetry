@@ -551,7 +551,7 @@ def physical_checks(session, ctx, drivers, label):
             check(f"{abbr} · the 500 Nm torque cap holds at the measured rpm (C5.2.11)",
                   not over_t.any(), f"{int(over_t.sum())} muestras")
 
-        note(f"{abbr} V{payload['lap']}",
+        note(f"{abbr} L{payload['lap']}",
              f"desp {payload['deployment']['totalMj']:.2f} · "
              f"recup {payload['recovery']['totalMj']:.2f} MJ · "
              f"clip {payload['clipping']['lapTimePct']:.1f}% · "
