@@ -539,19 +539,11 @@ export async function renderSimulator(target, { trackChart }) {
       selects.forEach((s) => { s.value = String(results[s.dataset.round]?.[s.dataset.kind]?.[s.dataset.code] ?? ""); });
       refresh();
     } }, label);
-    const winsAll = (code) => () => calendar.forEach((r) => {
-      setEntry(r.round, "race", code, 1);
-      if (r.sprint) setEntry(r.round, "sprint", code, 1);
-    });
-
     const out = el("div.sim-out");
     const rounds = el("div.sim-rounds", calendar.map(roundCard));
     const root = el("div",
       head("Title simulator", "Pick finishing positions for the races still to run and see who can win the championship, and when."),
-      el("div.sim-presets",
-        el("span.micro", {}, "Quick scenarios"),
-        ...contenders.slice(0, 4).map((d) => preset(`${d.code} wins every race`, winsAll(d.code))),
-        preset("Clear all", () => {})),
+      el("div.sim-presets", preset("Clear all results", () => {})),
       out, rounds);
     refresh();
     return root;
