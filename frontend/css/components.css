@@ -1066,3 +1066,14 @@ td.dom-unavailable { color: var(--text-3); font-style: italic; }
 .section-excluded ul { margin: var(--s-1) 0 0; padding-left: var(--s-4); }
 .section-excluded li + li { margin-top: 2px; }
 .section-excluded .abbr { font-family: var(--font-mono); font-weight: 700; color: var(--text-2); }
+
+/* Title simulator */
+.sim-presets { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s-2); margin-bottom: var(--s-4); }
+.sim-out { display: grid; gap: var(--s-4); margin-bottom: var(--s-5); }
+.sim-rounds { display: grid; gap: var(--s-4); grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); }
+.sim-rounds > .card { margin-bottom: 0; }
+.sim-grid { display: grid; gap: var(--s-2) var(--s-3); align-items: center; }
+.sim-driver { border-left: 3px solid var(--border); padding-left: var(--s-2); font-weight: 600; }
+.sim-grid select { min-width: 0; width: 100%; }
+.sim-warn { color: var(--warn, #e0a030); font-size: var(--fs-sm); min-height: 0; margin-top: var(--s-2); }
+.sim-warn:empty { display: none; }

@@ -1490,6 +1490,7 @@ def championship():
         return _api_error("There are no standings for this season yet.", 404)
 
     sprint_rounds = set()
+    names = {}
     try:
         sched = fastf1.get_event_schedule(year, include_testing=False)
         total_rounds = int(sched["RoundNumber"].max())
@@ -1497,6 +1498,7 @@ def championship():
             int(r) for r, fmt in zip(sched["RoundNumber"], sched["EventFormat"])
             if "sprint" in str(fmt).lower()
         }
+        names = {int(r): str(n) for r, n in zip(sched["RoundNumber"], sched["EventName"])}
     except Exception:  # noqa: BLE001
         total_rounds = 24
     # The standings say how many rounds they cover; counting the race results
@@ -1544,7 +1546,13 @@ def championship():
     data = {
         "year": year, "totalRounds": total_rounds, "completed": completed, "remaining": remaining,
         "maxRemaining": max_remaining, "maxRemainingTeam": max_remaining_team,
-        "sprintsLeft": sprints_left, "drivers": drivers, "constructors": build(con, True),
+        "sprintsLeft": sprints_left,
+        # The rounds still to run, for the title simulator.
+        "calendar": [
+            {"round": r, "name": names.get(r, f"Round {r}"), "sprint": r in sprint_rounds}
+            for r in range(completed + 1, total_rounds + 1)
+        ],
+        "drivers": drivers, "constructors": build(con, True),
     }
     _champ_cache[year] = {"ts": _time.time(), "data": data}
     return jsonify(data)

@@ -74,10 +74,11 @@ export const SECTION_LABELS = {
   strategy: "Strategy",
 };
 
-export const SEASON_SECTIONS = ["standings", "championship", "development", "h2h", "ranking", "season"];
+export const SEASON_SECTIONS = ["standings", "championship", "simulator", "development", "h2h", "ranking", "season"];
 export const SEASON_LABELS = {
   standings: "Standings",
   championship: "Championship",
+  simulator: "Simulator",
   development: "Development",
   h2h: "Head to head",
   ranking: "Ranking",

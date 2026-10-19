@@ -45,6 +45,7 @@ const VIEWS = {
   // Season
   standings: () => import("./views/season.js").then((m) => m.renderStandings),
   championship: () => import("./views/season.js").then((m) => m.renderChampionship),
+  simulator: () => import("./views/season.js").then((m) => m.renderSimulator),
   development: () => import("./views/season.js").then((m) => m.renderDevelopment),
   h2h: () => import("./views/season.js").then((m) => m.renderH2H),
   ranking: () => import("./views/season.js").then((m) => m.renderRanking),

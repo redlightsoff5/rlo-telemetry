@@ -16,7 +16,8 @@ import { createChart } from "../charts/engine.js";
 import { linesSpec } from "../charts/lines.js";
 import { rankingSpec } from "../charts/ranking.js";
 import { radarSpec } from "../charts/radar.js";
-import { tableCard, driverCell, textCell, numCell } from "../ui/table.js";
+import { tableCard, dataTable, driverCell, textCell, numCell } from "../ui/table.js";
+import { simulate, earliestTitles, duplicates } from "../championshipSim.js";
 import { tipHtml } from "./pace.js";
 import { DASH, num, pct, isNum, readable } from "../format.js";
 
@@ -475,6 +476,186 @@ export async function renderSeasonSummary(target, { trackChart }) {
         })),
       }).node);
   }, { steps: ["Downloading the season", "Working out the progression"] });
+}
+
+/* ========================================================================== */
+/* Title simulator                                                             */
+/* ========================================================================== */
+export async function renderSimulator(target, { trackChart }) {
+  return withState(target, async () => {
+    const data = await api.championship(state.year);
+    if (!data.calendar?.length) {
+      return el("div", head("Title simulator", "Replay the rest of the championship."),
+        emptyState("Nothing left to simulate", `The ${data.year} season has no races left to run.`));
+    }
+    const contenders = data.drivers.filter((d) => d.alive).map((d) => ({
+      code: d.code, name: d.name, points: d.points, color: d.color, team: d.team,
+    }));
+    const byCode = Object.fromEntries(contenders.map((d) => [d.code, d]));
+    const calendar = data.calendar;
+    const results = {};                 // {round: {race: {CODE: pos}, sprint: {...}}}
+    const selects = [];                 // every input, so a preset can set them all
+    let chart = null;
+
+    const POSITIONS = [
+      el("option", { value: "" }, "No result"),
+      ...Array.from({ length: 10 }, (_, i) => el("option", { value: String(i + 1) }, `P${i + 1}`)),
+      el("option", { value: "11" }, "P11 or out"),
+    ];
+    const setEntry = (round, kind, code, value) => {
+      const slot = ((results[round] ||= {})[kind] ||= {});
+      if (value === "" || value == null) delete slot[code]; else slot[code] = Number(value);
+    };
+    const pick = (round, kind, code) => {
+      const select = el("select", {
+        "aria-label": `${code}, ${kind === "sprint" ? "sprint" : "race"}, round ${round.round}`,
+        onchange: (event) => { setEntry(round.round, kind, code, event.target.value); refresh(); },
+      }, POSITIONS.map((o) => o.cloneNode(true)));
+      select.dataset.round = round.round; select.dataset.kind = kind; select.dataset.code = code;
+      selects.push(select);
+      return select;
+    };
+
+    const roundCard = (round) => {
+      const heads = ["Driver", "Race", ...(round.sprint ? ["Sprint"] : [])];
+      return el("section.card.sim-round",
+        el("header.card-head", el("div.head-text",
+          el("h3", {}, `Round ${round.round} · ${round.name}`),
+          round.sprint ? el("span.micro", {}, "Sprint weekend") : null)),
+        el("div.card-body",
+          el("div.sim-grid", { style: { gridTemplateColumns: `minmax(0,1.4fr) ${round.sprint ? "1fr 1fr" : "1fr"}` } },
+            ...heads.map((h) => el("span.micro", {}, h)),
+            ...contenders.flatMap((d) => [
+              el("span.sim-driver", { style: { borderLeftColor: readable(d.color) } }, d.code),
+              pick(round, "race", d.code),
+              ...(round.sprint ? [pick(round, "sprint", d.code)] : []),
+            ])),
+          el("div.sim-warn", { "data-warn": round.round })));
+    };
+
+    const preset = (label, fill) => el("button.btn", { type: "button", onclick: () => {
+      for (const k of Object.keys(results)) delete results[k];
+      fill();
+      selects.forEach((s) => { s.value = String(results[s.dataset.round]?.[s.dataset.kind]?.[s.dataset.code] ?? ""); });
+      refresh();
+    } }, label);
+    const winsAll = (code) => () => calendar.forEach((r) => {
+      setEntry(r.round, "race", code, 1);
+      if (r.sprint) setEntry(r.round, "sprint", code, 1);
+    });
+
+    const out = el("div.sim-out");
+    const rounds = el("div.sim-rounds", calendar.map(roundCard));
+    const root = el("div",
+      head("Title simulator", "Pick finishing positions for the races still to run and see who can win the championship, and when."),
+      el("div.sim-presets",
+        el("span.micro", {}, "Quick scenarios"),
+        ...contenders.slice(0, 4).map((d) => preset(`${d.code} wins every race`, winsAll(d.code))),
+        preset("Clear all", () => {})),
+      out, rounds);
+    refresh();
+    return root;
+
+    function refresh() {
+      for (const round of calendar) {
+        const warn = rounds.querySelector(`[data-warn="${round.round}"]`);
+        const clash = [...duplicates(results[round.round]?.race), ...duplicates(results[round.round]?.sprint)];
+        warn.textContent = clash.length ? `Two drivers can't both finish ${clash.map((p) => `P${p}`).join(", ")}.` : "";
+      }
+      const sim = simulate({ drivers: contenders, calendar, results });
+      chart?.destroy?.();
+      chart = null;
+      mount(out, ...resultBlocks(sim));
+    }
+
+    function resultBlocks(sim) {
+      const last = sim.final;
+      const nameOf = (code) => byCode[code]?.name || code;
+      const verdict = sim.played === 0
+        ? el("div.notice", el("span.dot"), el("div", {},
+            `No results entered yet. ${nameOf(last.table[0].code)} leads with ${num(last.table[0].points, 0)} points and needs ${last.toClinch} more ${last.toClinch === 1 ? "point" : "points"} to be uncatchable, with ${last.remaining} points on offer in the ${sim.roundsLeft} races left.`))
+        : sim.decided
+          ? el("div.notice.info", el("span.dot"), el("div", {},
+              `${nameOf(sim.decided.code)} is champion after round ${sim.decided.round} (${sim.decided.name}): nobody can catch them with the ${last.remaining} points still available.`))
+          : el("div.notice", el("span.dot"), el("div", {},
+              `The title is still open after round ${last.round}. ${nameOf(last.table[0].code)} leads and needs ${last.toClinch} more ${last.toClinch === 1 ? "point" : "points"}; ${last.table.filter((r) => r.alive).length} can still win it with ${last.remaining} points left.`));
+
+      const kpis = el("div.kpi-grid",
+        kpi("Rounds simulated", `${sim.played} / ${calendar.length}`),
+        kpi("Leader", nameOf(last.table[0].code), `${num(last.table[0].points, 0)} points`, byCode[last.table[0].code]?.color),
+        kpi("Points still available", String(last.remaining), "max. per driver"),
+        kpi("Can still win", String(last.table.filter((r) => r.alive).length), "drivers alive"));
+
+      const blocks = [verdict, kpis];
+
+      if (sim.played > 0) {
+        const box = el("div.chart");
+        const series = contenders.map((d, i) => {
+          const sameColour = contenders.slice(0, i).some((x) => x.color === d.color);
+          return {
+            id: d.code, label: d.code, color: d.color, styleIndex: sameColour ? 1 : 0, highlight: true,
+            points: [
+              { x: data.completed, y: d.points },
+              ...sim.steps.map((s) => ({ x: s.round, y: s.table.find((r) => r.code === d.code).points })),
+            ],
+          };
+        });
+        const spec = () => linesSpec({
+          series, yLabel: "Points", xLabel: "Round",
+          yFormat: (v) => String(Math.round(v)), xFormat: (v) => String(Math.round(v)),
+          labelEnds: true,
+          tooltip: ({ x }) => tipHtml(`After round ${x}`, "#46d5c8", series
+            .map((s) => [s.label, num(s.points.find((p) => p.x === x)?.y, 0)])),
+        });
+        blocks.push(el("section.card",
+          el("header.card-head", el("div.head-text", el("h3", {}, "Points as the scenario unfolds"))),
+          el("div.card-body", box)));
+        chart = trackChart(createChart(box, spec()));
+
+        blocks.push(dataTableCard("Title race, round by round", [
+          { label: "Round", sticky: true, align: "left" }, { label: "Leader", align: "left" },
+          { label: "Lead" }, { label: "Points left" }, { label: "Still alive" }, { label: "Status", align: "left" },
+        ], sim.steps.map((s) => [
+          textCell(`R${s.round} · ${s.name}`, { sticky: true }),
+          textCell(nameOf(s.table[0].code)),
+          numCell(s.table[0].points - (s.table[1]?.points ?? 0), { format: (v) => num(v, 0) }),
+          numCell(s.remaining, { format: (v) => num(v, 0) }),
+          numCell(s.table.filter((r) => r.alive).length, { format: (v) => num(v, 0) }),
+          textCell(s.champion ? `${nameOf(s.champion)} champion` : "Open"),
+        ])));
+
+        blocks.push(dataTableCard(`Standings after round ${last.round}`, [
+          { label: "Pos", sticky: true }, { label: "Driver", align: "left" },
+          { label: "Points" }, { label: "Gap" }, { label: "Can still win?" },
+        ], last.table.map((r, i) => [
+          el("td.col-driver", {}, i + 1),
+          textCell(r.name),
+          numCell(r.points, { format: (v) => num(v, 0) }),
+          r.gap ? `−${num(r.gap, 0)}` : el("td.none", {}, DASH),
+          el("td", { class: r.alive ? "" : "none" }, sim.decided?.code === r.code ? "Champion" : r.alive ? "Yes" : "No"),
+        ])));
+      }
+
+      const best = earliestTitles({ drivers: contenders, calendar });
+      blocks.push(dataTableCard("Who can win it, and the earliest they could", [
+        { label: "Driver", sticky: true, align: "left" }, { label: "Points now" },
+        { label: "Earliest title", align: "left" },
+      ], contenders.map((d) => [
+        driverCell(d.name, { color: d.color }),
+        numCell(d.points, { format: (v) => num(v, 0) }),
+        textCell(best[d.code] ? `Round ${best[d.code].round} · ${best[d.code].name}` : "Cannot win it"),
+      ])));
+      blocks.push(el("section.card", el("div.card-note", { style: { borderTop: 0 } },
+        "Earliest title assumes the driver wins every race (and sprint) from the next round and every rival scores nothing. Drivers with no result in a round score nothing there. A tie on points is treated as still open.")));
+      return blocks;
+    }
+  }, { steps: ["Downloading the standings", "Loading the remaining calendar"] });
+}
+
+function dataTableCard(title, headCells, rows) {
+  return el("section.card",
+    el("header.card-head", el("div.head-text", el("h3", {}, title))),
+    el("div.card-body", dataTable({ head: headCells, rows })));
 }
 
 /* ---------------- shared bits ---------------- */
