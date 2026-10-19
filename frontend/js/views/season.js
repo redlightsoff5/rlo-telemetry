@@ -88,7 +88,7 @@ export async function renderChampionship(target) {
       el("div.kpi-grid",
         kpi("Rounds run", `${data.completed} / ${data.totalRounds}`),
         kpi("Rounds left", String(data.remaining)),
-        kpi("Points available", String(data.maxRemaining), "max. per driver"),
+        kpi("Points available", String(data.maxRemaining), data.sprintsLeft ? "max. per driver, sprints included" : "max. per driver"),
         kpi("Leader", leader?.name || DASH, leader ? `${num(leader.points, 0)} points` : null),
         kpi("Still in it", String(data.drivers.filter((d) => d.alive).length), "drivers mathematically alive")));
 
@@ -97,12 +97,15 @@ export async function renderChampionship(target) {
         el("div", {}, `${leader.name} is already mathematically champion: nobody can catch them with the points that remain.`)));
     } else if (leader && isNum(leader.needToClinch)) {
       root.append(el("div.notice", el("span.dot"),
-        el("div", {}, `${leader.name} needs ${leader.needToClinch} points more than the closest challenger to seal the title.`)));
+        el("div", {}, `${leader.name} needs ${leader.needToClinch} more points to seal the title, even if ${leader.rival || "the closest challenger"} wins every race that remains.`)));
     }
 
     root.append(champTable("Drivers", data.drivers), champTable("Constructors", data.constructors));
+    const sprints = data.sprintsLeft
+      ? ` plus 8 for each of the ${data.sprintsLeft} sprint${data.sprintsLeft === 1 ? "" : "s"} still to come`
+      : "";
     root.append(el("section.card", el("div.card-note", { style: { borderTop: 0 } },
-      "A maximum of 25 points per remaining race is assumed. Sprints and the fastest lap are not counted, so the reachable maximum is a conservative one.")));
+      `A driver can still collect 25 points per remaining race${sprints}. A constructor runs two cars, so its best weekend is a 1–2 finish: 43 per race${data.sprintsLeft ? " and 15 per sprint" : ""}. A tie on points is treated as still open.`)));
     return root;
   }, { steps: ["Downloading the standings", "Working out the scenarios"] });
 }
@@ -128,9 +131,9 @@ function champTable(title, rows) {
     methodology: {
       source: "The official standings and the season calendar.",
       filtering: "Every round run so far.",
-      calculation: "Maximum possible = current points plus 25 for every race left. A contender stays alive if that maximum reaches the leader.",
-      assumptions: "25 points per remaining race are assumed; sprints and the fastest lap are not counted.",
-      limitations: "It is deliberately conservative: ignoring sprints understates the points genuinely in play.",
+      calculation: "Maximum possible = current points plus the most the entry can still score: 25 per race left (+8 per sprint left) for a driver, 43 per race (+15 per sprint) for a constructor's two cars. A contender stays alive if that maximum reaches the leader.",
+      assumptions: "A win in every remaining race; the fastest lap no longer scores.",
+      limitations: "It ignores tie-breaks on countback and penalties applied after publication.",
     },
     context: seasonContext,
     head,

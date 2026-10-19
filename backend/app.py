@@ -1489,20 +1489,36 @@ def championship():
     if not drv.content:
         return _api_error("There are no standings for this season yet.", 404)
 
+    sprint_rounds = set()
     try:
         sched = fastf1.get_event_schedule(year, include_testing=False)
         total_rounds = int(sched["RoundNumber"].max())
+        sprint_rounds = {
+            int(r) for r, fmt in zip(sched["RoundNumber"], sched["EventFormat"])
+            if "sprint" in str(fmt).lower()
+        }
     except Exception:  # noqa: BLE001
         total_rounds = 24
-    completed = len(_season_race_results(year))
+    # The standings say how many rounds they cover; counting the race results
+    # is only the fallback, since a short fetch there used to under-count.
+    try:
+        completed = int(drv.description["round"].iloc[0])
+    except Exception:  # noqa: BLE001
+        completed = len(_season_race_results(year))
     remaining = max(total_rounds - completed, 0)
-    PTS = 25  # max per remaining race (sprints/fastest-lap ignored for clarity)
-    max_remaining = PTS * remaining
+    sprints_left = sum(1 for r in sprint_rounds if r > completed)
+    # What one entry can still collect: 25 for a win (+8 for a sprint win).
+    # A constructor runs two cars, so its best weekend is a 1-2 finish: 25 + 18
+    # (+ 8 + 7 in a sprint). Using the single-car figure for teams declared
+    # constructors out of the title who were still mathematically in it.
+    max_remaining = 25 * remaining + 8 * sprints_left
+    max_remaining_team = 43 * remaining + 15 * sprints_left
 
     def build(frame, is_team):
         if not frame.content:
             return []
         df = frame.content[0]
+        most = max_remaining_team if is_team else max_remaining
         rows = []
         for _, r in df.iterrows():
             name = r.get("constructorName") if is_team else f"{r.get('givenName', '')} {r.get('familyName', '')}".strip()
@@ -1514,19 +1530,21 @@ def championship():
         leader = rows[0]["points"]
         second = rows[1]["points"] if len(rows) > 1 else 0
         for r in rows:
-            r["maxPoints"] = r["points"] + max_remaining
+            r["maxPoints"] = r["points"] + most
             r["gap"] = round(leader - r["points"], 1)
             r["alive"] = r["maxPoints"] >= leader  # can still mathematically reach the lead
             r["color"] = _team_color(r["team"])
         # Leader clinches when uncatchable by 2nd even if 2nd wins out.
-        rows[0]["clinched"] = leader > second + max_remaining
-        rows[0]["needToClinch"] = max(0, int(second + max_remaining - leader + 1))
+        rows[0]["clinched"] = leader > second + most
+        rows[0]["needToClinch"] = max(0, int(second + most - leader + 1))
+        rows[0]["rival"] = rows[1]["name"] if len(rows) > 1 else None
         return rows
 
     drivers = build(drv, False)
     data = {
         "year": year, "totalRounds": total_rounds, "completed": completed, "remaining": remaining,
-        "maxRemaining": max_remaining, "drivers": drivers, "constructors": build(con, True),
+        "maxRemaining": max_remaining, "maxRemainingTeam": max_remaining_team,
+        "sprintsLeft": sprints_left, "drivers": drivers, "constructors": build(con, True),
     }
     _champ_cache[year] = {"ts": _time.time(), "data": data}
     return jsonify(data)
@@ -2074,10 +2092,7 @@ def _season_race_results(year):
         max_round = 24
     out = []
     for r in range(1, max_round + 1):
-        try:
-            resp = ergast.get_race_results(season=year, round=r)
-        except Exception:  # noqa: BLE001
-            continue
+        resp = _ergast_call(lambda r=r: ergast.get_race_results(season=year, round=r))
         if not resp.content:
             continue
         df = resp.content[0]
@@ -2085,15 +2100,34 @@ def _season_race_results(year):
         name = desc["raceName"].iloc[0] if "raceName" in desc else f"Round {r}"
         country = desc["country"].iloc[0] if "country" in desc else None
         sprint_pts = {}
-        try:
-            sresp = ergast.get_sprint_results(season=year, round=r)
-            if sresp.content:
-                for _, s in sresp.content[0].iterrows():
-                    sprint_pts[s["driverCode"]] = sprint_pts.get(s["driverCode"], 0) + float(s["points"])
-        except Exception:  # noqa: BLE001
-            pass
+        sresp = _ergast_call(lambda r=r: ergast.get_sprint_results(season=year, round=r))
+        if sresp.content:
+            for _, s in sresp.content[0].iterrows():
+                sprint_pts[s["driverCode"]] = sprint_pts.get(s["driverCode"], 0) + float(s["points"])
         out.append((r, name, country, df, sprint_pts))
     return out
+
+
+def _ergast_call(fetch, attempts=4):
+    """One Ergast request, retried when the service pushes back.
+
+    A round whose request failed used to be skipped silently. The season then
+    "ran" fewer races than the standings counted: the overview lacked the
+    winners of the missing rounds while the standings table still credited
+    them, and the championship calculator cached the short count for ten
+    minutes. A rate-limited round is now retried, and a round that still fails
+    raises, so the endpoint reports the failure instead of a plausible but
+    shorter season.
+    """
+    import time as _time
+
+    for attempt in range(attempts):
+        try:
+            return fetch()
+        except Exception:  # noqa: BLE001
+            if attempt == attempts - 1:
+                raise
+            _time.sleep(1.5 * (attempt + 1))
 
 
 
