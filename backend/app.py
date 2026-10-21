@@ -888,6 +888,10 @@ def trackmap():
             lap = laps_df.pick_fastest()
             driver = lap["Driver"]
         tel = lap.get_telemetry()
+    except (KeyError, fastf1.exceptions.DataNotLoadedError):
+        # Laps are known but nobody's car data is: the source has none for this session.
+        return _api_error("There is no car telemetry for this session, so the circuit map "
+                          "cannot be drawn. Lap-time analyses still work.", 404)
     except Exception as exc:  # noqa: BLE001
         return _api_error(f"The circuit map could not be generated: {exc}", 502)
 

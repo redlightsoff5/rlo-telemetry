@@ -396,6 +396,51 @@ def _layer_loaded(session, layer: str) -> bool:
     return False
 
 
+_openf1_failures: dict = {}
+_OPENF1_RETRY_AFTER = 600.0
+
+
+def _backfill_from_openf1(session, requested: dict, loaded: dict) -> dict:
+    """Fill what F1's own feed did not give from OpenF1, when that can work.
+
+    Only the layers still missing are asked for, so a session F1 served in part
+    (laps from the disk cache, say, but no weather) keeps everything it has. A
+    session OpenF1 cannot supply is remembered for a while, so a page that fires a
+    dozen requests does not make a dozen doomed trips.
+    """
+    missing = {k: bool(v) and not loaded.get(k) for k, v in requested.items()}
+    if not any(missing.values()):
+        return loaded
+    try:
+        import openf1_build
+        import openf1_source
+
+        year = int(session.event.year)
+        if not openf1_source.supports(year):
+            return loaded
+        tag = (year, int(session.event.RoundNumber), session.name, tuple(sorted(k for k, v in missing.items() if v)))
+        failed_at = _openf1_failures.get(tag)
+        if failed_at and time.time() - failed_at < _OPENF1_RETRY_AFTER:
+            return loaded
+        try:
+            got = openf1_build.fill_session(
+                session, laps=missing["laps"], telemetry=missing["telemetry"],
+                weather=missing["weather"], messages=missing["messages"])
+        except Exception as exc:  # noqa: BLE001 - leave the session as FastF1 left it
+            _openf1_failures[tag] = time.time()
+            log.warning("session %s: OpenF1 fallback failed (%s)", _cache_key(year, tag[1], session.name), exc)
+            return loaded
+        out = dict(loaded)
+        for layer, ok in got.items():
+            if ok and requested.get(layer):
+                out[layer] = _layer_loaded(session, layer)
+        log.info("session %s FILLED from OpenF1: %s", _cache_key(year, tag[1], session.name), _layers(got))
+        return out
+    except Exception:  # noqa: BLE001
+        log.exception("OpenF1 fallback could not start")
+        return loaded
+
+
 def load_session(year: int, rnd: int, code: str, *, laps=True, telemetry=False,
                  weather=False, messages=False, return_info=False):
     """Load (and memoise) a FastF1 session.
@@ -456,12 +501,17 @@ def load_session(year: int, rnd: int, code: str, *, laps=True, telemetry=False,
             session = fastf1.get_session(year, rnd, code)
 
         want_laps = laps or telemetry
-        session.load(laps=want_laps, telemetry=telemetry,
-                     weather=weather, messages=messages)
+        # A session filled from OpenF1 is not handed back to FastF1: re-running its
+        # loader against a source that answers 401 would find the injected laps and
+        # start "repairing" them (first-lap times from Ergast, a zeroed clock).
+        if not getattr(session, "_rlo_openf1", False):
+            session.load(laps=want_laps, telemetry=telemetry,
+                         weather=weather, messages=messages)
 
         requested = {"laps": want_laps, "telemetry": telemetry,
                      "weather": weather, "messages": messages}
         loaded = {k: (v and _layer_loaded(session, k)) for k, v in requested.items()}
+        loaded = _backfill_from_openf1(session, requested, loaded)
         provisional = session_is_provisional(session)
         _SESSION_CACHE[key] = {
             "session": session,
