@@ -827,9 +827,12 @@ def weather():
     if not (year and rnd):
         return _api_error("The ?year and ?round parameters are missing")
 
+    session = None
     try:
         session = _load_session(year, rnd, code, laps=False, telemetry=False, weather=True)
         wx = session.weather_data
+    except fastf1.exceptions.DataNotLoadedError:
+        return _laps_unavailable_error(session)
     except Exception as exc:  # noqa: BLE001
         return _api_error(f"The weather could not be loaded: {exc}", 502)
 

@@ -228,6 +228,10 @@ def _prepare(code_default=None, *, telemetry=False, weather=False):
         return None, api_error(f"The session could not be loaded: {exc}", 502)
     try:
         df = lap_frame(session)
+    except fastf1.exceptions.DataNotLoadedError:
+        # The load "succeeded" without laps: the same situation as above, and it
+        # deserves the same explanation rather than a raw library message.
+        return None, laps_unavailable_error(session)
     except Exception as exc:  # noqa: BLE001
         return None, api_error(f"The laps could not be processed: {exc}", 502)
     if df.empty:
@@ -388,7 +392,10 @@ def _conditions(session) -> dict:
     """Weather summary. Absent readings stay absent."""
     out = {"airTemp": None, "trackTemp": None, "humidity": None, "wind": None,
            "rain": None, "trackTempRange": None}
-    wx = getattr(session, "weather_data", None)
+    try:
+        wx = session.weather_data
+    except Exception:  # noqa: BLE001 - weather that never loaded is simply absent
+        return out
     if wx is None or getattr(wx, "empty", True):
         return out
     try:

@@ -103,6 +103,44 @@ CDN_OR_CONNECTION_MSG = (
 )
 
 
+FEED_AUTH_MSG = (
+    "Formula 1 now requires a signed-in F1 account for the lap and telemetry data "
+    "of any session this app has not already stored, and this app has no F1 "
+    "sign-in configured. Results, standings and the championship still work; "
+    "detailed analysis only opens for sessions already saved in the app."
+)
+
+# The timing CDN answers 401 to anonymous requests once it wants an account. Its
+# root index stays public, so the probe asks for a season's own index.
+_FEED_PROBE_URL = "https://livetiming.formula1.com/static/{year}/Index.json"
+_feed_auth: dict = {}
+
+
+def feed_auth_required(year: int | None = None, ttl: float = 600.0) -> bool:
+    """True when F1's timing CDN refuses anonymous requests (HTTP 401).
+
+    That is a different failure from a blocked network or a session that has not
+    published yet, and the user needs a different message for it: waiting and
+    pressing the button again can never fix it. Cached, so a burst of failing
+    requests costs one probe, and a probe that cannot be answered says nothing.
+    """
+    import time
+
+    year = int(year or pd.Timestamp.now().year)
+    now = time.time()
+    at, known = _feed_auth.get(year, (0.0, False))
+    if now - at < ttl:
+        return known
+    try:
+        import requests
+
+        required = requests.get(_FEED_PROBE_URL.format(year=year), timeout=5).status_code == 401
+    except Exception:  # noqa: BLE001 - offline or blocked: not an auth finding
+        return known
+    _feed_auth[year] = (now, required)
+    return required
+
+
 def api_error(message: str, status: int = 400):
     return jsonify({"error": message}), status
 
@@ -115,12 +153,16 @@ def laps_unavailable_error(session):
     points at a connectivity / CDN issue.
     """
     sdate = getattr(session, "date", None)
+    year = None
     try:
         if sdate is not None and pd.notna(sdate):
+            year = pd.Timestamp(sdate).year
             if pd.Timestamp(sdate) > pd.Timestamp.now() - pd.Timedelta(hours=6):
                 return api_error(NO_SESSION_DATA_MSG, 503)
     except Exception:  # noqa: BLE001 - if the date is unusable, fall through
         pass
+    if feed_auth_required(year):
+        return api_error(FEED_AUTH_MSG, 503)
     return api_error(CDN_OR_CONNECTION_MSG, 503)
 
 
