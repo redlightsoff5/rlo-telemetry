@@ -204,6 +204,37 @@ class LazyTelemetryTests(unittest.TestCase):
             lazy["99"]
         self.assertNotIn("99", lazy)
 
+    def test_a_loop_over_the_grid_switches_to_parallel_fetching(self):
+        import threading
+        import time
+
+        names = [str(n) for n in range(12)]
+        seen, lock = [], threading.Lock()
+
+        def loader(number):
+            with lock:
+                seen.append(threading.current_thread().name)
+            time.sleep(0.02)
+            return f"telemetry-{number}"
+
+        lazy = ob.LazyTelemetry(names, loader)
+        for n in names[:3]:                     # three drivers, one after another
+            lazy[n]
+        deadline = time.time() + 5
+        while len(dict.keys(lazy)) < len(names) and time.time() < deadline:
+            time.sleep(0.02)
+        self.assertEqual(len(dict.keys(lazy)), len(names))
+        self.assertGreater(len(set(seen)), 1, "the rest should have been fetched on other threads")
+        self.assertEqual(sorted(seen).count(threading.current_thread().name), 3)
+
+    def test_one_or_two_drivers_never_start_a_prefetch(self):
+        import time
+
+        lazy, calls = self.make()
+        lazy["1"], lazy["4"]
+        time.sleep(0.1)
+        self.assertEqual(sorted(calls), ["1", "4"])
+
     def test_walking_the_mapping_fetches_everyone(self):
         lazy, calls = self.make()
         self.assertEqual(sorted(k for k, _ in lazy.items()), ["1", "16", "4"])

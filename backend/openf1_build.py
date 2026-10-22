@@ -9,6 +9,7 @@ accuracy are worked out by the same code as for a session F1 served itself.
 from __future__ import annotations
 
 import logging
+import threading
 
 import numpy as np
 import pandas as pd
@@ -383,19 +384,55 @@ class LazyTelemetry(dict):
     driver; anything that walks the whole mapping fetches the rest.
     """
 
+    # Three different drivers asked for one after another is a loop over the grid
+    # (a throttle or speed comparison), not a single-driver view. From then on the
+    # rest are fetched in parallel instead of one request at a time.
+    BURST_AFTER = 3
+    BURST_WORKERS = 4
+
     def __init__(self, numbers, loader):
         super().__init__()
         self._numbers = list(numbers)
         self._loader = loader
         self._tried = set()
+        self._guard = threading.Lock()
+        self._locks = {}
+        self._bursting = False
 
     def _load(self, key):
-        if key in self._tried or key not in self._numbers:
+        if key not in self._numbers:
             return
-        self._tried.add(key)
-        value = self._loader(key)
-        if value is not None:
-            dict.__setitem__(self, key, value)
+        with self._guard:
+            lock = self._locks.setdefault(key, threading.Lock())
+        with lock:                      # a second caller waits for the first fetch
+            if key in self._tried:
+                return
+            self._tried.add(key)
+            value = self._loader(key)
+            if value is not None:
+                dict.__setitem__(self, key, value)
+        self._maybe_burst()
+
+    def _maybe_burst(self):
+        with self._guard:
+            if self._bursting or len(self._tried) < self.BURST_AFTER:
+                return
+            self._bursting = True
+        rest = [k for k in self._numbers if k not in self._tried]
+
+        def run():
+            from concurrent.futures import ThreadPoolExecutor
+
+            def one(key):
+                try:
+                    self._load(key)
+                except Exception:  # noqa: BLE001 - the caller that needs it will see it
+                    log.exception("OpenF1 telemetry prefetch failed for driver %s", key)
+
+            with ThreadPoolExecutor(self.BURST_WORKERS) as pool:
+                list(pool.map(one, rest))
+
+        threading.Thread(target=run, daemon=True).start()
 
     def _all(self):
         for key in self._numbers:
@@ -505,6 +542,40 @@ def _install_driver_info_fallback():
     api.driver_info = driver_info
 
 
+def _install_lap_telemetry_patch():
+    """Keep ``Lap.get_telemetry`` from fetching every driver's telemetry.
+
+    FastF1 adds "driver ahead" and "distance to driver ahead" to a lap's merged
+    telemetry, which needs the car data of all twenty drivers for that lap's
+    window. With telemetry on disk that is free; fetched from OpenF1 it is twenty
+    round trips (two minutes) before a single circuit map can draw, for channels
+    nothing in this app reads. For sessions filled from OpenF1 the merge is done
+    without them (the columns stay, empty, so the frame keeps its shape).
+    """
+    from fastf1.core import Lap, Laps
+
+    for cls in (Lap, Laps):                  # one lap, and several laps together
+        if getattr(cls.get_telemetry, "_rlo_wrapped", False):
+            continue
+
+        def make(original):
+            def get_telemetry(self, *, frequency=None):
+                if not getattr(self.session, "_rlo_openf1", False):
+                    return original(self, frequency=frequency)
+                pos = self.get_pos_data(pad=1, pad_side="both")
+                car = self.get_car_data(pad=1, pad_side="both").add_distance().add_relative_distance()
+                merged = pos.merge_channels(car, frequency=frequency).slice_by_lap(
+                    self, interpolate_edges=True)
+                merged["DriverAhead"] = ""
+                merged["DistanceToDriverAhead"] = np.nan
+                return merged
+
+            get_telemetry._rlo_wrapped = True
+            return get_telemetry
+
+        cls.get_telemetry = make(cls.get_telemetry)
+
+
 def build_driver_info(rows: list) -> dict:
     """OpenF1's /drivers in the shape of F1's DriverList feed."""
     out = {}
@@ -594,6 +665,7 @@ def fill_session(session, *, laps=True, telemetry=False, weather=False, messages
             t0 = _align_clock(session, rows, t0)
     loaded = {"laps": False, "telemetry": False, "weather": False, "messages": False}
     session._rlo_openf1 = True
+    _install_lap_telemetry_patch()
 
     if getattr(session, "_t0_date", None) is None:
         session._t0_date = t0
