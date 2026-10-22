@@ -152,6 +152,28 @@ python -m venv .venv
 .venv\Scripts\python backend\app.py
 ```
 
+## Where session data comes from
+
+Formula 1's timing server now refuses anonymous requests, so a session that is not
+already saved in `cache/` needs one of two sources:
+
+1. **F1 directly, with your F1 account** (any year, every session). Needs
+   FastF1 3.9 or later and a one-time sign-in on the machine that runs the app:
+
+   ```bat
+   .venv\Scripts\python -m fastf1 auth f1tv --authenticate --method browser
+   ```
+
+   The token lasts about four days and cannot be refreshed; sign in again when it
+   expires. It is stored in your user profile, never in this repository. If the
+   `F1_USERNAME` and `F1_PASSWORD` environment variables are set instead,
+   FastF1 signs in by itself, so do not set them on a public server.
+2. **OpenF1** (2023 onwards, no account). Used automatically for whatever F1
+   would not give, which is everything when you are not signed in. This is what the
+   public website runs on. Set `F1IH_OPENF1=0` to switch it off.
+
+The sources are tried in that order for each session.
+
 ## Verify it
 
 `backend/validate.py` re-derives the API's numbers straight from the FastF1
