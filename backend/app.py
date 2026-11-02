@@ -2139,6 +2139,10 @@ def _ergast_call(fetch, attempts=4):
     for attempt in range(attempts):
         try:
             return fetch()
+        except fastf1.exceptions.RateLimitExceededError:
+            # FastF1's own hourly cap. Retrying only spends more of it: every
+            # attempt counts, refused or not.
+            raise
         except Exception:  # noqa: BLE001
             if attempt == attempts - 1:
                 raise

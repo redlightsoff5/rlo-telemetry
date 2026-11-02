@@ -513,33 +513,65 @@ def build_pos_data(rows: list, t0: pd.Timestamp) -> pd.DataFrame:
 
 
 # --------------------------------------------------------------------------- #
-# The driver list FastF1's plotting helpers ask F1 for
+# The two lookups FastF1 makes against F1's timing server for every session
 # --------------------------------------------------------------------------- #
 _DRIVER_INFO: dict = {}
+_SESSION_INFO: dict = {}
 
 
 def _install_driver_info_fallback():
-    """Let ``fastf1.plotting`` find a session's drivers and team colours.
+    """Answer FastF1's driver-list and session-info lookups from OpenF1.
 
-    ``get_driver_color`` and friends fetch the driver list from F1's timing server
-    themselves. When that answers 401 the call fails (again, and slowly, on every
-    driver of every request) and the app loses its team colours. Sessions filled
-    from OpenF1 register their driver list here, and the lookup is answered from
-    it without a network round trip.
+    ``Session.load`` always asks F1 for both, whatever layers it is loading, and so
+    do ``get_driver_color`` and friends (again, and slowly, on every driver of every
+    request). With the server answering 401 each is a refused request counted
+    against FastF1's hourly cap, and the app also loses its team colours. A session
+    registered here is answered from OpenF1's data without a round trip.
     """
     import fastf1._api as api
 
-    if getattr(api.driver_info, "_rlo_wrapped", False):
-        return
-    original = api.driver_info
+    for name, registry in (("driver_info", _DRIVER_INFO), ("session_info", _SESSION_INFO)):
+        original = getattr(api, name)
+        if getattr(original, "_rlo_wrapped", False):
+            continue
 
-    def driver_info(path, *args, **kwargs):
-        if path in _DRIVER_INFO:
-            return _DRIVER_INFO[path]
-        return original(path, *args, **kwargs)
+        def make(original, registry):
+            def lookup(path, *args, **kwargs):
+                if path in registry:
+                    return registry[path]
+                return original(path, *args, **kwargs)
+            lookup._rlo_wrapped = True
+            return lookup
 
-    driver_info._rlo_wrapped = True
-    api.driver_info = driver_info
+        setattr(api, name, make(original, registry))
+
+
+def build_session_info(record: dict) -> dict:
+    """An OpenF1 session record in the shape of F1's SessionInfo feed."""
+    return {
+        "Meeting": {"Key": record["meeting_key"], "Name": record.get("circuit_short_name"),
+                    "Location": record.get("location"),
+                    "Country": {"Name": record.get("country_name"), "Code": record.get("country_code")},
+                    "Circuit": {"Key": record["circuit_key"], "ShortName": record.get("circuit_short_name")}},
+        "Key": record["session_key"], "Type": record.get("session_type"), "Name": record.get("session_name"),
+        "StartDate": record.get("date_start"), "EndDate": record.get("date_end"),
+        "GmtOffset": record.get("gmt_offset"), "Path": "", "Source": "OpenF1",
+    }
+
+
+def prime_session(session) -> None:
+    """Register a session's driver list and session info before FastF1 loads it.
+
+    Called only when FastF1 is about to load a session it has nothing stored for
+    from a server that will refuse it, so its two unconditional lookups are
+    answered here instead of costing two refused requests each.
+    """
+    record = find_session(session)
+    drivers = fetch("drivers", {"session_key": record["session_key"]}, final=_final(session))
+    _install_driver_info_fallback()
+    _SESSION_INFO[session.api_path] = build_session_info(record)
+    if drivers:
+        _DRIVER_INFO[session.api_path] = build_driver_info(drivers)
 
 
 def _install_lap_telemetry_patch():
@@ -670,15 +702,7 @@ def fill_session(session, *, laps=True, telemetry=False, weather=False, messages
     if getattr(session, "_t0_date", None) is None:
         session._t0_date = t0
     if getattr(session, "_session_info", None) is None:
-        session._session_info = {
-            "Meeting": {"Key": record["meeting_key"], "Name": record.get("circuit_short_name"),
-                        "Location": record.get("location"),
-                        "Country": {"Name": record.get("country_name"), "Code": record.get("country_code")},
-                        "Circuit": {"Key": record["circuit_key"], "ShortName": record.get("circuit_short_name")}},
-            "Key": key, "Type": record.get("session_type"), "Name": record.get("session_name"),
-            "StartDate": record.get("date_start"), "EndDate": record.get("date_end"),
-            "GmtOffset": record.get("gmt_offset"), "Path": "", "Source": "OpenF1",
-        }
+        session._session_info = build_session_info(record)
 
     if (messages or laps) and rows["race_control"]:
         session._race_control_messages = build_race_control(rows["race_control"])

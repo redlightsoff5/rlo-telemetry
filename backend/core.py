@@ -141,6 +141,63 @@ def feed_auth_required(year: int | None = None, ttl: float = 600.0) -> bool:
     return required
 
 
+# FastF1 caps every process at 500 requests an hour to any data service (200 to
+# Ergast) and raises once a full hour's worth has gone out. Its own message names
+# the limiter, not the situation, so it is reworded where users will read it.
+RATE_LIMIT_MSG = (
+    "The app has used up its hourly allowance of requests to the F1 data services. "
+    "Sessions already opened still work; new ones will load again within the hour."
+)
+try:
+    import fastf1.req as _ff1_req
+
+    for _limiters in _ff1_req._SessionWithRateLimiting._RATE_LIMITS.values():
+        for _limiter in _limiters:
+            if hasattr(_limiter, "_info"):
+                _limiter._info = f"{RATE_LIMIT_MSG} ({_limiter._info})"
+except Exception:  # noqa: BLE001 - a FastF1 without these internals keeps its text
+    pass
+
+
+# FastF1's stored files for each layer of a session, under the cache directory.
+_CACHED_LAYER_FILES = {
+    "laps": ("_extended_timing_data.ff1pkl", "timing_app_data.ff1pkl"),
+    "telemetry": ("car_data.ff1pkl", "position_data.ff1pkl"),
+    "weather": ("weather_data.ff1pkl",),
+    "messages": ("race_control_messages.ff1pkl",),
+}
+
+
+def f1_signed_in() -> bool:
+    """A valid F1 account token is stored for FastF1 (3.9+) on this machine."""
+    try:
+        from fastf1.internals.f1account import TokenStore
+    except Exception:  # noqa: BLE001 - FastF1 before 3.9 cannot sign in at all
+        return False
+    try:
+        token = TokenStore.default().load()
+        return bool(token is not None and token.is_valid())
+    except Exception:  # noqa: BLE001
+        return False
+
+
+def native_layers(session, year: int, requested: dict) -> dict:
+    """The layers worth asking FastF1 for.
+
+    All of them while F1's feed answers anonymous requests or this machine is
+    signed in. Otherwise only those FastF1 already stored on disk: asking for the
+    rest sends about a dozen requests that are certain to be refused, and FastF1
+    counts every one of them against its 500-an-hour cap. Spending that on 401s is
+    what locked the public site out of loading any session at all.
+    """
+    api_path = getattr(session, "api_path", None)
+    if not api_path or f1_signed_in() or not feed_auth_required(year):
+        return dict(requested)               # nothing to look up, or nothing to save
+    folder = CACHE_DIR / str(api_path).strip("/").removeprefix("static/")
+    return {k: bool(v) and all((folder / f).exists() for f in _CACHED_LAYER_FILES[k])
+            for k, v in requested.items()}
+
+
 def api_error(message: str, status: int = 400):
     return jsonify({"error": message}), status
 
@@ -400,6 +457,18 @@ _openf1_failures: dict = {}
 _OPENF1_RETRY_AFTER = 600.0
 
 
+def _prime_from_openf1(session, year: int) -> None:
+    """Spare FastF1 its two refused lookups for a session OpenF1 will fill anyway."""
+    try:
+        import openf1_build
+        import openf1_source
+
+        if openf1_source.supports(year):
+            openf1_build.prime_session(session)
+    except Exception:  # noqa: BLE001 - FastF1 then simply asks F1, as before
+        log.debug("OpenF1 priming failed", exc_info=True)
+
+
 def _backfill_from_openf1(session, requested: dict, loaded: dict) -> dict:
     """Fill what F1's own feed did not give from OpenF1, when that can work.
 
@@ -505,8 +574,12 @@ def load_session(year: int, rnd: int, code: str, *, laps=True, telemetry=False,
         # loader against a source that answers 401 would find the injected laps and
         # start "repairing" them (first-lap times from Ergast, a zeroed clock).
         if not getattr(session, "_rlo_openf1", False):
-            session.load(laps=want_laps, telemetry=telemetry,
-                         weather=weather, messages=messages)
+            native = native_layers(session, year, {"laps": want_laps, "telemetry": telemetry,
+                                                   "weather": weather, "messages": messages})
+            if not any(native.values()):
+                _prime_from_openf1(session, year)
+            session.load(laps=native["laps"], telemetry=native["telemetry"],
+                         weather=native["weather"], messages=native["messages"])
 
         requested = {"laps": want_laps, "telemetry": telemetry,
                      "weather": weather, "messages": messages}
