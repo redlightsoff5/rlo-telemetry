@@ -110,6 +110,38 @@ FEED_AUTH_MSG = (
     "detailed analysis only opens for sessions already saved in the app."
 )
 
+OPENF1_LOCKED_MSG = (
+    "{live} While a Formula 1 session is running, OpenF1 — where this app gets the "
+    "laps and telemetry Formula 1 no longer serves without an account — turns away "
+    "every request without a paid key, past sessions included. This session will "
+    "open once the live one ends; sessions already opened here keep working."
+)
+
+
+def live_session_label(now: pd.Timestamp | None = None) -> str | None:
+    """'Abu Dhabi Grand Prix · Practice 2' for the session on track right now, if any."""
+    now = now if now is not None else pd.Timestamp.now("UTC").tz_localize(None)
+    try:
+        schedule = fastf1.get_event_schedule(int(now.year), include_testing=True)
+    except Exception:  # noqa: BLE001 - the message still reads without the name
+        return None
+    for _, event in schedule.iterrows():
+        for i in range(1, 6):
+            name, start = event.get(f"Session{i}"), event.get(f"Session{i}DateUtc")
+            if not isinstance(name, str) or not name or start is None or pd.isna(start):
+                continue
+            length = pd.Timedelta(hours=3 if name == "Race" else 1.5)
+            if pd.Timestamp(start) <= now <= pd.Timestamp(start) + length:
+                return f"{event['EventName']} · {name}"
+    return None
+
+
+def openf1_locked_message() -> str:
+    label = live_session_label()
+    live = f"{label} is live right now." if label else "A Formula 1 session is live right now."
+    return OPENF1_LOCKED_MSG.format(live=live)
+
+
 # The timing CDN answers 401 to anonymous requests once it wants an account. Its
 # root index stays public, so the probe asks for a season's own index.
 _FEED_PROBE_URL = "https://livetiming.formula1.com/static/{year}/Index.json"
@@ -159,6 +191,32 @@ except Exception:  # noqa: BLE001 - a FastF1 without these internals keeps its t
     pass
 
 
+# FastF1 (3.9+) signs in to an F1 account the moment F1's feed refuses a request,
+# and with no F1_USERNAME / F1_PASSWORD set it asks for them on the console. Run
+# from start.bat, that is a request thread waiting on input() while it holds the
+# session lock, so every other session waits behind it. The server never asks: a
+# stored token or those two variables still sign it in, and signing in by hand is
+# the one-time command in the README.
+def _sign_in_without_asking(original):
+    def sign_in():
+        if os.environ.get("F1_USERNAME") and os.environ.get("F1_PASSWORD"):
+            return original()
+        raise fastf1.exceptions.F1AuthError(
+            "No F1 account is signed in on this machine (see the README to sign in).")
+
+    sign_in._rlo_no_prompt = True
+    return sign_in
+
+
+try:
+    from fastf1.internals.f1account import token_manager as _f1_tokens
+
+    if not getattr(_f1_tokens._default_auth_func, "_rlo_no_prompt", False):
+        _f1_tokens._default_auth_func = _sign_in_without_asking(_f1_tokens._default_auth_func)
+except Exception:  # noqa: BLE001 - FastF1 before 3.9 never signs in at all
+    pass
+
+
 # FastF1's stored files for each layer of a session, under the cache directory.
 _CACHED_LAYER_FILES = {
     "laps": ("_extended_timing_data.ff1pkl", "timing_app_data.ff1pkl"),
@@ -205,15 +263,30 @@ def api_error(message: str, status: int = 400):
 def laps_unavailable_error(session):
     """Pick the right message when lap/telemetry data fails to load.
 
-    If the session hasn't run yet (date in the future / within the last few
-    hours), it's simply 'no data yet'. Otherwise a past session that won't load
-    points at a connectivity / CDN issue.
+    If the session hasn't run yet, it's simply 'no data yet'. If OpenF1 just
+    turned the app away because another session is live, that is the reason, even
+    for a session that ran this morning. A session within the last few hours is
+    otherwise 'no data yet'; an older one that won't load points at the F1
+    account wall or a connectivity / CDN issue.
     """
     sdate = getattr(session, "date", None)
     year = None
     try:
         if sdate is not None and pd.notna(sdate):
             year = pd.Timestamp(sdate).year
+            if pd.Timestamp(sdate) > pd.Timestamp.now("UTC").tz_localize(None):
+                return api_error(NO_SESSION_DATA_MSG, 503)
+    except Exception:  # noqa: BLE001 - if the date is unusable, fall through
+        pass
+    try:
+        import openf1_source
+
+        if openf1_source.locked() and (year is None or openf1_source.supports(year)):
+            return api_error(openf1_locked_message(), 503)
+    except Exception:  # noqa: BLE001
+        log.debug("OpenF1 lock check failed", exc_info=True)
+    try:
+        if sdate is not None and pd.notna(sdate):
             if pd.Timestamp(sdate) > pd.Timestamp.now() - pd.Timedelta(hours=6):
                 return api_error(NO_SESSION_DATA_MSG, 503)
     except Exception:  # noqa: BLE001 - if the date is unusable, fall through
@@ -496,7 +569,10 @@ def _backfill_from_openf1(session, requested: dict, loaded: dict) -> dict:
                 session, laps=missing["laps"], telemetry=missing["telemetry"],
                 weather=missing["weather"], messages=missing["messages"])
         except Exception as exc:  # noqa: BLE001 - leave the session as FastF1 left it
-            _openf1_failures[tag] = time.time()
+            # A live-session lock lifts on its own and the source already fails
+            # fast while it holds, so it is not held against this session.
+            if not isinstance(exc, openf1_source.OpenF1Locked):
+                _openf1_failures[tag] = time.time()
             log.warning("session %s: OpenF1 fallback failed (%s)", _cache_key(year, tag[1], session.name), exc)
             return loaded
         out = dict(loaded)

@@ -172,7 +172,15 @@ already saved in `cache/` needs one of two sources:
    would not give, which is everything when you are not signed in. This is what the
    public website runs on. Set `F1IH_OPENF1=0` to switch it off.
 
-The sources are tried in that order for each session.
+   **While any F1 session is live**, OpenF1 refuses every request without a paid
+   key, past seasons included, until that session ends. Sessions the app has
+   already opened keep working through it (their answers are kept in
+   `cache/openf1/`); one it has never opened says that a session is live and
+   opens once it ends.
+
+The sources are tried in that order for each session. The app never asks for F1
+credentials on the console: without a stored token or those two variables it
+simply falls back to OpenF1.
 
 ## Verify it
 

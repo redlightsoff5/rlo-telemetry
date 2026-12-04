@@ -364,7 +364,7 @@ function renderContextHeader({ loading = false } = {}) {
           SESSION_SHORT[state.session] || state.session),
         place ? el("span", {}, place) : null,
         when ? el("span", {}, when) : null,
-        loading ? el("span", {}, "cargando…") : null)),
+        loading ? el("span", {}, "loading…") : null)),
     el("div.actions",
       el("button.btn.btn-ghost", {
         type: "button",
@@ -454,7 +454,7 @@ async function renderSection() {
   try {
     // The module is fetched BEFORE anything is torn down, so a section the
     // browser has already downloaded swaps in one frame instead of flashing an
-    // empty page first. Each view then shows its own "cargando…" step.
+    // empty page first. Each view then shows its own "loading…" step.
     const render = await loader();
     if (token !== renderToken) return;
     disposeCharts();
