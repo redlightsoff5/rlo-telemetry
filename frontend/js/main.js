@@ -16,6 +16,8 @@ import { errorState, emptyState, loadingState } from "./ui/states.js";
 import { openPanel } from "./ui/card.js";
 import { resetTheme } from "./charts/engine.js";
 import { dateLabel, timeLabel } from "./format.js";
+import { defaultEvent, defaultSession, findSession, seasonStatus } from "./calendarModel.js";
+import { calendarView, upcomingView } from "./views/calendar.js";
 
 const nodes = {
   picker: $("#picker"),
@@ -44,6 +46,7 @@ const VIEWS = {
   race: () => import("./views/race.js").then((m) => m.renderRace),
   // Season
   standings: () => import("./views/season.js").then((m) => m.renderStandings),
+  calendar: () => import("./views/calendar.js").then((m) => m.renderCalendar),
   championship: () => import("./views/season.js").then((m) => m.renderChampionship),
   simulator: () => import("./views/season.js").then((m) => m.renderSimulator),
   development: () => import("./views/season.js").then((m) => m.renderDevelopment),
@@ -58,6 +61,8 @@ let activeCharts = [];
    that was already on its way could paint itself over the view the user chose
    afterwards, leaving the nav and the address bar describing something else. */
 let renderToken = 0;
+/* The season of the open session, kept while the season context browses others. */
+let sessionYear = null;
 
 /** Views register their charts so a context switch can dispose of them. */
 export function trackChart(chart) {
@@ -92,13 +97,13 @@ async function init() {
 
   try {
     setStatus("Connecting to the server…");
-    const { seasons } = await getWithWake("/api/seasons", {
+    const { seasons, default: newest } = await getWithWake("/api/seasons", {
       onWait: (attempt, total) =>
         setStatus(`Waking the server… (attempt ${attempt}/${total}, this can take up to a minute)`),
     });
     state.seasons = seasons;
     fillSelect(nodes.seasonSel, seasons, { label: (y) => String(y) });
-    const year = url.year && seasons.includes(url.year) ? url.year : seasons[0];
+    const year = url.year && seasons.includes(url.year) ? url.year : (newest || seasons[0]);
     nodes.seasonSel.value = year;
     state.year = year;
     setStatus(null);
@@ -124,9 +129,22 @@ async function init() {
 
 function wireControls() {
   nodes.seasonSel.addEventListener("change", async () => {
-    state.year = Number(nodes.seasonSel.value);
-    await loadSchedule(state.year);
-    if (state.context === "season") renderSection();
+    const year = Number(nodes.seasonSel.value);
+    const browsing = state.context === "session" && state.loaded;
+    /* With a session on screen the picker is only being browsed: the session
+       stays what it is until another one is actually opened. */
+    if (!browsing) state.year = year;
+    await loadSchedule(year);
+    if (Number(nodes.seasonSel.value) !== year || browsing) return;
+    if (state.context === "season") {
+      if (!currentSections().includes(state.section)) state.section = currentSections()[0];
+      buildNav();
+      renderSection();
+    } else {
+      state.section = null;
+      nodes.contextHeader.classList.add("hidden");
+      showWelcome();
+    }
     writeUrl();
   });
 
@@ -142,7 +160,8 @@ function wireControls() {
       label: (s) => SESSION_DISPLAY[s.code],
       placeholder: "Choose a session…",
     });
-    const preferred = options.find((o) => o.code === "R") || options.find((o) => o.code === "Q") || options[0];
+    const best = defaultSession(event)?.code;
+    const preferred = options.find((o) => o.code === best) || options[0];
     if (preferred) nodes.sessionSel.value = preferred.code;
     nodes.sessionSel.disabled = false;
     nodes.loadBtn.disabled = false;
@@ -232,9 +251,14 @@ async function loadSchedule(year, url) {
   nodes.eventSel.disabled = true;
   nodes.sessionSel.disabled = true;
   nodes.loadBtn.disabled = true;
+  if (!state.loaded) mount(nodes.view, loadingState([`Loading the ${year} calendar`]));
   try {
     const { events } = await api.schedule(year);
+    // A slower answer for a season the user has already moved on from.
+    if (Number(nodes.seasonSel.value) !== Number(year)) return;
     state.events = events;
+    state.eventsYear = Number(year);
+    state.seasonStatus = seasonStatus(events);
     fillSelect(nodes.eventSel, events, {
       value: (e) => e.round,
       label: (e) => `R${e.round} · ${e.name}`,
@@ -243,9 +267,7 @@ async function loadSchedule(year, url) {
     nodes.eventSel.disabled = false;
     // Default to the most recent event that has already happened.
     if (!url?.round) {
-      const now = Date.now();
-      const past = events.filter((e) => e.date && new Date(e.date).getTime() <= now + 3 * 864e5);
-      const target = past.length ? past[past.length - 1] : events[0];
+      const target = defaultEvent(events);
       if (target) {
         nodes.eventSel.value = String(target.round);
         nodes.eventSel.dispatchEvent(new Event("change"));
@@ -302,7 +324,23 @@ async function loadSession(preferredSection, { push = true } = {}) {
   state.event = state.events.find((e) => e.round === round) || state.event;
   state.context = "session";
   state.loaded = false;
+  state.meta = null;
+  renderToken++;          // a section still on its way belongs to the old session
+  markContext();
   disposeCharts();
+
+  const planned = findSession(state.event, code);
+  if (planned?.status === "upcoming") {
+    setStatus(null);
+    nodes.nav.classList.add("hidden");
+    state.section = preferredSection || state.section;
+    renderContextHeader();
+    mount(nodes.view, upcomingView(state.event, planned, {
+      year, open: openFromCalendar, openPrevious: openSession,
+    }));
+    writeUrl({ push });
+    return;
+  }
 
   nodes.loadBtn.disabled = true;
   setStatus(null);
@@ -312,13 +350,15 @@ async function loadSession(preferredSection, { push = true } = {}) {
      or not anything had happened, which is a progress bar that does not measure
      progress. */
   const steps = loadingState([
-    "Loading the session from F1's servers",
+    "Loading the session data",
     "Building the analysis",
   ]);
   mount(nodes.view, steps);
 
   try {
-    const overview = await api.overview(state.base);
+    const base = state.base;
+    const overview = await api.overview(base);
+    if (state.base !== base) return;      // another session was opened meanwhile
     state.meta = overview;
     state.loaded = true;
     steps.setStep(1);
@@ -344,6 +384,22 @@ async function loadSession(preferredSection, { push = true } = {}) {
   }
 }
 
+/** Open a session by its coordinates, moving the picker along with it. */
+async function openSession({ year, round, code }) {
+  if (Number(nodes.seasonSel.value) !== year || state.eventsYear !== year) {
+    nodes.seasonSel.value = String(year);
+    await loadSchedule(year, { round });
+  }
+  nodes.eventSel.value = String(round);
+  nodes.eventSel.dispatchEvent(new Event("change"));
+  nodes.sessionSel.value = code;
+  await loadSession();
+  window.scrollTo({ top: 0 });
+}
+
+const openFromCalendar = ({ event, code }) =>
+  openSession({ year: state.eventsYear, round: event.round, code });
+
 /* ---------------- Context header ---------------- */
 function renderContextHeader({ loading = false } = {}) {
   const meta = state.meta;
@@ -364,6 +420,7 @@ function renderContextHeader({ loading = false } = {}) {
           SESSION_SHORT[state.session] || state.session),
         place ? el("span", {}, place) : null,
         when ? el("span", {}, when) : null,
+        meta?.dataSource ? el("span", { title: "Where this session's laps and telemetry were downloaded from" }, `Data: ${meta.dataSource}`) : null,
         loading ? el("span", {}, "loading…") : null)),
     el("div.actions",
       el("button.btn.btn-ghost", {
@@ -460,7 +517,7 @@ async function renderSection() {
     disposeCharts();
     const host = el("div");
     mount(nodes.view, host);
-    await render(host, { navigate, trackChart });
+    await render(host, { navigate, trackChart, open: openFromCalendar });
   } catch (error) {
     if (token !== renderToken) return;
     disposeCharts();
@@ -485,7 +542,20 @@ function markContext() {
 }
 
 function setContext(context, preferredSection, { push = true } = {}) {
+  if (context === "season" && state.context === "session" && state.loaded) sessionYear = state.year;
   state.context = context;
+  if (context === "session" && state.loaded && sessionYear && sessionYear !== state.year) {
+    // The season context may have been browsing another year.
+    state.year = sessionYear;
+    nodes.seasonSel.value = String(sessionYear);
+    loadSchedule(sessionYear, { round: state.round }).then(() => {
+      nodes.eventSel.value = String(state.round);
+      nodes.eventSel.dispatchEvent(new Event("change"));
+      nodes.sessionSel.value = state.session;
+    });
+  } else if (context === "season") {
+    state.year = Number(nodes.seasonSel.value) || state.year;
+  }
   markContext();
   disposeCharts();
   if (context === "season") {
@@ -513,24 +583,9 @@ function setContext(context, preferredSection, { push = true } = {}) {
 }
 
 /* ---------------- Welcome ---------------- */
+/** Nothing open yet: the season itself is the menu. */
 function showWelcome() {
-  mount(nodes.view,
-    el("div.section-head",
-      el("div",
-        el("h2", {}, "Choose a session"),
-        el("p.lede", {}, "Pick a season, Grand Prix and session, then press Load. The app only shows the analyses that make sense for that kind of session.")),
-      el("div.rule")),
-    el("div.snapshot-grid",
-      infoCard("Pace", "Each driver's pace in three marks: the median, the best lap and the middle 50 % of their laps — not just the best time, but how repeatable it is."),
-      infoCard("Sectors and speed", "Sector matrix, theoretical ideal lap, timing table and speed distribution by measuring point."),
-      infoCard("Telemetry", "Lap comparison synchronised by distance, mini-sector dominance and speed maps."),
-    ));
-}
-
-function infoCard(title, text) {
-  return el("div.snap", { style: { cursor: "default" } },
-    el("div", el("h4", {}, title)),
-    el("div", { style: { fontSize: "var(--fs-sm)", color: "var(--text-2)" } }, text));
+  mount(nodes.view, calendarView(state.events, { year: state.eventsYear || state.year, open: openFromCalendar }));
 }
 
 /* ---------------- Help ---------------- */
@@ -539,9 +594,9 @@ function openHelp() {
     el("h4", {}, "How it works"),
     el("p", {}, "The app has two contexts. Session analyses one specific session; Season analyses the whole championship. The switch is at the top left."),
     el("h4", {}, "Start in three steps"),
-    el("p", {}, "1 · Pick a season, Grand Prix and session. 2 · Press Load. 3 · Work through the sections: each answers a different question, from the general to the specific."),
+    el("p", {}, "1 · Pick a season. 2 · Press any session in its calendar, or use the menus above. 3 · Work through the sections: each answers a different question, from the general to the specific."),
     el("h4", {}, "The first load takes a while"),
-    el("p", {}, "The first time a session is opened, the data is downloaded from F1's servers (about 10–30 s). After that it is cached and opens instantly."),
+    el("p", {}, "The first time a session is opened, the data is downloaded from F1's timing service or, when that refuses, from OpenF1 (about 10–60 s). The header says which one answered. After that it is cached and opens instantly."),
     el("h4", {}, "Contextual navigation"),
     el("p", {}, "The sections change with the kind of session: a practice session shows no race tools, and a race shows no pace projection from practice long runs."),
     el("h4", {}, "Method and export"),

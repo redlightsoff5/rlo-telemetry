@@ -138,6 +138,7 @@ export function trackMapSpec(opts) {
       // the field; with 22 on track, only those carry a label.
       const markers = [...(opts.markers ? opts.markers() : [])]
         .sort((a, b) => (a.emphasis ? 1 : 0) - (b.emphasis ? 1 : 0));
+      const labelled = [];
       for (const marker of markers) {
         if (!Number.isFinite(marker.x) || !Number.isFinite(marker.y)) continue;
         const mx = px(marker.x);
@@ -154,7 +155,12 @@ export function trackMapSpec(opts) {
           // Ink on the map is a text token, not the team colour: the marker
           // already carries the identity, and a dark livery as text would not
           // be readable over the trace.
-          g.text(marker.label, mx, my - r * 2.2, {
+          // Two cars side by side: the second label goes under its marker.
+          let ly = my - r * 2.2;
+          const taken = (y) => labelled.some((l) => Math.abs(l.x - mx) < g.s(64) && Math.abs(l.y - y) < g.s(12));
+          for (let step = 0; taken(ly) && step < 4; step++) ly = my + r * 2.2 + g.s(12 * step + 6);
+          labelled.push({ x: mx, y: ly });
+          g.text(marker.label, mx, ly, {
             size: TYPE.sub, weight: 800, mono: true, color: g.t.text, align: "center",
           });
         }

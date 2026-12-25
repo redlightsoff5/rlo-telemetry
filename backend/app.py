@@ -18,12 +18,15 @@ Run:  python backend/app.py   (or use the start scripts in the project root)
 
 from __future__ import annotations
 
+import gzip
 import datetime as _dt
 import hashlib
 import re
 import logging
 import os
 import sys
+import threading
+import time
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
@@ -41,6 +44,8 @@ from metrics import corner_braking, lap_frame, peak_sustained_deceleration
 from race_status import CLASSIFIED as RESULT_CLASSIFIED
 from race_status import RETIRED as RESULT_RETIRED
 from race_status import classify as classify_result
+import season_calendar
+from season_calendar import season_schedule
 from strategy_model import (
     STRATEGY_MODEL, fit_pace_model, pit_loss_model, strategy_dataset,
 )
@@ -185,10 +190,21 @@ def health():
 
 @app.route("/api/seasons")
 def seasons():
-    """List selectable seasons. FastF1 has rich data from 2018 onward."""
+    """List selectable seasons. FastF1 has rich data from 2018 onward.
+
+    The next season joins the list as soon as its calendar is out, but it is not
+    the one the app opens with: ``default`` is the newest season with a session
+    already run.
+    """
     current = _dt.date.today().year
     years = list(range(current, 2017, -1))
-    return jsonify({"seasons": years, "current": current})
+    if season_calendar.next_season_known(current):
+        years.insert(0, current + 1)
+        # Three sources are asked for a season this new, which takes a few
+        # seconds. Start now, while the visitor is still looking at this one.
+        season_calendar.warm(current + 1)
+    default = current if season_calendar.season_started(current) else current - 1
+    return jsonify({"seasons": years, "current": current, "default": default})
 
 
 @app.route("/api/schedule")
@@ -197,7 +213,9 @@ def schedule():
     if not year:
         return _api_error("The ?year parameter is missing")
     try:
-        sched = fastf1.get_event_schedule(year, include_testing=False)
+        source, sched = season_calendar.schedule_with_source(year)
+        if sched is None:
+            return _api_error(f"The {year} calendar has not been published yet.", 404)
     except Exception as exc:  # noqa: BLE001
         log.exception("schedule failed")
         return _api_error(f"The {year} calendar could not be loaded: {exc}", 502)
@@ -205,11 +223,14 @@ def schedule():
     events = []
     for _, ev in sched.iterrows():
         # Which sessions exist for this event (Session1..Session5).
-        sessions = []
+        sessions, times = [], []
         for i in range(1, 6):
             name = ev.get(f"Session{i}")
-            if isinstance(name, str) and name.strip():
+            if isinstance(name, str) and name.strip() and name != "None":
                 sessions.append(name)
+                start = ev.get(f"Session{i}DateUtc")
+                times.append({"name": name, "startUtc":
+                              f"{pd.Timestamp(start).isoformat()}Z" if pd.notna(start) else None})
         events.append(
             {
                 "round": int(ev["RoundNumber"]),
@@ -219,10 +240,11 @@ def schedule():
                 "format": ev.get("EventFormat"),
                 "date": _clean(ev.get("EventDate")),
                 "sessions": sessions,
+                "sessionTimes": times,
             }
         )
     events = [e for e in events if e["round"] > 0]
-    return jsonify({"year": year, "events": events})
+    return jsonify({"year": year, "events": events, "source": source})
 
 
 @app.route("/api/session")
@@ -1499,7 +1521,7 @@ def championship():
     sprint_rounds = set()
     names = {}
     try:
-        sched = fastf1.get_event_schedule(year, include_testing=False)
+        sched = season_schedule(year)
         total_rounds = int(sched["RoundNumber"].max())
         sprint_rounds = {
             int(r) for r, fmt in zip(sched["RoundNumber"], sched["EventFormat"])
@@ -1764,7 +1786,7 @@ def briefing():
         return jsonify(hit["data"])
 
     try:
-        event = fastf1.get_event(year, rnd)
+        event = season_schedule(year).get_event_by_round(rnd)
         ev_name, ev_loc = event["EventName"], event["Location"]
     except Exception as exc:  # noqa: BLE001
         return _api_error(f"The event could not be loaded: {exc}", 502)
@@ -1774,7 +1796,7 @@ def briefing():
     editions = []
     for y in range(year - 1, year - 6, -1):
         try:
-            sched = fastf1.get_event_schedule(y, include_testing=False)
+            sched = season_schedule(y)
             m = sched[(sched["EventName"] == ev_name) | (sched["Location"] == ev_loc)]
             if m.empty:
                 continue
@@ -2091,36 +2113,89 @@ def power_units():
 # --------------------------------------------------------------------------- #
 # Season aggregates (Ergast) — round-by-round, cached after first fetch
 # --------------------------------------------------------------------------- #
+_season_results = {}                  # year -> (when, races)
+_season_results_lock = threading.Lock()
+_SEASON_RESULTS_TTL = 600
+
+
 def _season_race_results(year):
     """[(round, raceName, country, raceDf, sprintPointsDict), ...] for completed rounds.
 
     sprintPointsDict maps driverCode -> sprint points for that round, so season
     totals match the official championship (which includes sprint points).
+
+    Every season view reads this, so it is asked for once and kept for ten
+    minutes.
+    """
+    with _season_results_lock:
+        hit = _season_results.get(year)
+        if hit and time.time() - hit[0] < _SEASON_RESULTS_TTL:
+            return hit[1]
+        sprints = _season_table(year, "get_sprint_results", sprint=True)
+        races = []
+        for rnd, (desc, df) in sorted(_season_table(year, "get_race_results").items()):
+            points = {}
+            if rnd in sprints:
+                for _, s in sprints[rnd][1].iterrows():
+                    points[s["driverCode"]] = points.get(s["driverCode"], 0) + float(s["points"])
+            races.append((rnd, desc.get("raceName") or f"Round {rnd}", desc.get("country"), df, points))
+        _season_results[year] = (time.time(), races)
+        return races
+
+
+def _season_table(year, method, sprint=False):
+    """{round: (description, results)} for a season, in a few requests.
+
+    A round the calendar says was run and the results do not have is never
+    dropped quietly: FastF1 answers a refused request with whatever it saved
+    before, which for a recent round is the empty answer from before the race.
+    Such a season is asked for again past that cache, and if it is still short
+    the caller gets an error naming the rounds.
     """
     from fastf1.ergast import Ergast
 
-    ergast = Ergast()
+    def read():
+        return _by_round(lambda: getattr(Ergast(), method)(season=year, limit=100))
+
+    rounds = read()
+    missing = _rounds_missing(year, rounds, sprint)
+    if missing:
+        log.warning("%s %s came back without rounds %s; asking again", method, year, missing)
+        with fastf1.Cache.disabled():
+            rounds = read()
+        missing = _rounds_missing(year, rounds, sprint)
+    if missing:
+        raise RuntimeError(
+            f"no results yet for round {', '.join(map(str, missing))}. Try again in a few minutes")
+    return rounds
+
+
+def _rounds_missing(year, have, sprint=False):
+    """Rounds run more than three days ago that the results do not include."""
     try:
-        sched = fastf1.get_event_schedule(year, include_testing=False)
-        max_round = int(sched["RoundNumber"].max())
-    except Exception:  # noqa: BLE001
-        max_round = 24
-    out = []
-    for r in range(1, max_round + 1):
-        resp = _ergast_call(lambda r=r: ergast.get_race_results(season=year, round=r))
-        if not resp.content:
-            continue
-        df = resp.content[0]
-        desc = resp.description
-        name = desc["raceName"].iloc[0] if "raceName" in desc else f"Round {r}"
-        country = desc["country"].iloc[0] if "country" in desc else None
-        sprint_pts = {}
-        sresp = _ergast_call(lambda r=r: ergast.get_sprint_results(season=year, round=r))
-        if sresp.content:
-            for _, s in sresp.content[0].iterrows():
-                sprint_pts[s["driverCode"]] = sprint_pts.get(s["driverCode"], 0) + float(s["points"])
-        out.append((r, name, country, df, sprint_pts))
-    return out
+        sched = season_schedule(year)
+        run = pd.to_datetime(sched["EventDate"]) < pd.Timestamp.now() - pd.Timedelta(days=3)
+        if sprint:
+            run &= sched["EventFormat"].astype(str).str.contains("sprint")
+        return sorted(int(r) for r in sched["RoundNumber"][run] if int(r) > 0 and int(r) not in have)
+    except Exception:  # noqa: BLE001 - without a calendar there is nothing to check against
+        return []
+
+
+def _by_round(first_page):
+    """{round: (description, results)} over every page. A page can end mid-race."""
+    rounds, read = {}, 0
+    page = _ergast_call(first_page)
+    while True:
+        for (_, desc), df in zip(page.description.iterrows(), page.content):
+            rnd = int(desc["round"])
+            rounds[rnd] = (desc, pd.concat([rounds[rnd][1], df], ignore_index=True) if rnd in rounds else df)
+        got = sum(len(df) for df in page.content)
+        read += got
+        # `is_complete` only means "everything came in one page", never "last page".
+        if not got or read >= page.total_results:
+            return rounds
+        page = _ergast_call(page.get_next_result_page)
 
 
 def _ergast_call(fetch, attempts=4):
@@ -2306,23 +2381,13 @@ def development():
     if hit and _time.time() - hit["ts"] < 600:
         return jsonify(hit["data"])
 
-    from fastf1.ergast import Ergast
-    ergast = Ergast()
     try:
-        sched = fastf1.get_event_schedule(year, include_testing=False)
-        max_round = int(sched["RoundNumber"].max())
-    except Exception:  # noqa: BLE001
-        max_round = 24
-    rounds, labels = [], []
+        qualifying = _season_table(year, "get_qualifying_results")
+    except Exception as exc:  # noqa: BLE001
+        return _api_error(f"The season could not be loaded: {exc}", 502)
+    labels = []
     team_series = {}
-    for r in range(1, max_round + 1):
-        try:
-            resp = ergast.get_qualifying_results(season=year, round=r)
-        except Exception:  # noqa: BLE001
-            continue
-        if not resp.content:
-            continue
-        df = resp.content[0]
+    for r, (_desc, df) in sorted(qualifying.items()):
         # Best quali time per driver = min of Q1/Q2/Q3, then best per team.
         best = {}
         for _, row in df.iterrows():
@@ -2370,24 +2435,10 @@ def _season_sprint_positions(year):
     hit = _sprint_pos_cache.get(year)
     if hit and _time.time() - hit["ts"] < 900:
         return hit["data"]
-    from fastf1.ergast import Ergast
-
-    ergast = Ergast()
-    try:
-        sched = fastf1.get_event_schedule(year, include_testing=False)
-        max_round = int(sched["RoundNumber"].max())
-    except Exception:  # noqa: BLE001
-        max_round = 24
     out = {}
-    for r in range(1, max_round + 1):
-        try:
-            resp = ergast.get_sprint_results(season=year, round=r)
-        except Exception:  # noqa: BLE001
-            continue
-        if not resp.content:
-            continue
+    for r, (_desc, df) in sorted(_season_table(year, "get_sprint_results", sprint=True).items()):
         m = {}
-        for _, row in resp.content[0].iterrows():
+        for _, row in df.iterrows():
             outcome = classify_result(row.get("status"), row.get("positionText"))
             m[row["driverCode"]] = {
                 "pos": None if pd.isna(row.get("position")) else int(row.get("position")),
@@ -2839,7 +2890,7 @@ def _live_pending_payload(year, rnd, code):
     """
     start = None
     try:
-        event = fastf1.get_event(year, rnd)
+        event = season_schedule(year).get_event_by_round(rnd)
         for name in (_SESSION_NAME_BY_CODE.get(code, code), "Sprint Shootout" if code == "SQ" else None):
             if not name:
                 continue
@@ -3093,6 +3144,30 @@ def dominance():
         "mode": mode,
         "corners": corners,
     })
+
+
+_COMPRESSIBLE = ("application/json", "text/", "application/javascript", "image/svg+xml")
+
+
+@app.after_request
+def _compress(response):
+    """Gzip text responses: a session's laps shrink to about a tenth."""
+    if (response.status_code != 200 or "Content-Encoding" in response.headers
+            or "Content-Range" in response.headers
+            or not (response.mimetype or "").startswith(_COMPRESSIBLE)
+            or not request.accept_encodings["gzip"]):
+        return response
+    response.direct_passthrough = False
+    body = response.get_data()
+    if len(body) < 1024:
+        return response
+    response.set_data(gzip.compress(body, compresslevel=5, mtime=0))
+    response.headers["Content-Encoding"] = "gzip"
+    response.vary.add("Accept-Encoding")
+    etag, _weak = response.get_etag()
+    if etag:
+        response.set_etag(etag, weak=True)      # same content, other bytes
+    return response
 
 
 if __name__ == "__main__":

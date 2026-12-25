@@ -596,6 +596,10 @@ export class Chart {
     /* Drag-to-pan state. A press that never moves is a click and still reaches
        the hit test, so pressing to read a value keeps working. */
     this._drag = null;
+    /* Drag-to-select, for a chart that is showing everything and so has nothing
+       to pan. Fingers on the glass, for a pinch. */
+    this._brush = null;
+    this._touches = new Map();
 
     // Views build their cards detached and attach them afterwards. A
     // ResizeObserver started on a detached element never reports the size it
@@ -673,6 +677,15 @@ export class Chart {
     ctx.clearRect(0, 0, width, height);
     const g = new Graphics(ctx, width, height, { active: this.active });
     this.spec.draw(g);
+    if (this._brush?.moved) {
+      const p = g.plot;
+      const clamp = (px) => Math.max(p.x0, Math.min(p.x1, px));
+      const a = clamp(Math.min(this._brush.x0, this._brush.x1));
+      const b = clamp(Math.max(this._brush.x0, this._brush.x1));
+      g.rect(a, p.y0, b - a, p.h, { fill: g.t.accent, alpha: 0.14 });
+      g.line(a, p.y0, a, p.y1, { color: g.t.accent });
+      g.line(b, p.y0, b, p.y1, { color: g.t.accent });
+    }
     // Every drawing is signed here, once, after the spec has had the canvas.
     // A chart cannot forget it and a chart cannot move it.
     g.watermark();
@@ -712,6 +725,22 @@ export class Chart {
   }
 
   _onDown(event) {
+    if (event.pointerType === "touch" && this.spec.onZoom) {
+      /* One finger reads values, two fingers zoom and move. A single finger
+         that sometimes pans and sometimes reads is a chart you cannot trust. */
+      this._touches.set(event.pointerId, event.clientX);
+      if (this._touches.size === 2) this._pinch = this._pinchState();
+      if (this._touches.size === 1) this._onPointer(event);
+      return;
+    }
+    if (this.spec.onBrush && this.spec.canPan?.() === false && event.button === 0
+        && this._plotFraction(event.clientX) !== null) {
+      const x = event.clientX - this.canvas.getBoundingClientRect().left;
+      this._brush = { x0: x, x1: x, moved: false, id: event.pointerId };
+      try { this.canvas.setPointerCapture(event.pointerId); } catch { /* not capturable */ }
+      this._onPointer(event);
+      return;
+    }
     if (this.spec.onPan && event.isPrimary && this._plotFraction(event.clientX) !== null) {
       this._drag = { x: event.clientX, moved: false, id: event.pointerId };
       try { this.canvas.setPointerCapture(event.pointerId); } catch { /* not capturable */ }
@@ -719,7 +748,42 @@ export class Chart {
     this._onPointer(event);
   }
 
+  _pinchState() {
+    const [a, b] = [...this._touches.values()];
+    return { spread: Math.max(24, Math.abs(a - b)), middle: (a + b) / 2 };
+  }
+
+  _onPinch(event) {
+    this._touches.set(event.pointerId, event.clientX);
+    const before = this._pinch;
+    const now = this._pinchState();
+    this._pinch = now;
+    const focal = this._plotFraction(now.middle) ?? 0.5;
+    const factor = before.spread / now.spread;
+    hideTip();
+    if (Math.abs(factor - 1) > 0.001) this.spec.onZoom({ factor, focal });
+    const shift = (now.middle - before.middle) / (this.plot?.w || 1);
+    if (Math.abs(shift) > 0.0005) this.spec.onPan?.({ fraction: -shift });
+  }
+
   _onUp(event) {
+    this._touches.delete(event.pointerId);
+    if (this._touches.size < 2) this._pinch = null;
+    if (event.type === "pointercancel") hideTip();   // the page took the gesture to scroll
+    if (this._brush) {
+      const { x0, x1, moved, id } = this._brush;
+      this._brush = null;
+      try { this.canvas.releasePointerCapture(id); } catch { /* already gone */ }
+      const p = this.plot;
+      if (moved && p?.w > 0) {
+        const at = (px) => Math.max(0, Math.min(1, (px - p.x0) / p.w));
+        // A twitch is not a selection.
+        if (Math.abs(x1 - x0) >= 10 && event.type !== "pointercancel") {
+          this.spec.onBrush({ from: at(Math.min(x0, x1)), to: at(Math.max(x0, x1)) });
+        }
+        this.draw();
+      }
+    }
     if (this._drag) {
       try { this.canvas.releasePointerCapture(this._drag.id); } catch { /* already gone */ }
       if (this._drag.moved) this.canvas.style.cursor = "";
@@ -728,6 +792,17 @@ export class Chart {
   }
 
   _onPointer(event) {
+    if (this._pinch && this._touches.has(event.pointerId)) { this._onPinch(event); return; }
+    if (this._brush) {
+      const at = event.clientX - this.canvas.getBoundingClientRect().left;
+      if (this._brush.moved || Math.abs(at - this._brush.x0) >= 4) {
+        this._brush.x1 = at;
+        this._brush.moved = true;
+        hideTip();
+        this.schedule();
+        return;
+      }
+    }
     if (this._drag) {
       const dx = event.clientX - this._drag.x;
       if (!this._drag.moved && Math.abs(dx) < 3) return;   // still a click
@@ -755,14 +830,20 @@ export class Chart {
       this.spec.onActive?.(found);
       if (this._drawCount === drawn) this.draw();
     }
-    if (found && this.spec.tooltip) {
-      showTip(this.spec.tooltip(found), event.clientX, event.clientY);
+    const touch = event.pointerType === "touch";
+    // A chart with its own readout says so: a tooltip under a thumb hides the
+    // very curve it describes.
+    if (found && this.spec.tooltip && !(touch && this.spec.readsOnTouch)) {
+      showTip(this.spec.tooltip(found), event.clientX, event.clientY, { above: touch });
     } else {
       hideTip();
     }
   }
 
-  _onLeave() {
+  _onLeave(event) {
+    // Lifting a finger is not leaving: what was tapped stays readable until the
+    // next tap, or until the page scrolls.
+    if (event?.pointerType === "touch") return;
     if (this.active) { this.active = null; this.spec.onActive?.(null); this.draw(); }
     hideTip();
   }
@@ -855,7 +936,7 @@ function ensureTip() {
   return tipNode;
 }
 
-export function showTip(content, clientX, clientY) {
+export function showTip(content, clientX, clientY, { above = false } = {}) {
   const node = ensureTip();
   if (content instanceof Node) { node.replaceChildren(content); }
   else node.innerHTML = content;
@@ -863,7 +944,7 @@ export function showTip(content, clientX, clientY) {
   const rect = node.getBoundingClientRect();
   const pad = 14;
   let x = clientX + pad;
-  let y = clientY + pad;
+  let y = above ? clientY - rect.height - 28 : clientY + pad;
   if (x + rect.width > window.innerWidth - 8) x = clientX - rect.width - pad;
   if (y + rect.height > window.innerHeight - 8) y = clientY - rect.height - pad;
   node.style.left = `${Math.max(8, x)}px`;

@@ -377,6 +377,115 @@ def _consistent_runs(g: pd.DataFrame, tol: float, min_laps: int,
     return [g.iloc[best[0]:best[1]]] if best else []
 
 
+# Finding the race run inside a practice stint.
+RUN_BAND = 0.0175          # a lap of the run is within this of the run's median
+RUN_BREAK = 1.10           # slower than this times the median is a cool-down, and ends it
+RUN_MIN_SHARE = 0.70       # of the laps between its first and last, this many belong
+RUN_MAX_GAP = 2            # laps in a row that may be left out inside it
+
+
+def practice_run(stint: pd.DataFrame, min_laps: int = MIN_LONG_RUN_LAPS) -> set:
+    """Index labels of the laps that make up the race run of a practice stint.
+
+    A race run is a stretch of laps at one steady pace. It is found by pace, not
+    by flags: a lap deleted for track limits, or run while a yellow was out at
+    the other end of the circuit, is still a lap of the run if its time says so.
+    Dropping those is what used to split a twelve-lap run into pieces too short
+    to count. A lap lost to traffic is left out without ending the run; a
+    cool-down lap, a neutralised lap or a lap with no time does end it, which is
+    what keeps push-cool-push qualifying work from passing as race pace.
+    """
+    stint = stint.sort_values("LapNumber")
+    secs = stint["secs"].to_numpy(dtype=float)
+    usable = (np.isfinite(secs) & ~stint["isPit"].to_numpy(dtype=bool)
+              & ~stint["isNeutral"].to_numpy(dtype=bool))
+    laps = stint["LapNumber"].to_numpy(dtype=float)
+    best, best_key = [], None
+    for i in range(len(secs)):
+        if not usable[i]:
+            continue
+        for j in range(i + 1, len(secs)):
+            if not usable[j] or laps[j] != laps[j - 1] + 1:
+                break
+            window = secs[i:j + 1]
+            if len(window) < min_laps:
+                continue
+            median = float(np.median(window))
+            if window.max() > median * RUN_BREAK:
+                continue
+            kept = np.abs(window / median - 1) <= RUN_BAND
+            if not (kept[0] and kept[-1]) or kept.sum() < min_laps or kept.mean() < RUN_MIN_SHARE:
+                continue
+            gaps = np.diff(np.flatnonzero(kept)) - 1
+            if gaps.size and gaps.max() > RUN_MAX_GAP:
+                continue
+            key = (int(kept.sum()), -float(window[kept].std()))
+            if best_key is None or key > best_key:
+                best_key = key
+                best = [i + int(k) for k in np.flatnonzero(kept)]
+    return set(stint.index[best])
+
+
+def stint_catalogue(df: pd.DataFrame, *, min_laps: int = MIN_LONG_RUN_LAPS, session=None) -> list[dict]:
+    """Every practice stint with three or more timed laps, lap by lap.
+
+    Each lap says whether it belongs to the race run (``auto``) and, if not,
+    why, so the choice can be seen and changed instead of taken on trust.
+    """
+    out = []
+    if df is None or df.empty:
+        return out
+    for (abbr, stint_no), grp in df.groupby(["Driver", "Stint"], dropna=True):
+        grp = grp.sort_values("LapNumber")
+        running = grp[grp["secs"].notna() & ~grp["isPit"]]
+        if len(running) < 3:
+            continue
+        run = practice_run(grp, min_laps)
+        base = grp.loc[sorted(run, key=lambda k: grp.at[k, "LapNumber"])] if run else running
+        median = float(base["secs"].median())
+        first, last = base["LapNumber"].min(), base["LapNumber"].max()
+        laps = []
+        for idx, r in grp.iterrows():
+            seconds = r["secs"]
+            auto = idx in run
+            reason = None
+            if not auto:
+                if pd.isna(seconds):
+                    reason = "no time"
+                elif r["isPit"]:
+                    reason = "in or out lap"
+                elif r["isNeutral"]:
+                    reason = "safety car or red flag"
+                elif not run:
+                    reason = "no steady run in this stint"
+                elif seconds > median * RUN_BREAK:
+                    reason = "cool-down lap"
+                elif seconds > median * (1 + RUN_BAND):
+                    reason = "slow: traffic or a mistake"
+                elif seconds < median * (1 - RUN_BAND):
+                    reason = "push lap"
+                elif not first <= r["LapNumber"] <= last:
+                    reason = "outside the run"
+                else:
+                    reason = "off the pace of the run"
+            laps.append({
+                "lap": int(r["LapNumber"]), "seconds": num(seconds, 3),
+                "age": num(r["tyreAge"], 0), "stintLap": int(r["stintLap"]),
+                "auto": auto, "reason": reason,
+                "deleted": bool(r["isDeleted"]), "yellow": bool(r["hasYellow"]),
+            })
+        compound = grp.iloc[0].get("Compound")
+        compound = compound if isinstance(compound, str) else None
+        out.append({
+            "driver": abbr, "team": grp.iloc[0].get("Team"),
+            "stint": int(stint_no), "compound": compound,
+            "compoundShort": COMPOUND_SHORT.get((compound or "").upper()),
+            "compoundColor": compound_color(compound, session) if compound else None,
+            "laps": laps,
+        })
+    return out
+
+
 def detect_stints(df: pd.DataFrame, kind: str, *, min_laps: int = MIN_LONG_RUN_LAPS,
                   session=None, tolerance: float = LONG_RUN_TOLERANCE) -> list[dict]:
     """Real running stints, with pace and degradation per stint.
@@ -385,6 +494,8 @@ def detect_stints(df: pd.DataFrame, kind: str, *, min_laps: int = MIN_LONG_RUN_L
     to a long run — no pit in/out, not deleted, no SC/VSC/red flag, no yellow —
     and then cut into consecutive consistent blocks (see ``_consistent_runs``).
     A stint only qualifies when such a block reaches ``min_laps``.
+
+    Outside a race the run is found by its pace instead (see ``practice_run``).
     """
     if df is None or df.empty:
         return []
@@ -395,10 +506,13 @@ def detect_stints(df: pd.DataFrame, kind: str, *, min_laps: int = MIN_LONG_RUN_L
             grp["secs"].notna() & ~grp["isPit"] & ~grp["isDeleted"]
             & ~grp["isNeutral"] & ~grp["hasYellow"]
         ]
-        if len(usable) < min_laps:
-            continue
-        for run in _consistent_runs(usable, tolerance, min_laps,
-                                    contiguous=kind != "race"):
+        if kind == "race":
+            runs = _consistent_runs(usable, tolerance, min_laps, contiguous=False) \
+                if len(usable) >= min_laps else []
+        else:
+            chosen = practice_run(grp, min_laps)
+            runs = [grp[grp.index.isin(chosen)]] if chosen else []
+        for run in runs:
             secs = run["secs"].to_numpy(dtype=float)
             ages = run["tyreAge"].to_numpy(dtype=float)
             slope, intercept, n_fit = linear_slope(ages, secs)
@@ -1694,7 +1808,7 @@ def format_gap(delta: float | None) -> str | None:
 __all__ = [
     "PACE_THRESHOLD", "MIN_LAPS_DISTRIBUTION", "MIN_LONG_RUN_LAPS", "MIN_DEG_SAMPLES",
     "FUEL_EFFECT_S_PER_LAP", "FULL_THROTTLE_PCT",
-    "LONG_RUN_TOLERANCE",
+    "LONG_RUN_TOLERANCE", "RUN_BAND", "RUN_BREAK", "RUN_MIN_SHARE",
     "lap_frame", "clean_laps", "dist_stats", "kde", "linear_slope", "lap_payload",
     "ideal_lap", "detect_stints", "fuel_coefficient", "fuel_correct_stint",
     "full_throttle_share", "resample_by_distance", "adaptive_mini_sector_count", "mini_sector_dominance",

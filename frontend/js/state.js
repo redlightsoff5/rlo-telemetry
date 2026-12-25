@@ -19,6 +19,7 @@ export const state = {
   base: "",               // query string shared by every session request
   event: null,
   events: [],
+  seasonStatus: null,     // "upcoming" | "running" | "done", from the calendar
   seasons: [],
   meta: null,             // event/session metadata from the overview payload
   kind: null,             // "practice" | "quali" | "race"
@@ -74,9 +75,10 @@ export const SECTION_LABELS = {
   strategy: "Strategy",
 };
 
-export const SEASON_SECTIONS = ["standings", "championship", "simulator", "development", "h2h", "ranking", "season"];
+export const SEASON_SECTIONS = ["standings", "calendar", "championship", "simulator", "development", "h2h", "ranking", "season"];
 export const SEASON_LABELS = {
   standings: "Standings",
+  calendar: "Calendar",
   championship: "Championship",
   simulator: "Simulator",
   development: "Development",
@@ -97,7 +99,10 @@ export function sectionsFor(kind) {
 }
 
 export function currentSections() {
-  if (state.context === "season") return SEASON_SECTIONS;
+  // A season nobody has raced in yet has a calendar and nothing else.
+  if (state.context === "season") {
+    return state.seasonStatus === "upcoming" ? ["calendar"] : SEASON_SECTIONS;
+  }
   if (!state.loaded) return [];
   const sections = sectionsFor(state.kind);
   if (!state.year || state.year < ENERGY_FIRST_YEAR) {

@@ -11,7 +11,7 @@
    The REGULATION is not an estimate. Article C5.2.8 makes the deployment
    ceiling a closed-form function of car speed and the speed is measured, so
    "the ceiling here was 200 kW" is exact. It is drawn behind the estimate, in
-   its own colour, and labelled OFICIAL.
+   its own colour, and labelled OFFICIAL.
 
    The STATE OF CHARGE never appears as a bare line. It carries a band, and when
    the constraints do not pin its absolute level the chart shows the relative
@@ -35,6 +35,8 @@ import { waterfallSpec } from "../charts/waterfall.js";
 import { trackMapSpec } from "../charts/trackmap.js";
 import { stackedSpec } from "../charts/stacked.js";
 import { rankingSpec } from "../charts/ranking.js";
+import { driverSummary, energyLead } from "../energyStory.js";
+import { energyRulesCard } from "./energyRules.js";
 import { linesSpec } from "../charts/lines.js";
 import { DASH, num, pct, isNum, readable } from "../format.js";
 
@@ -63,16 +65,46 @@ export async function renderEnergy(root, { trackChart }) {
     el("div.section-head",
       el("div",
         el("h2", {}, "Energy"),
-        el("p.lede", {}, "How each car manages the 4 MJ Energy Store window: how much energy "
-          + "it deploys, where it recovers, where the regulations cut it off and where it "
-          + "runs out. All ESTIMATED, with its uncertainty band.")),
+        el("p.lede", {}, "Where each car uses its battery, where it recharges and where it runs "
+          + "short. Teams publish none of this: it is ESTIMATED from speed, throttle and brake.")),
       el("div.rule")));
 
   const regSlot = el("div");
   const detailSlot = el("div");
   const raceSlot = el("div");
   const rankSlot = el("div");
-  root.append(regSlot, detailSlot, raceSlot, rankSlot);
+  const tabsSlot = el("div.energy-tabs");
+  const selectorSlot = el("div");
+  const rulesSlot = el("div", regSlot, energyRulesCard());
+
+  /* One question per tab. The slots stay in the page and are only hidden, so a
+     result that lands while another tab is open is there when it is opened. */
+  const showTab = (tab) => {
+    energyTab = tab;
+    detailSlot.hidden = !DETAIL_TABS.has(tab);
+    raceSlot.hidden = tab !== "race";
+    rankSlot.hidden = tab !== "field";
+    rulesSlot.hidden = tab !== "rules";
+    selectorSlot.hidden = !DETAIL_TABS.has(tab);
+    detailSlot.dispatchEvent(new CustomEvent("energytab"));
+  };
+  if (energyTab === "race" && state.kind !== "race") energyTab = "summary";
+  mount(tabsSlot, segmented({
+    options: [
+      { value: "summary", label: "Summary" },
+      { value: "track", label: "On track" },
+      { value: "balance", label: "Balance" },
+      ...(state.kind === "race" ? [{ value: "race", label: "Lap by lap" }] : []),
+      { value: "field", label: "All drivers" },
+      { value: "model", label: "Model" },
+      { value: "rules", label: "Rules" },
+    ],
+    value: energyTab,
+    onChange: showTab,
+  }));
+  root.append(tabsSlot, selectorSlot, detailSlot, raceSlot, rankSlot, rulesSlot);
+  detailSlot.selectorSlot = selectorSlot;
+  showTab(energyTab);
 
   /* The roster says WHO can be analysed. It was described here as a cheap
      input check and is not one: it needs the session's TELEMETRY layer, which
@@ -143,7 +175,7 @@ export async function renderEnergy(root, { trackChart }) {
 function mountRankingLauncher(slot, trackChart) {
   const token = ++rankingToken;
   const host = el("div");
-  const button = el("button.btn.btn-primary", { type: "button" }, "Calcular ranking");
+  const button = el("button.btn.btn-primary", { type: "button" }, "Rank the field");
   const status = el("span.micro", {}, "Solves the model for the whole grid; it takes considerably longer than one lap.");
   const card = plainCard("Energy ranking", el("div.ranking-launch", button, status));
   mount(host, card);
@@ -169,7 +201,7 @@ function mountRankingLauncher(slot, trackChart) {
 }
 
 /* ========================================================================== */
-/* The regulation card — what is OFICIAL before anything is estimated          */
+/* The regulation card — what is OFFICIAL before anything is estimated          */
 /* ========================================================================== */
 function regulationCard(card) {
   if (!card) return null;
@@ -209,6 +241,11 @@ function regulationCard(card) {
    named here is the lap the model runs on, or the request fails. */
 const energySel = { picks: [], rule: "fastest", manual: new Map() };
 
+/* The open tab outlives a change of driver, lap or session. */
+let energyTab = "summary";
+let pickerOpen = false;
+const DETAIL_TABS = new Set(["summary", "track", "balance", "model"]);
+
 /* Bumped whenever an Energy page is built, so a slow ranking cannot land on a
    later session's page. */
 let rankingToken = 0;
@@ -246,18 +283,27 @@ async function loadDetail(slot, regSlot, trackChart, roster) {
   const wrap = el("div");
   mount(slot, wrap);
 
-  const render = () => {
-    mount(wrap,
-      energySelectorCard(roster, data, () => loadDetail(slot, regSlot, trackChart, roster)),
-      socSemanticsCard(data, available),
-      summaryCards(data, available),
-      traceCard(data, available, ui, render, trackChart),
-      waterfallCard(data, available, trackChart),
-      breakdownCard(data, available, trackChart),
-      mapCard(data, available, ui, render, trackChart),
-      sectorCard(data, available),
-      modelCard(data));
+  mount(slot.selectorSlot || el("div"),
+    energySelectorCard(roster, data, () => loadDetail(slot, regSlot, trackChart, roster)));
+
+  const cards = {
+    summary: () => [summaryCards(data, available)],
+    track: () => [traceCard(data, available, ui, render, trackChart),
+      mapCard(data, available, ui, render, trackChart)],
+    balance: () => [waterfallCard(data, available, trackChart),
+      breakdownCard(data, available, trackChart), sectorCard(data, available)],
+    model: () => [socSemanticsCard(data, available), modelCard(data)],
   };
+  // Only the open tab is drawn: a chart built while hidden has no width.
+  let drawn = null;
+  const render = () => {
+    if (!cards[energyTab]) return;
+    drawn = energyTab;
+    mount(wrap, ...cards[energyTab]());
+  };
+  if (slot.onTab) slot.removeEventListener("energytab", slot.onTab);
+  slot.onTab = () => { if (energyTab !== drawn) render(); };
+  slot.addEventListener("energytab", slot.onTab);
   render();
 }
 
@@ -276,7 +322,7 @@ function energySelectorCard(roster, data, rerender) {
       // A driver the model cannot analyse says why, rather than vanishing.
       title: entry.available
         ? `${entry.driver}${entry.team ? ` · ${entry.team}` : ""}`
-        : `${entry.driver} · no disponible — ${entry.reason}`,
+        : `${entry.driver} · not available — ${entry.reason}`,
       onclick: () => {
         if (!entry.available) return;
         const next = new Set(energySel.picks);
@@ -349,9 +395,7 @@ function energySelectorCard(roster, data, rerender) {
     context: () => exportContext(),
     methodology: roster?.methodology,
   });
-  card.setControls([ruleControl, ...manualControls]);
   card.setBody(
-    el("div.energy-drivers", drivers.map(chip)),
     // The exact identity the model actually ran on, so the page can never show
     // one lap's number above another lap's analysis.
     el("div.energy-laprefs", analysed.map((d) => el("div.energy-lapref",
@@ -360,17 +404,23 @@ function energySelectorCard(roster, data, rerender) {
       el("span.mono", {}, `L${d.lap}`),
       el("span.micro", {}, d.lapTime || DASH),
       el("span.tag", {}, LAP_RULE_LABEL[d.selectionRule] || d.selectionRule || "")))),
+    // Folded once chosen: the answer matters more than the picker, above all
+    // on a phone. It stays open while the reader is using it.
+    el("details.energy-change", {
+      open: pickerOpen, ontoggle: (event) => { pickerOpen = event.currentTarget.open; },
+    },
+    el("summary", {}, "Change drivers or lap"),
+    el("div.energy-drivers", {}, drivers.map(chip)),
+    el("div.energy-rule", {}, ruleControl, ...manualControls)),
     unavailable.length
       ? el("p.micro.energy-unavailable", {},
         `${unavailable.length} driver(s) without enough data: `
         + unavailable.map((d) => `${d.driver} (${d.reason})`).join(" · "))
       : null);
   card.setMeta([
-    `${roster?.availableCount ?? analysed.length} de ${drivers.length || analysed.length} disponibles`,
+    `${roster?.availableCount ?? analysed.length} of ${drivers.length || analysed.length} available`,
     `minimum ${roster?.minSamples ?? "?"} samples`,
   ]);
-  card.setNote("The availability check only looks at the model's inputs; the energy model "
-    + "is run for the selected lap alone.");
   return card.node;
 }
 
@@ -405,7 +455,7 @@ function socSemanticsCard(data, drivers) {
          + `${soc.estimatedMinMj.toFixed(2)} · ${soc.estimatedEndMj.toFixed(2)} MJ`
        : DASH,
      "The maximum touches the top of the window by construction: that IS the upper anchor."],
-    ["Intervalo E0 factible",
+    ["Feasible starting level",
      (soc.feasibleE0LowMj != null && soc.feasibleE0HighMj != null)
        ? `${soc.feasibleE0LowMj.toFixed(2)} – ${soc.feasibleE0HighMj.toFixed(2)} MJ`
        : DASH,
@@ -427,7 +477,7 @@ function socSemanticsCard(data, drivers) {
     el("div.provenance",
       el("span.tag.observed", {}, "OBSERVED DATA · FastF1"),
       el("span.micro", {}, "speed · throttle · brake · gear · RPM"),
-      el("span.tag.modelled", {}, "MODELO RLO"),
+      el("span.tag.modelled", {}, "RLO MODEL"),
       el("span.micro", {}, "MGU-K deployment · recovery · ΔSoC · feasible band")));
   card.setNote("The main chart shows an ESTIMATED SoC in MJ. The trajectory is anchored to the "
     + "highest starting level compatible with the 4 MJ regulatory window: it is an upper bound "
@@ -437,36 +487,29 @@ function socSemanticsCard(data, drivers) {
 }
 
 function summaryCards(data, drivers) {
-  const cards = drivers.map((d) => {
-    const soc = d.soc;
-    const row = (label, value, cls) => el("div.esum-row",
-      el("span", {}, label), el("strong", { class: cls || "" }, value));
-    const mj = (v) => (isNum(v) ? `${v.toFixed(2)} MJ` : DASH);
-    const percentage = (v) => (isNum(v) ? `${Math.round(v)} %` : DASH);
-    const band = isNum(soc.bandPct) ? ` ± ${Math.round(soc.bandPct)} %` : "";
+  const approx = (v, band) => (isNum(v)
+    ? el("strong", {}, `${v.toFixed(1)} MJ`, isNum(band) ? el("small", {}, ` ± ${band.toFixed(1)}`) : null)
+    : el("strong", {}, DASH));
+  const share = (v) => el("strong", {}, isNum(v) ? `${Math.round(v)} %` : DASH);
+  const row = (label, value, hint) => el("div.esum-row", { title: hint }, el("span", {}, label), value);
 
+  const cards = drivers.map((d) => {
+    const s = driverSummary(d);
     return el("div.esum",
       el("header.esum-head",
         el("span.esum-driver", { style: { color: readable(d.color) } }, d.driver),
-        el("span.esum-lap", {}, `L${d.lap} · ${d.lapTime || DASH}`)),
+        el("span.esum-lap", {}, `Lap ${d.lap} · ${d.lapTime || DASH}`)),
       el("div.esum-body",
-        row(soc.absolute ? "SoC at start" : "SoC at start (rel.)", percentage(soc.startPct) + band),
-        row("Minimum SoC", percentage(soc.minPct)),
-        row("Final SoC", percentage(soc.endPct)),
+        row("Energy used", approx(s.deployed, s.deployedBand), "Electrical energy sent to the wheels"),
+        row("Energy recovered", approx(s.recovered, s.recoveredBand), "Electrical energy put back in the battery"),
+        s.topSource ? row(`Recovered by ${s.topSource.label}`, share(s.topSource.share)) : null,
         el("div.esum-sep"),
-        row("Desplegada", mj(d.deployment.totalMj)),
-        row("Recuperada", mj(d.recovery.totalMj)),
-        el("div.esum-sep"),
-        ...SOURCE_ORDER.slice(0, 4).map(([key, label]) =>
-          row(label, mj(d.recovery.bySource?.[key]))),
-        el("div.esum-sep"),
-        row("Clipping", pct(d.clipping.lapTimePct)),
-        row("Superclipping", pct(d.superclipping.lapTimePct)),
-        row("Regulatory taper", pct(d.taper.lapTimePct))),
+        row("Lap with electric push", share(s.pushTime), "Share of the lap time with the motor driving the car"),
+        row("Lap running short (clipping)", share(s.short), "Pushing less than this car does elsewhere at the same speed"),
+        row("Lap cut by the rules (taper)", share(s.limited), "Above the speed where the rules lower the limit")),
       el("footer.esum-foot",
         el("span.badge.badge-est", {}, "ESTIMATED"),
-        el("span.micro", {}, `confianza ${CONFIDENCE_LABEL[d.confidence.level] || "?"}`),
-        soc.absolute ? null : el("span.micro", { title: soc.reason }, "· nivel relativo")));
+        el("span.micro", {}, `confidence: ${CONFIDENCE_LABEL[d.confidence.level] || "?"}`)));
   });
 
   return chartCard({
@@ -488,7 +531,8 @@ function summaryCards(data, drivers) {
       confianza: d.confidence.level,
     })),
   })
-    .setBody(el("div.esum-grid", cards))
+    .setBody(el("p.story-lead", {}, el("strong", {}, energyLead(drivers))),
+      el("div.esum-grid", cards))
     .setTableExport(() => ({
       head: ["Driver", "SoC start", "SoC min", "SoC end", "Deployed", "Recovered",
         "Clipping", "Superclip", "Conf."],
@@ -513,7 +557,7 @@ function summaryCards(data, drivers) {
 /* ---------- SoC + MGU-K traces ---------- */
 function traceCard(data, drivers, ui, rerender, trackChart) {
   const unitToggle = segmented({
-    label: "Unidad",
+    label: "Unit",
     options: [{ value: "pct", label: "%" }, { value: "mj", label: "MJ" }],
     value: ui.unit,
     onChange: (v) => { ui.unit = v; rerender(); },
@@ -533,7 +577,7 @@ function traceCard(data, drivers, ui, rerender, trackChart) {
       { label: "Superclipping", color: STATE_COLORS.SUPERCLIPPING },
       { label: "Braking", color: STATE_COLORS.BRAKING_REGEN },
       { label: "Lift & coast", color: STATE_COLORS.LIFT_COAST_REGEN },
-      { label: "Gas parcial", color: STATE_COLORS.PARTIAL_THROTTLE_REGEN },
+      { label: "Partial throttle", color: STATE_COLORS.PARTIAL_THROTTLE_REGEN },
     ])],
     filename: "soc-mguk",
     context: exportContext,
@@ -706,7 +750,7 @@ function buildTraceOpts(data, drivers, ui) {
           + `<td style="color:${stateColor(t.state?.[index])}">${data.stateLabels[t.state?.[index]] || DASH}</td></tr>`;
       }).join("");
       return `<div class="tip-title">${Math.round(reference.trace.distance[index])} m</div>`
-        + `<table class="tip-table"><tr><th></th><th>vel</th><th>gas</th><th>MGU-K</th>`
+        + `<table class="tip-table"><tr><th></th><th>speed</th><th>throttle</th><th>MGU-K</th>`
         + `<th>${usePct ? "SoC" : "ES"}</th><th>state</th></tr>${rows}</table>`;
     },
   };
@@ -814,7 +858,7 @@ function mapCard(data, drivers, ui, rerender, trackChart) {
   if (!d?.map) return null;
 
   const modeControl = segmented({
-    label: "Modo",
+    label: "Mode",
     options: [
       { value: "energy", label: "Energy" },
       { value: "clipping", label: "Clipping" },
@@ -938,8 +982,8 @@ function modelCard(data) {
   return chartCard({
     id: "energy-model",
     title: "Model calibration",
-    meta: [`v${model.modelVersion}`, `reglamento ${model.regulation?.version}`,
-      `calibrado en ${model.calibrationSession || DASH}`],
+    meta: [`v${model.modelVersion}`, `rules ${model.regulation?.version}`,
+      `calibrated on ${model.calibrationSession || DASH}`],
     filename: "calibracion-modelo",
     context: exportContext,
     note: "The effective resistive area is NOT an aerodynamic area: it also absorbs the ICE "
@@ -1017,7 +1061,7 @@ function evolutionCard(data, ui, rerender, trackChart) {
     tooltip: (p) => `<div class="tip-title">${p.payload?.driver || ""} · L${p.payload?.lap}</div>`
       + `<table class="tip-table">`
       + `<tr><th>${metric.label}</th><td>${metric.format(p.y)}</td></tr>`
-      + `<tr><th>Confianza</th><td>${CONFIDENCE_LABEL[p.payload?.confidence] || DASH}</td></tr></table>`,
+      + `<tr><th>Confidence</th><td>${CONFIDENCE_LABEL[p.payload?.confidence] || DASH}</td></tr></table>`,
   });
 
   const card = chartCard({
@@ -1167,7 +1211,7 @@ function rankingCard(data, drivers, ui, rerender, trackChart) {
       + `<table class="tip-table">`
       + `<tr><th>${metric.label}</th><td>${metric.format(p.value ?? 0)}</td></tr>`
       + `<tr><th>Lap</th><td>${p.payload.lap} · ${p.payload.lapTime}</td></tr>`
-      + `<tr><th>Confianza</th><td>${CONFIDENCE_LABEL[p.payload.confidence]}</td></tr></table>`,
+      + `<tr><th>Confidence</th><td>${CONFIDENCE_LABEL[p.payload.confidence]}</td></tr></table>`,
   });
 
   const card = chartCard({
@@ -1240,9 +1284,9 @@ const FINGERPRINT = [
   ["SUPERCLIPPING", "Superclipping"],
   ["BRAKING_REGEN", "Braking"],
   ["LIFT_COAST_REGEN", "Lift & coast"],
-  ["PARTIAL_THROTTLE_REGEN", "Gas parcial"],
+  ["PARTIAL_THROTTLE_REGEN", "Partial throttle"],
   ["OTHER_REGEN", "Other"],
-  ["NEUTRAL", "Neutro"],
+  ["NEUTRAL", "Neutral"],
 ];
 
 /* ========================================================================== */
@@ -1277,7 +1321,9 @@ function traceCsv(drivers) {
 export function loadingCard(title) {
   return el("section.card",
     el("header.card-head", el("div.head-text", el("h3", {}, title))),
-    el("div.card-body", el("div.skeleton", { style: { height: "260px" } })));
+    el("div.card-body",
+      el("p.chart-hint", { role: "status" }, "Working out the lap. The first time in a session it can take half a minute."),
+      el("div.skeleton", { style: { height: "220px" } })));
 }
 
 function plainCard(title, body) {

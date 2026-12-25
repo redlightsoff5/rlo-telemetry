@@ -363,7 +363,7 @@ export function raceTraceCard(trace, { navigate, energyAvailable } = {}) {
     }
     if (isNum(row.lapSeconds)) chips.push(chip(lapTime(row.lapSeconds)));
     if (row.compound) {
-      chips.push(chip(`${compoundLabel(row.compound)}${isNum(row.tyreLife) ? ` · ${row.tyreLife} v` : ""}`));
+      chips.push(chip(`${compoundLabel(row.compound)}${isNum(row.tyreLife) ? ` · ${row.tyreLife} laps` : ""}`));
     }
     if (isNum(row.stint)) chips.push(chip(`Stint ${row.stint}`));
     if (row.pitIn) chips.push(chip("PIT IN", "pit"));

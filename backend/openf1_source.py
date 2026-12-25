@@ -45,6 +45,10 @@ ENABLED = os.environ.get("F1IH_OPENF1", "1") != "0"
 # 429 is retried after a growing pause rather than surfaced as a failure.
 _MIN_INTERVAL = float(os.environ.get("F1IH_OPENF1_INTERVAL", "0.35"))
 _RETRIES = 8
+# Every other session waits behind the one being downloaded, so a source that has
+# stopped answering has to give up in a time a person would still wait.
+_TIMEOUT = (6, 45)
+_GIVE_UP_AFTER = float(os.environ.get("F1IH_OPENF1_BUDGET", "75"))
 _throttle_lock = threading.Lock()
 _last_request = [0.0]
 
@@ -99,14 +103,17 @@ def _http_get(path: str, params: dict) -> list:
     if locked():
         raise OpenF1Locked("OpenF1 is closed to anonymous requests while a session is live.")
     last = None
+    started = time.time()
     for attempt in range(_RETRIES):
+        if attempt and time.time() - started > _GIVE_UP_AFTER:
+            break
         with _throttle_lock:
             wait = _MIN_INTERVAL - (time.time() - _last_request[0])
             if wait > 0:
                 time.sleep(wait)
             _last_request[0] = time.time()
         try:
-            response = requests.get(url, params=params, timeout=120)
+            response = requests.get(url, params=params, timeout=_TIMEOUT)
         except requests.RequestException as exc:
             last = exc
             time.sleep(1.5 * (attempt + 1))

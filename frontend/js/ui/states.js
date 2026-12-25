@@ -36,7 +36,7 @@ export function humanise(message) {
   if (/Failed to fetch|NetworkError/i.test(text)) {
     return "There is no connection to the server. Check your network and try again.";
   }
-  return text || "Error desconocido.";
+  return text || "Something went wrong. Try again.";
 }
 
 export function loadingState(steps) {
@@ -45,7 +45,19 @@ export function loadingState(steps) {
   const nodes = steps.map((label, index) => el("div.step",
     el("span.mark", {}, index === 0 ? "▸" : "·"), label));
   nodes.forEach((n) => list.append(n));
-  node.append(list);
+  /* The one honest measure of progress: how long it has been. It stays hidden
+     for the loads that are over before anybody wonders. */
+  const elapsed = el("div.elapsed");
+  const started = Date.now();
+  const timer = setInterval(() => {
+    const seconds = Math.round((Date.now() - started) / 1000);
+    if (!node.isConnected && seconds > 2) { clearInterval(timer); return; }
+    if (seconds < 4) return;
+    elapsed.textContent = seconds < 45
+      ? `${seconds} s · the first time a session is opened it has to be downloaded`
+      : `${seconds} s · still working. A full session can take over a minute the first time`;
+  }, 1000);
+  node.append(list, elapsed);
   node.setStep = (index) => {
     nodes.forEach((n, i) => {
       n.classList.toggle("active", i === index);

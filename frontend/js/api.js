@@ -62,30 +62,60 @@ export class ApiError extends Error {
   }
 }
 
-async function request(path, options = {}) {
-  const response = await fetch(path, {
-    ...options,
-    headers: { Accept: "application/json", ...(options.headers || {}) },
-  });
+/* A dropped connection or a proxy answering for a server that is restarting is
+   not the app's answer, and both usually pass within seconds. A JSON error IS
+   the app's answer, so it is never retried here. */
+const RETRY_WAITS_MS = [1200, 4000];
+const TRANSIENT = new Set([429, 502, 503, 504]);
+const pause = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+async function fetchPatiently(path, options, waits) {
+  for (let attempt = 0; ; attempt++) {
+    const last = attempt >= waits.length;
+    try {
+      const response = await fetch(path, options);
+      const json = response.headers?.get?.("content-type")?.includes("json") ?? true;
+      if (last || json || !TRANSIENT.has(response.status)) return response;
+    } catch (error) {
+      if (last || error?.name === "AbortError") throw error;
+    }
+    await pause(waits[attempt]);
+  }
+}
+
+async function request(path, { waits = RETRY_WAITS_MS, ...options } = {}) {
+  let response = null;
   let data = null;
-  try {
-    data = await response.json();
-  } catch {
-    throw new ApiError("The server returned a response that could not be read.", response.status);
+  for (let attempt = 0; ; attempt++) {
+    response = await fetchPatiently(path, {
+      ...options,
+      headers: { Accept: "application/json", ...(options.headers || {}) },
+    }, waits);
+    try {
+      data = await response.json();
+      break;
+    } catch (error) {
+      if (error?.name === "AbortError") throw error;
+      // A success whose body was cut off on the way: the answer exists, ask again.
+      if (!response.ok || attempt >= waits.length) {
+        throw new ApiError("The server returned a response that could not be read.", response.status);
+      }
+      await pause(waits[attempt]);
+    }
   }
   if (!response.ok) throw new ApiError(data?.error || `Error ${response.status}`, response.status);
   return data;
 }
 
 /** GET with de-duplication and memoisation. */
-export function get(path, { fresh = false } = {}) {
+export function get(path, { fresh = false, waits } = {}) {
   if (!fresh && cache.has(path)) return Promise.resolve(cacheGet(path));
   if (!fresh) {
     const refused = negativeGet(path);
     if (refused) return Promise.reject(refused);
   }
   if (inflight.has(path)) return inflight.get(path);
-  const promise = request(path)
+  const promise = request(path, { waits })
     .then((data) => {
       cacheSet(path, data);
       inflight.delete(path);
@@ -132,7 +162,7 @@ export function post(path, body, { fresh = false } = {}) {
 export async function getWithWake(path, { tries = 6, waitMs = 5000, onWait } = {}) {
   for (let attempt = 1; ; attempt++) {
     try {
-      return await get(path);
+      return await get(path, { waits: [] });   // this loop does the waiting
     } catch (error) {
       if (attempt >= tries) throw error;
       onWait?.(attempt, tries - 1);
@@ -177,6 +207,7 @@ export const api = {
   energy: (base, drivers, rule) =>
     get(`/api/v2/energy?${base}${drivers ? `&drivers=${encodeURIComponent(drivers)}` : ""}`
       + `${rule ? `&rule=${encodeURIComponent(rule)}` : ""}`),
+  energyRules: () => get("/api/v2/energyrules"),
   /* Which drivers the model can analyse. A cheap input check, not a solve. */
   energyRoster: (base) => get(`/api/v2/energyroster?${base}`),
   energyRanking: (base) => get(`/api/v2/energyranking?${base}`),

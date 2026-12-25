@@ -221,7 +221,7 @@ function renderBraking(slot, analysis, trackChart) {
     card.setMeta([
       `${corners.length} corners`,
       list.map((d) => d.driver).join(" vs "),
-      metric.derived ? "derivado" : null,
+      metric.derived ? "derived" : null,
     ]);
     card.setNote([
       metric.lede,

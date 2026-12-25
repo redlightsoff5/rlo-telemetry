@@ -135,7 +135,7 @@ export function stackedSpec(opts) {
 /** The four driving states, in the order they read on the bar. */
 export const DRIVING_SEGMENTS = [
   { key: "full", label: "A fondo", color: "#46c46a" },
-  { key: "partial", label: "Gas parcial", color: "#f5c518" },
+  { key: "partial", label: "Partial throttle", color: "#f5c518" },
   { key: "coast", label: "Coast", color: "#46d5c8" },
   { key: "brake", label: "Brake", color: "#e2544a" },
 ];

@@ -17,6 +17,7 @@ import { driverCardImage, MAX_DRIVER_CARDS } from "./export/driverCards.js";
 import {
   adaptLapAnalysis, analysisRequest, selectionIsCrossSession,
 } from "./analysisModel.js";
+import { quickComparisons } from "./telemetryStory.js";
 import { drivingBlock } from "./views/driving.js";
 import { dynamicsBlock } from "./views/dynamics.js";
 import { telemetryWorkspace } from "./telemetryWorkspace.js";
@@ -100,10 +101,13 @@ export async function buildTelemetryController({
     });
   }
 
-  const first = catalogue.drivers[0].driver;
+  /* Opens on the two quickest: a lap on its own shows what a car did, and it
+     takes a second one to show whether that was any good. A link or a parked
+     selection still decides for itself, one lap included. */
+  const opening = quickComparisons(catalogue.drivers)[0]?.drivers || [catalogue.drivers[0].driver];
   const sel = {
-    referenceKey: currentKeys.get(first),
-    compareKeys: [],
+    referenceKey: currentKeys.get(opening[0]),
+    compareKeys: opening.slice(1).map((driver) => currentKeys.get(driver)),
     lapMode: new Map(),
     manualLap: new Map(),
     focus: new Set(),
@@ -477,6 +481,30 @@ export async function buildTelemetryController({
     return lapRefFor(source, rule, rule === "manual" ? sel.manualLap.get(key) : null);
   }
 
+  /** The key of a driver's quickest lap, making the source again if picking a
+   *  different lap replaced it. */
+  function fastestKey(abbr) {
+    const driverData = catalogue.drivers.find((driver) => driver.driver === abbr);
+    if (!driverData) return null;
+    const source = { origin: "current", sessionRef: currentRef, driver: abbr, driverData, catalogue };
+    const key = sourceKey(lapRefFor(source, "fastest"));
+    if (!sources.has(key)) {
+      sources.set(key, { ...source, key });
+      sel.lapMode.set(key, "fastest");
+    }
+    currentKeys.set(abbr, key);
+    return key;
+  }
+
+  function applyQuick(names) {
+    const keys = names.map(fastestKey).filter(Boolean);
+    if (!keys.length) return;
+    [sel.referenceKey, ...sel.compareKeys] = keys;
+    sel.focus.clear();
+    sel.hidden.clear();
+    rebuild({ immediate: true });
+  }
+
   function addKey(key, { asReference = false } = {}) {
     if (!sources.has(key)) return;
     if (asReference) setReference(key);
@@ -563,30 +591,30 @@ export async function buildTelemetryController({
     // A one-shot line for a refusal the user just caused, cleared once shown.
     let notice = null;
 
+    const quick = el("div.quick-compare", { role: "group", "aria-label": "Ready-made comparisons" });
+    // Picker values are the quickest-lap keys, which outlive any single source.
+    const driverOfKey = new Map([...currentKeys].map(([driver, key]) => [key, driver]));
     const groups = groupByTeam(catalogue.drivers).map((group) => ({
       ...group,
       items: group.items.map((item) => ({ ...item, value: currentKeys.get(item.value) })),
     }));
     const comparePicker = searchableMulti({
-      label: "Drivers from the current session",
+      label: "Drivers",
       groups,
       selected: sel.compareKeys.filter((key) => sources.get(key)?.origin === "current"),
       addLabel: "Add driver",
       onChange: (keys) => {
         const historical = sel.compareKeys.filter((key) => sources.get(key)?.origin === "historical");
-        const current = keys.filter((key) => key !== sel.referenceKey);
+        const current = keys
+          .map((key) => (sources.has(key) ? key : fastestKey(driverOfKey.get(key))))
+          .filter((key) => key && key !== sel.referenceKey);
         sel.compareKeys = [...current, ...historical];
         rebuild();
       },
     });
-    const referenceSelect = el("select.telemetry-reference-select", {
-      "aria-label": "Reference lap",
-      onchange: (event) => setReference(event.target.value),
-    });
-    const referenceControl = el("div.control-group", el("span.micro", {}, "Reference"), referenceSelect);
     const historyButton = el("button.token-add.history-add", {
       type: "button", onclick: () => toggleHistoryForm(),
-    }, "+ Add a historical lap");
+    }, "+ Lap from another season");
     const card = chartCard({
       id: "telemetry-selection",
       title: "Laps compared",
@@ -611,7 +639,7 @@ export async function buildTelemetryController({
        a chip, it carries a rule selector, a manual lap selector and a remove
        button, so a row of them wraps rather than sitting beside the reference.
        The framing around these rows is what got lighter instead. */
-    card.setControls([referenceControl, comparePicker, historyButton]);
+    card.setControls([quick, comparePicker, historyButton]);
     card.setBody(picks, historyHost);
     card.setSocialLayout((format, frame) => {
       const list = resolvedSelections();
@@ -629,12 +657,16 @@ export async function buildTelemetryController({
 
     function render() {
       const selections = resolvedSelections();
-      mount(referenceSelect, selections.map((item, index) => el("option", {
-        value: item.key, selected: item.key === sel.referenceKey,
-      }, `${labelForSource(item.source, item.lap)}${index === 0 ? " · REF" : ""}`)));
-      referenceSelect.value = sel.referenceKey;
+      const chosen = selections.every((item) => item.rule === "fastest" && item.source.origin === "current")
+        ? selections.map((item) => item.source.driver).join() : null;
+      mount(quick, quickComparisons(catalogue.drivers, sources.get(sel.referenceKey)?.driver)
+        .map((option) => el("button.chip", {
+          type: "button", "aria-pressed": String(option.drivers.join() === chosen),
+          title: option.drivers.join(" v "),
+          onclick: () => applyQuick(option.drivers),
+        }, option.label)));
       comparePicker.setSelected(sel.compareKeys.filter((key) => sources.get(key)?.origin === "current"));
-      card.setMeta([`${selections.length} of ${MAX_TELEMETRY_SERIES} laps`, `${new Set(selections.map((item) => item.source.sessionRef.year)).size} seasons`]);
+      card.setMeta([`${selections.length} of ${MAX_TELEMETRY_SERIES}`]);
       card.setNote(notice || (excluded.length
         ? `${excluded.length} lap(s) with no usable telemetry. The reference keeps the zero of the delta.`
         : null));
@@ -684,11 +716,11 @@ export async function buildTelemetryController({
         // With two laps of one driver on screen, "ALO · 2026" names both. The
         // lap is part of the identity here, so it is part of the label.
         el("span.who", {}, labelForSource(source, item.lap)),
-        isReference ? el("span.ref-tag", {}, "REF") : el("button.tool-btn.make-ref", {
-          type: "button", onclick: () => setReference(item.key), title: "Use as the reference",
-        }, "Make ref"),
+        isReference ? el("span.ref-tag", {}, "Reference") : el("button.tool-btn.make-ref", {
+          type: "button", onclick: () => setReference(item.key), title: "Measure the others against this lap",
+        }, "Make reference"),
         select, manual,
-        el("span.lap-value", {}, item.lap ? `L${item.lap.lap} · ${lapTime(item.lap.seconds)}` : "no valid lap"),
+        el("span.lap-value", {}, item.lap ? lapTime(item.lap.seconds) : "no valid lap"),
         // Every comparison can be removed, not just historical ones. Now that
         // comparison is optional rather than the price of entry, getting back
         // to a single lap has to be one click from the lap that added it.
@@ -738,8 +770,8 @@ export async function buildTelemetryController({
     const field = (label, control) => el("label.history-field", el("span.micro", {}, label), control);
     const form = el("div.historical-form",
       el("div.historical-form-head",
-        el("div", el("strong", {}, "Add a historical lap"),
-          el("span", {}, `Event fixed: ${state.meta?.event || state.event?.name || currentRef.eventKey}`)),
+        el("div", el("strong", {}, "A lap from another season"),
+          el("span", {}, `Same Grand Prix: ${state.meta?.event || state.event?.name || currentRef.eventKey}`)),
         el("button.token-x", { type: "button", "aria-label": "Close", onclick: () => clear(form.parentElement) }, "×")),
       el("div.history-fields",
         field("Season", season), field("Session", session), field("Driver", driver),

@@ -387,7 +387,7 @@ function loadSegmentTools(root, trackChart, data) {
   }));
 
   const bar = segmented({
-    label: "Vista",
+    label: "View",
     options: [
       { value: "ranking", label: "Segment ranking" },
       { value: "selected", label: "Circuit dominance · 2–3 drivers", title: WHY_THREE },
@@ -962,7 +962,7 @@ function timingTableCard(data) {
 
   card.setControls([
     segmented({
-      label: "Modo",
+      label: "Mode",
       options: [
         { value: "fastestLap", label: "Fastest lap", title: "Every value in a row comes from the SAME lap" },
         { value: "sessionBest", label: "Session bests", title: "Each value is the driver's best, even if it comes from different laps" },
@@ -1100,7 +1100,7 @@ function speedConsistencyCard(data, trackChart) {
       onChange: (v) => { ui.channel = v; chart.update(spec()); },
     }),
     segmented({
-      label: "Vista",
+      label: "View",
       options: [{ value: "drivers", label: "Drivers" }, { value: "teams", label: "Teams" }],
       value: ui.view,
       onChange: (v) => { ui.view = v; chart.update(spec()); },
@@ -1179,7 +1179,7 @@ function speedConsistencyCard(data, trackChart) {
           ["Median", `${Math.round(payload.row.median)} km/h`],
           ["Δ vs best median", payload.row.delta === 0 ? "reference" : `${payload.row.delta.toFixed(1)} km/h`],
           ["Maximum", `${Math.round(payload.row.best)} km/h`],
-          ["50 % central", `${Math.round(payload.row.p25)} – ${Math.round(payload.row.p75)} km/h`],
+          ["Middle 50 %", `${Math.round(payload.row.p25)} – ${Math.round(payload.row.p75)} km/h`],
           ["Central spread", `${num(payload.row.spread, 1)} km/h`],
           ["Lecturas", payload.row.n],
         ], payload.row.teamMates || payload.row.team)),

@@ -835,7 +835,7 @@ function workspace(data, dominance, lift, sel, trackChart) {
     el("span.micro", {}, "Map"), mapSubjectSelect);
   mapCard.setControls([
     segmented({
-      label: "Modo",
+      label: "Mode",
       options: MAP_MODES,
       value: ui.mapMode,
       onChange: (v) => {

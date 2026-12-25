@@ -118,11 +118,19 @@ OPENF1_LOCKED_MSG = (
 )
 
 
+class SessionNotStarted(RuntimeError):
+    """The session is on the calendar but has not been run yet."""
+
+
 def live_session_label(now: pd.Timestamp | None = None) -> str | None:
     """'Abu Dhabi Grand Prix · Practice 2' for the session on track right now, if any."""
     now = now if now is not None else pd.Timestamp.now("UTC").tz_localize(None)
     try:
         schedule = fastf1.get_event_schedule(int(now.year), include_testing=True)
+        if not len(schedule):
+            from season_calendar import season_schedule
+
+            schedule = season_schedule(int(now.year))
     except Exception:  # noqa: BLE001 - the message still reads without the name
         return None
     for _, event in schedule.iterrows():
@@ -463,6 +471,15 @@ def driver_colors(abbrs, session) -> dict:
 # concurrent requests don't both download/parse the same session.
 _session_lock = threading.Lock()
 
+# Guards the cache itself, and is only ever held for a dictionary operation. A
+# session already in memory is served from under this one, so opening a new
+# session (up to a minute of downloading) no longer freezes everybody who is
+# reading one that is ready.
+_cache_lock = threading.Lock()
+# Keys being loaded or upgraded right now. FastF1 fills a Session in place, so a
+# reader must not be handed one halfway through; it waits for the loader instead.
+_loading: set[str] = set()
+
 # LRU of loaded Session objects. Telemetry-loaded sessions are heavy, so this
 # cap is a memory decision, not a taste one. Measured on this dataset (Win32
 # working set, telemetry+laps loaded):
@@ -606,62 +623,118 @@ def load_session(year: int, rnd: int, code: str, *, laps=True, telemetry=False,
     own, without the server being restarted.
     """
     key = _cache_key(year, rnd, code)
+    ready = _cached_session(key, {"laps": laps, "telemetry": telemetry,
+                                  "weather": weather, "messages": messages})
+    if ready is not None:
+        session, layers = ready
+        if return_info:
+            return session, {"key": key, "cacheHit": True, "cacheUpgrade": False, "layers": layers}
+        return session
+
     with _session_lock:
+        with _cache_lock:
+            _loading.add(key)
+        try:
+            return _load_session_locked(year, rnd, code, key, laps=laps, telemetry=telemetry,
+                                        weather=weather, messages=messages, return_info=return_info)
+        finally:
+            with _cache_lock:
+                _loading.discard(key)
+
+
+def _cached_session(key: str, need: dict):
+    """``(session, layers)`` when memory already holds everything asked for."""
+    with _cache_lock:
         hit = _SESSION_CACHE.get(key)
-        upgraded = False
-        if hit is not None:
-            age = time.time() - hit["ts"]
-            expired = hit.get("provisional") and age > _PROVISIONAL_TTL
-            have = {} if expired else hit["loaded"]
-            need = {"laps": laps, "telemetry": telemetry, "weather": weather, "messages": messages}
-            if not expired and all(have.get(k) or not v for k, v in need.items()):
-                _SESSION_CACHE.move_to_end(key)
-                log.info("session %s HIT (age %.0fs) layers=%s", key, age, _layers(have))
-                if return_info:
-                    return hit["session"], {
-                        "key": key,
-                        "cacheHit": True,
-                        "cacheUpgrade": False,
-                        "layers": dict(have),
-                    }
-                return hit["session"]
-            log.info(
-                "session %s %s (age %.0fs) have=%s need=%s",
-                key,
-                "STALE, provisional lease of %ds expired" % _PROVISIONAL_TTL if expired else "UPGRADE",
-                age, _layers(have), _layers(need),
-            )
-            # Need more than we have: load the union so we never downgrade.
-            laps = laps or have.get("laps", False)
-            telemetry = telemetry or have.get("telemetry", False)
-            weather = weather or have.get("weather", False)
-            messages = messages or have.get("messages", False)
-            upgraded = not expired
-            # A stale provisional entry is re-fetched from scratch: re-loading
-            # into the same Session object would keep whatever partial frames it
-            # already holds.
-            session = fastf1.get_session(year, rnd, code) if expired else hit["session"]
-        else:
-            log.info("session %s MISS", key)
-            session = fastf1.get_session(year, rnd, code)
+        if hit is None or key in _loading:
+            return None
+        age = time.time() - hit["ts"]
+        if hit.get("provisional") and age > _PROVISIONAL_TTL:
+            return None
+        if not all(hit["loaded"].get(k) or not v for k, v in need.items()):
+            return None
+        _SESSION_CACHE.move_to_end(key)
+        log.info("session %s HIT (age %.0fs) layers=%s", key, age, _layers(hit["loaded"]))
+        return hit["session"], dict(hit["loaded"])
 
-        want_laps = laps or telemetry
-        # A session filled from OpenF1 is not handed back to FastF1: re-running its
-        # loader against a source that answers 401 would find the injected laps and
-        # start "repairing" them (first-lap times from Ergast, a zeroed clock).
-        if not getattr(session, "_rlo_openf1", False):
-            native = native_layers(session, year, {"laps": want_laps, "telemetry": telemetry,
-                                                   "weather": weather, "messages": messages})
-            if not any(native.values()):
-                _prime_from_openf1(session, year)
-            session.load(laps=native["laps"], telemetry=native["telemetry"],
-                         weather=native["weather"], messages=native["messages"])
 
-        requested = {"laps": want_laps, "telemetry": telemetry,
-                     "weather": weather, "messages": messages}
-        loaded = {k: (v and _layer_loaded(session, k)) for k, v in requested.items()}
-        loaded = _backfill_from_openf1(session, requested, loaded)
-        provisional = session_is_provisional(session)
+def _new_session(year: int, rnd: int, code: str):
+    """FastF1's session, or one built from the calendar FastF1 does not have yet."""
+    try:
+        session = fastf1.get_session(year, rnd, code)
+    except ValueError as missing:
+        from season_calendar import session_from_calendar
+
+        session = session_from_calendar(year, rnd, code, missing)
+    start = getattr(session, "date", None)
+    if isinstance(start, _dt.datetime) and pd.notna(start) \
+            and pd.Timestamp(start) > pd.Timestamp.now("UTC").tz_localize(None):
+        # Nothing to download yet: say so at once instead of after a dozen
+        # requests that can only come back empty.
+        raise SessionNotStarted(
+            f"This session has not started yet. It is scheduled for "
+            f"{pd.Timestamp(start):%d %B %Y, %H:%M} UTC.")
+    return session
+
+
+def _load_session_locked(year, rnd, code, key, *, laps, telemetry, weather, messages, return_info):
+    """The loading half of ``load_session``. The caller holds ``_session_lock``."""
+    hit = _SESSION_CACHE.get(key)
+    upgraded = False
+    if hit is not None:
+        age = time.time() - hit["ts"]
+        expired = hit.get("provisional") and age > _PROVISIONAL_TTL
+        have = {} if expired else hit["loaded"]
+        need = {"laps": laps, "telemetry": telemetry, "weather": weather, "messages": messages}
+        if not expired and all(have.get(k) or not v for k, v in need.items()):
+            _SESSION_CACHE.move_to_end(key)
+            log.info("session %s HIT (age %.0fs) layers=%s", key, age, _layers(have))
+            if return_info:
+                return hit["session"], {
+                    "key": key,
+                    "cacheHit": True,
+                    "cacheUpgrade": False,
+                    "layers": dict(have),
+                }
+            return hit["session"]
+        log.info(
+            "session %s %s (age %.0fs) have=%s need=%s",
+            key,
+            "STALE, provisional lease of %ds expired" % _PROVISIONAL_TTL if expired else "UPGRADE",
+            age, _layers(have), _layers(need),
+        )
+        # Need more than we have: load the union so we never downgrade.
+        laps = laps or have.get("laps", False)
+        telemetry = telemetry or have.get("telemetry", False)
+        weather = weather or have.get("weather", False)
+        messages = messages or have.get("messages", False)
+        upgraded = not expired
+        # A stale provisional entry is re-fetched from scratch: re-loading
+        # into the same Session object would keep whatever partial frames it
+        # already holds.
+        session = _new_session(year, rnd, code) if expired else hit["session"]
+    else:
+        log.info("session %s MISS", key)
+        session = _new_session(year, rnd, code)
+
+    want_laps = laps or telemetry
+    # A session filled from OpenF1 is not handed back to FastF1: re-running its
+    # loader against a source that answers 401 would find the injected laps and
+    # start "repairing" them (first-lap times from Ergast, a zeroed clock).
+    if not getattr(session, "_rlo_openf1", False):
+        native = native_layers(session, year, {"laps": want_laps, "telemetry": telemetry,
+                                               "weather": weather, "messages": messages})
+        if not any(native.values()):
+            _prime_from_openf1(session, year)
+        session.load(laps=native["laps"], telemetry=native["telemetry"],
+                     weather=native["weather"], messages=native["messages"])
+
+    requested = {"laps": want_laps, "telemetry": telemetry,
+                 "weather": weather, "messages": messages}
+    loaded = {k: (v and _layer_loaded(session, k)) for k, v in requested.items()}
+    loaded = _backfill_from_openf1(session, requested, loaded)
+    provisional = session_is_provisional(session)
+    with _cache_lock:
         _SESSION_CACHE[key] = {
             "session": session,
             "loaded": loaded,
@@ -671,23 +744,23 @@ def load_session(year: int, rnd: int, code: str, *, laps=True, telemetry=False,
         _SESSION_CACHE.move_to_end(key)
         while len(_SESSION_CACHE) > _SESSION_CACHE_MAX:
             _SESSION_CACHE.popitem(last=False)
-        # The layers listed here are the ones that ANSWERED, not the ones asked
-        # for. A request logged with `asked=laps` and `got=-` is a session whose
-        # data F1 has not published yet, and it is the line to look for when an
-        # analysis comes back empty.
-        log.info(
-            "session %s LOADED asked=%s got=%s provisional=%s%s",
-            key, _layers(requested), _layers(loaded), provisional,
-            " lease=%ds" % _PROVISIONAL_TTL if provisional else "",
-        )
-        if return_info:
-            return session, {
-                "key": key,
-                "cacheHit": False,
-                "cacheUpgrade": upgraded,
-                "layers": dict(loaded),
-            }
-        return session
+    # The layers listed here are the ones that ANSWERED, not the ones asked
+    # for. A request logged with `asked=laps` and `got=-` is a session whose
+    # data F1 has not published yet, and it is the line to look for when an
+    # analysis comes back empty.
+    log.info(
+        "session %s LOADED asked=%s got=%s provisional=%s%s",
+        key, _layers(requested), _layers(loaded), provisional,
+        " lease=%ds" % _PROVISIONAL_TTL if provisional else "",
+    )
+    if return_info:
+        return session, {
+            "key": key,
+            "cacheHit": False,
+            "cacheUpgrade": upgraded,
+            "layers": dict(loaded),
+        }
+    return session
 
 
 def payload_cache_get(key: str):
@@ -730,6 +803,7 @@ def event_meta(session, year, rnd, code) -> dict:
         "sessionLabel": SESSION_DISPLAY.get(str(code).upper(), getattr(session, "name", code)),
         "kind": session_kind(code),
         "event": None, "location": None, "country": None, "date": None,
+        "dataSource": "OpenF1" if getattr(session, "_rlo_openf1", False) else "F1 live timing",
     }
     if ev is not None:
         try:

@@ -42,7 +42,7 @@ export function ggSpec(opts) {
       const tickList = ticks(-limit, limit, 5);
       const p = g.reserve({
         yTicks: tickList.map((v) => v.toFixed(1)),
-        yTitle: "G longitudinal",
+        yTitle: "Longitudinal G",
         xTicks: tickList.map((v) => v.toFixed(1)),
         xTitle: "G lateral",
         top: 18,

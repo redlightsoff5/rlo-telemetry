@@ -20,6 +20,8 @@ import {
   indexBoundsForRange, isFullRange, normalizeRange, panRangeByFraction,
   rangeForNewDomain, rangeLabel, rangeWidthLabel, zoomRange,
 } from "./telemetryRange.js";
+import { shortName } from "./telemetryStory.js";
+import { lapStoryCard } from "./views/lapStory.js";
 import { DASH, delta, num, isNum, readable } from "./format.js";
 
 const CROWD = 4;
@@ -28,6 +30,13 @@ const SPLIT_STORAGE = "rlo.telemetry.workspaceSplit";
 const MAP_MODE_STORAGE = "rlo.telemetry.mapMode";
 const MAP_SUBJECT_STORAGE = "rlo.telemetry.mapSubject";
 const DEFAULT_CHANNELS = ["delta", "speed", "throttle", "brake"];
+/* Two answers to "how much do I want to see", and a way to pick by hand. */
+const PRESETS = {
+  essential: DEFAULT_CHANNELS,
+  detailed: [...DEFAULT_CHANNELS, "gear", "rpm", "aLong", "aLat"],
+};
+const presetOf = (channels) => Object.keys(PRESETS).find((key) =>
+  PRESETS[key].length === channels.size && PRESETS[key].every((c) => channels.has(c))) || "custom";
 const PHASE_VALUE = { braking: 0, coasting: 1, partial_throttle: 2, full_throttle: 3 };
 const PHASE_LABEL = ["Brake", "Coast", "Partial", "Full throttle"];
 
@@ -184,7 +193,6 @@ export function telemetryWorkspace(data, dominance, lift, sel, trackChart, { syn
   const reference = () => data.drivers.find((series) => series.id === data.reference) || data.drivers[0];
   const subject = () => data.drivers.find((series) => series.id === ui.mapSubject) || reference();
 
-  const readout = el("div.readout");
   const hud = createHud(data, visibleSeries);
   const clock = el("span.clock", {}, "0:00.0 / 0:00.0");
   const scrub = el("input.scrub", {
@@ -207,7 +215,7 @@ export function telemetryWorkspace(data, dominance, lift, sel, trackChart, { syn
     type: "button", title: "Reset the zoom to the whole lap",
     "aria-label": "Reset the zoom to the whole lap",
     onclick: () => setRange(fullRange(lapDistance)),
-  }, "⟲");
+  }, "Whole lap");
   /* The window on screen is a section of the circuit, and "who is quickest
      here" is a question about the whole field rather than about the laps
      selected in this workspace. So it is handed to the ranking in Sectores
@@ -221,11 +229,11 @@ export function telemetryWorkspace(data, dominance, lift, sel, trackChart, { syn
     },
   }, "Rank this stretch");
 
-  const tracesBox = el("div.chart");
+  const tracesBox = el("div.chart.is-touch-scrub");
   const focusBar = el("div.focus-legend");
   const tracesCard = chartCard({
     id: "lap-compare",
-    title: "Synchronised channels",
+    title: "Lap traces",
     filename: "lap-comparison",
     methodology: data.methodology,
     context: () => exportContext(),
@@ -236,8 +244,10 @@ export function telemetryWorkspace(data, dominance, lift, sel, trackChart, { syn
   speedControl?.setAttribute("aria-label", "Playback speed");
   tracesCard.setBody(
     compatibilityNotice(data.compatibility),
-    comparisonSummary(data),
     hud.node,
+    el("p.chart-hint", {},
+      el("span.for-mouse", {}, "Move over the chart to read it, drag to zoom into a stretch, scroll to zoom."),
+      el("span.for-touch", {}, "Slide a finger along the chart to read it. Pinch to zoom.")),
     tracesBox,
     focusBar,
   );
@@ -267,30 +277,27 @@ export function telemetryWorkspace(data, dominance, lift, sel, trackChart, { syn
       return true;
     },
     onPan: ({ fraction }) => setRange(panRangeByFraction(currentRange(), lapDistance, fraction)),
+    // With the whole lap on screen there is nothing to pan, so a drag selects.
+    canPan: () => !atFullRange(),
+    onBrush: ({ from, to }) => {
+      const [low, high] = currentRange();
+      setRange([low + from * (high - low), low + to * (high - low)]);
+    },
+    readsOnTouch: true,   // the values are in the readout above the chart
   });
   const tracesChart = trackChart(createChart(tracesBox, tracesSpecWithInput()));
   tracesCard.setChart(tracesChart, tracesSpecWithInput);
   tracesCard.setControls([
-    channelControl(),
+    ...channelControl(),
     rangeControl(),
-    segmented({
-      label: "Corners",
-      options: [{ value: "on", label: "Show" }, { value: "off", label: "Hide" }],
-      value: "on",
-      onChange: (value) => {
-        ui.corners = value === "on";
-        tracesChart.update(tracesSpecWithInput());
-      },
-    }),
   ]);
   tracesCard.setMeta([
     `reference ${reference()?.label || data.reference}`,
-    `${data.drivers.length} laps`,
-    "synchronised by distance",
+    `${data.drivers.length} ${data.drivers.length === 1 ? "lap" : "laps"}`,
   ]);
   // The long form: with two laps of one driver on screen, the short label
   // names both of them.
-  tracesCard.setNote(`The delta is each series’ elapsed time minus ${reference()?.fullLabel || reference()?.label || "the reference"}; the reference ends at exactly 0.000 s.`);
+  tracesCard.setNote(!comparative() ? null : `Above zero ${shortName(reference(), data.drivers)} is ahead; where the line climbs, it is gaining. The delta is each series’ elapsed time minus ${reference()?.fullLabel || reference()?.label || "the reference"}; the reference ends at exactly 0.000 s.`);
   renderFocusBar();
 
   const liftZones = (lift?.drivers || []).flatMap((driver) => {
@@ -347,10 +354,10 @@ export function telemetryWorkspace(data, dominance, lift, sel, trackChart, { syn
     value: series.id, selected: series.id === ui.mapSubject,
   }, series.fullLabel || series.label || series.driver)));
   const mapSubjectControl = el("div.control-group.map-subject",
-    el("span.micro", {}, "Mapa"), mapSubjectSelect);
+    el("span.micro", {}, "Lap"), mapSubjectSelect);
   mapCard.setControls([
     segmented({
-      label: "Modo", options: mapModes, value: ui.mapMode,
+      label: "Colour by", options: mapModes, value: ui.mapMode,
       onChange: (value) => {
         ui.mapMode = value;
         syncMapSubjectControl();
@@ -373,23 +380,29 @@ export function telemetryWorkspace(data, dominance, lift, sel, trackChart, { syn
     tracesChart.draw();
     mapChart.draw();
     hud.update(sync.index);
-    updateReadout();
   };
   sync.listeners.add(onCursor);
   hud.update(sync.index);
-  updateReadout();
   updateClock();
 
   const divider = el("div.workspace-divider", {
     role: "separator", "aria-label": "Resize chart and map",
     "aria-orientation": "vertical",
-  }, el("button.workspace-reset", { type: "button", title: "Restablecer 65 / 35" }, "↺"));
+  }, el("button.workspace-reset", { type: "button", title: "Reset the split" }, "↺"));
   const node = el("div.telemetry-workspace",
     el("div.workspace-traces", tracesCard.node),
     divider,
     el("div.workspace-map", mapCard.node));
   configureWorkspaceSplit(node, divider);
-  return node;
+  const story = lapStoryCard(data, {
+    summary: comparisonSummary(data),
+    onRegion: ({ from, to }) => {
+      // Some road either side: a corner is decided before it and shows after it.
+      setRange([from - 60, to + 60]);
+      node.scrollIntoView({ block: "start", behavior: "smooth" });
+    },
+  });
+  return el("div", story, node);
 
   function redraw() {
     tracesChart.update(tracesSpecWithInput());
@@ -438,7 +451,7 @@ export function telemetryWorkspace(data, dominance, lift, sel, trackChart, { syn
             renderFocusBar();
             redraw();
           },
-        }, "Focus only"),
+        }, "Only these"),
         el("button.tool-btn", {
           type: "button", title: "Drop the focus and show every series again",
           onclick: () => {
@@ -452,7 +465,11 @@ export function telemetryWorkspace(data, dominance, lift, sel, trackChart, { syn
 
   function channelControl() {
     const row = el("div.channel-picker");
+    const custom = el("div.control-group.channels-control", el("span.micro", {}, "Channels"), row);
+    let mode = presetOf(channels);
+    const store = () => storeValue(CHANNEL_STORAGE, JSON.stringify([...channels]));
     const render = () => {
+      custom.classList.toggle("hidden", mode !== "custom");
       mount(row, CHANNELS.map((channel) => {
         const available = data.drivers.filter((series) => series.channelAvailability?.[channel.key]?.available !== false);
         const unavailable = data.drivers.filter((series) => series.channelAvailability?.[channel.key]?.available === false);
@@ -469,20 +486,41 @@ export function telemetryWorkspace(data, dominance, lift, sel, trackChart, { syn
           onclick: () => {
             if (channel.required) return;
             if (channels.has(channel.key)) channels.delete(channel.key); else channels.add(channel.key);
-            try { localStorage.setItem(CHANNEL_STORAGE, JSON.stringify([...channels])); } catch { /* no-op */ }
+            store();
             render();
             tracesChart.update(tracesSpecWithInput());
           },
         }, `${channel.label}${suffix}`);
-      }));
+      }), el("button.channel-chip", {
+        type: "button", "aria-pressed": String(ui.corners),
+        onclick: () => { ui.corners = !ui.corners; render(); tracesChart.update(tracesSpecWithInput()); },
+      }, "Corner marks"));
     };
     render();
-    return el("div.control-group.channels-control", el("span.micro", {}, "Channels"), row);
+    return [segmented({
+      label: "Show",
+      options: [
+        { value: "essential", label: "Essential", title: "Delta, speed, throttle and brake" },
+        { value: "detailed", label: "Detailed", title: "Adds gear, RPM and g-forces" },
+        { value: "custom", label: "Custom" },
+      ],
+      value: mode,
+      onChange: (value) => {
+        mode = value;
+        if (PRESETS[value]) {
+          channels.clear();
+          PRESETS[value].forEach((c) => channels.add(c));
+          store();
+        }
+        render();
+        tracesChart.update(tracesSpecWithInput());
+      },
+    }), custom];
   }
 
   function tracesSpecFor() {
     const definitions = {
-      delta: { key: "delta", label: `Δ vs ${reference()?.label || "REF"} (s)`, h: 145, type: "line", format: (value) => value.toFixed(2) },
+      delta: { key: "delta", label: comparative() ? `Gap to ${shortName(reference(), data.drivers)} (s)` : "Gap (s)", h: 160, type: "line", format: (value) => value.toFixed(2) },
       speed: { key: "speed", label: "Speed (km/h)", h: 200, type: "line", format: (value) => String(Math.round(value)) },
       throttle: { key: "throttle", label: "Throttle (%)", h: 135, type: "line", domain: [0, 105], ticks: [0, 50, 100], format: (value) => String(Math.round(value)) },
       brake: { key: "brake", label: "Brake", h: 95, type: "step", domain: [0, 1.15], ticks: [0, 1], format: (value) => (value >= 1 ? "ON" : "OFF") },
@@ -494,6 +532,8 @@ export function telemetryWorkspace(data, dominance, lift, sel, trackChart, { syn
       phase: { key: "phase", label: "Driving phase", note: "DERIVED CLASSIFICATION", h: 115, type: "step", domain: [-0.2, 3.2], ticks: [0, 1, 2, 3], format: (value) => PHASE_LABEL[Math.round(value)] || DASH },
     };
     const panels = CHANNELS.filter((channel) => channels.has(channel.key))
+      // A gap needs somebody to have it to.
+      .filter((channel) => channel.key !== "delta" || comparative())
       .filter((channel) => data.drivers.some((series) => series.channelAvailability?.[channel.key]?.available !== false))
       .map((channel) => definitions[channel.key]);
     return {
@@ -572,7 +612,7 @@ export function telemetryWorkspace(data, dominance, lift, sel, trackChart, { syn
       ui.mapMode === "dominance" ? "collective · by time" : `series ${selected?.label || DASH}`,
     ]);
     mapCard.setNote(ui.mapMode === "dominance"
-      ? "Each mini-sector belongs to the series that takes least time through it. The \u201cMap\u201d selector does not affect this collective mode."
+      ? "Each mini-sector belongs to the series that takes least time through it."
       : ui.mapMode === "delta"
         ? "The colour shows the local rate of gain or loss against the reference; the numeric scale is expressed per normalised sample."
         : ui.mapMode === "liftcoast"
@@ -603,9 +643,7 @@ export function telemetryWorkspace(data, dominance, lift, sel, trackChart, { syn
   function syncMapSubjectControl() {
     const collective = ui.mapMode === "dominance";
     mapSubjectSelect.disabled = collective;
-    mapSubjectControl.classList.toggle("is-disabled", collective);
-    mapSubjectControl.title = collective
-      ? "Dominance compares every series and has no individual subject" : "Affects the map only";
+    mapSubjectControl.classList.toggle("hidden", collective || data.drivers.length < 2);
   }
 
   function renderMapLegend() {
@@ -619,7 +657,7 @@ export function telemetryWorkspace(data, dominance, lift, sel, trackChart, { syn
           label: `${driver.label || driver.driver} · ${dominance.miniSectors.wins?.[index] ?? 0}/${total}`,
           dashIndex: driver.dashIndex,
         }))),
-        numericScale("Margen", 0, maximumMargin, "s", (value) => speedRamp(value)));
+        numericScale("Margin", 0, maximumMargin, "s", (value) => speedRamp(value)));
       return;
     }
     if (ui.mapMode === "delta") {
@@ -668,15 +706,15 @@ export function telemetryWorkspace(data, dominance, lift, sel, trackChart, { syn
     const shown = visibleSeries().filter((series) => series.id === data.reference
       || isEmphasised(series.id) || sel.focus.has(series.id)).slice(0, 6);
     const list = shown.length > 1 ? shown : visibleSeries().slice(0, 6);
-    const rows = [["Distancia", `${Math.round(data.distance[index])} m`]];
+    const rows = [["Distance", `${Math.round(data.distance[index])} m`]];
     for (const series of list) {
-      rows.push([`${series.label} vel.`, isNum(series.speed?.[index]) ? `${Math.round(series.speed[index])} km/h` : DASH]);
+      rows.push([`${series.label} speed`, isNum(series.speed?.[index]) ? `${Math.round(series.speed[index])} km/h` : DASH]);
     }
     for (const series of list) {
       if (series.id !== data.reference) rows.push([`Δ ${series.label}`, isNum(series.delta?.[index]) ? `${delta(series.delta[index])} s` : DASH]);
     }
     if (channels.has("aLong")) {
-      for (const series of list) rows.push([`${series.label} G long.`, isNum(series.aLong?.[index]) ? `${num(series.aLong[index], 1)} g` : DASH]);
+      for (const series of list) rows.push([`${series.label} long. g`, isNum(series.aLong?.[index]) ? `${num(series.aLong[index], 1)} g` : DASH]);
     }
     const corner = nearestCorner(data.corners, data.distance[index]);
     return tipHtml("Point of the lap", "#46d5c8", rows, corner ? `Turn ${corner.label}` : null);
@@ -710,8 +748,7 @@ export function telemetryWorkspace(data, dominance, lift, sel, trackChart, { syn
         // speed mid-lap simply changes the multiplier — nothing is rebuilt and
         // the cursor does not jump.
         onChange: (value) => { ui.speed = Number(value); updateClock(); },
-      }),
-      readout);
+      }));
   }
 
   /* Zoom controls. Buttons rather than gesture-only, because a wheel is not
@@ -733,6 +770,7 @@ export function telemetryWorkspace(data, dominance, lift, sel, trackChart, { syn
   function renderRangeBar() {
     const range = currentRange();
     const full = atFullRange();
+    tracesBox.classList.toggle("is-zoomed", !full);
     resetRangeButton.classList.toggle("hidden", full);
     // A whole lap is not a section; there is nothing to rank but the lap.
     rankRangeButton.classList.toggle("hidden", full || !onRankRange);
@@ -784,22 +822,6 @@ export function telemetryWorkspace(data, dominance, lift, sel, trackChart, { syn
     }
     scrub.setAttribute("aria-valuetext",
       `${formatClock(playback.t - start)} of ${formatClock(span)}${atFullRange() ? "" : " of the visible range"}`);
-  }
-
-  function updateReadout() {
-    const index = sync.index;
-    if (!Number.isFinite(index)) {
-      mount(readout, el("span.micro", {}, "hover any channel or the circuit"));
-      return;
-    }
-    const list = visibleSeries();
-    mount(readout,
-      el("span.r", el("span.micro", {}, `${Math.round(data.distance[index])} m`)),
-      ...list.slice(0, 5).map((series) => el("span.r",
-        el("span.bar", { style: { background: readable(series.color) } }),
-        `${series.label} ${isNum(series.speed?.[index]) ? `${Math.round(series.speed[index])} km/h` : DASH}`,
-        series.id !== data.reference && isNum(series.delta?.[index]) ? ` (${delta(series.delta[index], 2)})` : "")),
-      list.length > 5 ? el("span.r", el("span.micro", {}, `+${list.length - 5} more`)) : null);
   }
 
   function playbackStep(now) {
@@ -932,44 +954,37 @@ function createHud(data, visible) {
   // is dropped rather than showing every sample as 0.000 — a number that would
   // say only that a lap equals itself.
   const canCompare = data.comparative?.available ?? ((data.drivers?.length || 0) > 1);
+  // One row per car and one column per channel: two cars take three lines.
   const channels = [
-    ...(canCompare ? [{ key: "delta", label: "Delta", unit: "s", format: (series, index) => (series.id === data.reference ? "0.000" : delta(series.delta?.[index])) }] : []),
-    { key: "speed", label: "Speed", unit: "km/h", format: (series, index) => round(series.speed?.[index]) },
-    { key: "throttle", label: "Throttle", unit: "%", format: (series, index) => round(series.throttle?.[index]) },
-    { key: "brake", label: "Brake", unit: "", format: (series, index) => (isNum(series.brake?.[index]) ? (series.brake[index] ? "ON" : "OFF") : DASH) },
+    ...(canCompare ? [{ label: "Gap", unit: "s", format: (series, index) => (series.id === data.reference ? "0.000" : delta(series.delta?.[index])) }] : []),
+    { label: "Speed", unit: "km/h", format: (series, index) => round(series.speed?.[index]) },
+    { label: "Throttle", unit: "%", format: (series, index) => round(series.throttle?.[index]) },
+    { label: "Brake", unit: "", format: (series, index) => (isNum(series.brake?.[index]) ? (series.brake[index] ? "ON" : "OFF") : DASH) },
+    { label: "Gear", unit: "", format: (series, index) => round(series.gear?.[index]) },
   ];
   function round(value) { return isNum(value) ? String(Math.round(value)) : DASH; }
   function update(index) {
-    const list = Number.isFinite(index) ? visible().slice(0, 5) : [];
-    if (!list.length) {
-      mount(context,
-        el("div.hud-cell", el("span.k", {}, "Distance"), el("span.v", {}, DASH)),
-        el("div.hud-cell", el("span.k", {}, "Turn"), el("span.v", {}, DASH)),
-        el("div.hud-cell", el("span.k", {}, "Sector"), el("span.v", {}, DASH)));
-      // The transport's readout, one row above, already says to hover. Two
-      // copies of the same instruction ninety pixels apart is not twice as
-      // helpful.
-      mount(grid);
-      return;
-    }
-    const corner = nearestCorner(data.corners, data.distance[index]);
+    // The rows are there before there is anything to read, so the chart does not
+    // jump down the page the first time it is pointed at.
+    const list = visible().slice(0, 5);
+    const reading = Number.isFinite(index);
+    const corner = reading ? nearestCorner(data.corners, data.distance[index]) : null;
     mount(context,
-      el("div.hud-cell", el("span.k", {}, "Distance"), el("span.v", {}, `${Math.round(data.distance[index])} m`)),
+      el("div.hud-cell", el("span.k", {}, "Distance"), el("span.v", {}, reading ? `${Math.round(data.distance[index])} m` : DASH)),
       el("div.hud-cell", el("span.k", {}, "Turn"), el("span.v", {}, corner ? `T${corner.label}` : DASH)),
-      el("div.hud-cell", el("span.k", {}, "Sector"), el("span.v", {}, sectorAt(data, data.distance[index]))));
-    grid.style.gridTemplateColumns = `minmax(70px, auto) repeat(${list.length}, minmax(88px, 1fr))`;
-    const cells = [el("span.hud-corner", {}, "")];
+      el("div.hud-cell", el("span.k", {}, "Sector"), el("span.v", {}, reading ? sectorAt(data, data.distance[index]) : DASH)));
+    grid.style.gridTemplateColumns = `minmax(44px, 1.2fr) repeat(${channels.length}, minmax(0, 1fr))`;
+    const cells = [el("span")];
+    for (const channel of channels) {
+      cells.push(el("span.hud-label", {}, channel.label, channel.unit ? el("span.u", {}, channel.unit) : null));
+    }
     for (const series of list) {
       cells.push(el("span.hud-driver", {},
         el("span.bar", { style: { background: readable(series.color) } }),
-        series.label || series.driver));
-    }
-    for (const channel of channels) {
-      cells.push(el("span.hud-label", {}, channel.label));
-      for (const series of list) {
-        const value = channel.format(series, index);
-        cells.push(el("span.hud-value", { class: value === DASH ? "none" : "" },
-          value, channel.unit && value !== DASH ? el("span.u", {}, channel.unit) : null));
+        shortName(series, data.drivers)));
+      for (const channel of channels) {
+        const value = reading ? channel.format(series, index) : DASH;
+        cells.push(el("span.hud-value", { class: value === DASH ? "none" : "" }, value));
       }
     }
     mount(grid, cells);

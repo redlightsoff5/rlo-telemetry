@@ -37,6 +37,11 @@ function build(data, trackChart) {
       el("p.lede", {}, "Not just who set the fastest lap, but how each car behaves lap after lap.")),
     el("div.rule")));
 
+  // In practice the question is Sunday, so the race runs come first.
+  const practice = state.kind === "practice";
+  const longRunSlot = el("div");
+  if (practice) root.append(longRunSlot);
+
   root.append(paceDistributionCard(data, trackChart).node);
   root.append(consistencyCard(data, trackChart).node);
   root.append(progressionCard(data, trackChart).node);
@@ -52,8 +57,7 @@ function build(data, trackChart) {
 
   // Long runs load on demand: they are a second request and not every session
   // has them, so the section only appears when there is something to show.
-  const longRunSlot = el("div");
-  root.append(longRunSlot);
+  if (!practice) root.append(longRunSlot);
   loadLongRuns(longRunSlot, trackChart);
 
   return root;
@@ -123,7 +127,7 @@ function paceDistributionCard(data, trackChart) {
 
   card.setControls([
     segmented({
-      label: "Vista",
+      label: "View",
       options: [{ value: "drivers", label: "Drivers" }, { value: "teams", label: "Teams" }],
       value: ui.view,
       onChange: (v) => { ui.view = v; refresh(); },
@@ -404,7 +408,7 @@ function consistencyCard(data, trackChart) {
   card.setChart(chart, spec);
   card.setControls([
     segmented({
-      label: "Vista",
+      label: "View",
       options: [{ value: "drivers", label: "Drivers" }, { value: "teams", label: "Teams" }],
       value: ui.view,
       onChange: (v) => { ui.view = v; chart.update(spec()); },
@@ -675,6 +679,11 @@ async function loadLongRuns(slot, trackChart) {
       el("div.card-body", emptyState("No long runs", error.message))));
     return;
   }
+  if (state.kind === "practice" && data.catalogue?.length) {
+    const { racePaceSection } = await import("./racePace.js");
+    mount(slot, racePaceSection(data, trackChart));
+    return;
+  }
   if (!data.stints?.length) { mount(slot, el("div")); return; }
   mount(slot,
     el("div.section-head", el("div", el("h2", {}, "Long runs")), el("div.rule")),
@@ -784,7 +793,7 @@ function longRunCard(data, trackChart) {
         return {
           id: `${s.driver}-${s.stint}`,
           label: s.driver,
-          sublabel: `${compoundShort(s.compound)} · ${s.laps} v · deg ${s.degradation != null ? delta(s.degradation, 3) : DASH}`,
+          sublabel: `${compoundShort(s.compound)} · ${s.laps} laps · deg ${s.degradation != null ? delta(s.degradation, 3) : DASH}`,
           color: s.color,
           styleIndex: s.styleIndex,
           median: st.median,
@@ -815,7 +824,7 @@ function longRunCard(data, trackChart) {
           : tipHtml(payload.row.label, payload.row.color, [
             ["Median", lapTime(payload.row.median)],
             ["Best", lapTime(payload.row.best)],
-            ["50 % central", `${lapTime(payload.row.p25, 3)} – ${lapTime(payload.row.p75, 3)}`],
+            ["Middle 50 %", `${lapTime(payload.row.p25, 3)} – ${lapTime(payload.row.p75, 3)}`],
             ["Central spread", `${num(payload.row.stats.q3 - payload.row.stats.q1, 3)} s`],
             ["Laps", payload.row.n],
           ], payload.row.sublabel)),

@@ -18,7 +18,6 @@ import time
 import unicodedata
 from typing import Callable
 
-import fastf1
 import numpy as np
 import pandas as pd
 
@@ -34,6 +33,7 @@ from core import (
     session_kind,
     td_to_seconds,
 )
+from season_calendar import season_schedule
 from metrics import (
     DRIVING_STATE,
     clean_laps,
@@ -279,7 +279,7 @@ class EventResolver:
 
     def __init__(self, schedule_loader: Callable | None = None):
         self.schedule_loader = schedule_loader or (
-            lambda year: fastf1.get_event_schedule(year, include_testing=False))
+            season_schedule)
         self._schedules: dict[int, pd.DataFrame] = {}
         self.cache_hits = 0
 

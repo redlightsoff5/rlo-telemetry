@@ -164,7 +164,7 @@ function stintsCard(data, trackChart) {
   card.setChart(chart, spec);
   card.setControls([
     segmented({
-      label: "Vista",
+      label: "View",
       options: [{ value: "trace", label: "Trace" }, { value: "dist", label: "Distribution" }],
       value: ui.mode,
       onChange: (v) => { ui.mode = v; chart.update(spec()); },
@@ -232,7 +232,7 @@ function stintsCard(data, trackChart) {
         const st = statsFor(s) || computeStats(values);
         return {
           id: `${s.driver}-${s.stint}`, label: s.driver,
-          sublabel: `${compoundShort(s.compound)} · ${s.laps} v · deg ${s.degradation != null ? delta(s.degradation, 3) : DASH}`,
+          sublabel: `${compoundShort(s.compound)} · ${s.laps} laps · deg ${s.degradation != null ? delta(s.degradation, 3) : DASH}`,
           color: s.color, styleIndex: s.styleIndex,
           median: st.median, best: st.min, p25: st.q1, p75: st.q3, n: st.n, stats: st,
           points: pts.map((pt) => ({ value: pt.seconds, color: s.compoundColor, payload: { ...pt, stint: s } })),
@@ -257,7 +257,7 @@ function stintsCard(data, trackChart) {
           : tipHtml(payload.row.label, payload.row.color, [
             ["Median", lapTime(payload.row.median)],
             ["Best", lapTime(payload.row.best)],
-            ["50 % central", `${lapTime(payload.row.p25, 3)} – ${lapTime(payload.row.p75, 3)}`],
+            ["Middle 50 %", `${lapTime(payload.row.p25, 3)} – ${lapTime(payload.row.p75, 3)}`],
             ["Central spread", `${num(payload.row.stats.q3 - payload.row.stats.q1, 3)} s`],
             ["Laps", payload.row.n],
           ], payload.row.sublabel)),
@@ -589,7 +589,7 @@ function pitAnalysisBlock(data, trackChart) {
       head: [
         { label: "Lap", width: 0.7 }, { label: "Driver", align: "left" },
         { label: "Rival", align: "left" }, { label: "Stopped on", width: 0.8 },
-        { label: "Resultado", width: 1.8, align: "left" }, { label: "Margen", width: 0.8 },
+        { label: "Result", width: 1.8, align: "left" }, { label: "Margin", width: 0.8 },
       ],
       rows: data.duels.map((d) => ({
         accent: d.color,

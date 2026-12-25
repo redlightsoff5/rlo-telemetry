@@ -42,7 +42,9 @@ export function tracesSpec(opts) {
   const legendRows = Math.ceil(legendSeries.length / legendColumns);
 
   return {
-    height: () => Math.round(totalWeight + (LABEL_BAND + GAP) * panels.length + 46),
+    // A phone gets shorter panels, so a cause and its effect fit on one screen.
+    height: (width) => Math.round(totalWeight * (width && width < 560 ? 0.7 : 1)
+      + (LABEL_BAND + GAP) * panels.length + 46),
     tooltip: opts.tooltip,
     draw(g) {
       const yTickSamples = panels.flatMap((panel) => {
@@ -191,6 +193,28 @@ export function tracesSpec(opts) {
         ctx.beginPath();
         ctx.rect(p.x0, y0, p.w, y1 - y0);
         ctx.clip();
+        /* With two cars the gap has an owner at every metre, so the area says
+           whose it is: above zero the reference is ahead, below it the rival. */
+        if (panel.key === "delta" && visible.length === 2 && visible[0] === series[0]) {
+          const rival = visible[1];
+          const gap = rival.values.delta || [];
+          const area = [];
+          for (let i = 0; i < gap.length; i++) {
+            if (Number.isFinite(gap[i]) && inView(distance[i])) area.push([x(distance[i]), y(gap[i])]);
+          }
+          const zeroY = Math.max(y0, Math.min(y1, y(0)));
+          if (area.length > 1) {
+            const shape = [[area[0][0], zeroY], ...area, [area[area.length - 1][0], zeroY]];
+            for (const [from, to, owner] of [[y0, zeroY, series[0]], [zeroY, y1, rival]]) {
+              ctx.save();
+              ctx.beginPath();
+              ctx.rect(p.x0, from, p.w, Math.max(0, to - from));
+              ctx.clip();
+              g.path(shape, { fill: alpha(readable(owner.color), 0.24), color: null, close: true });
+              ctx.restore();
+            }
+          }
+        }
         // Dimmed first, emphasised last: whatever is in focus is drawn on top
         // of the field rather than under it.
         const order = [...series.entries()].sort((a, b) => (a[1].emphasis ? 1 : 0) - (b[1].emphasis ? 1 : 0));
@@ -225,9 +249,15 @@ export function tracesSpec(opts) {
       }
 
       // Corner and sector markers, in the top margin above every panel.
-      for (const guide of guides) {
+      // Sectors first, then corners where there is room: two labels printed on top
+      // of each other are worth less than one.
+      const taken = [];
+      for (const guide of [...guides].sort((a, b) => (a.kind === "sector" ? 0 : 1) - (b.kind === "sector" ? 0 : 1))) {
         const gx = x(guide.distance);
         if (gx < p.x0 || gx > p.x1) continue;
+        const half = g.s(3 + 3.2 * String(guide.label).length);
+        if (taken.some(([at, room]) => Math.abs(at - gx) < room + half)) continue;
+        taken.push([gx, half]);
         g.text(guide.label, gx, p.y0 - g.s(LABEL_BAND) - g.s(3), {
           size: guide.kind === "sector" ? TYPE.micro : TYPE.micro * 0.92,
           weight: guide.kind === "sector" ? 700 : 600,
@@ -238,7 +268,7 @@ export function tracesSpec(opts) {
 
       // Shared X axis
       g.axisX(x, {
-        count: Math.max(3, Math.round(p.w / 110)),
+        count: Math.max(3, Math.round(p.w / g.s(110))),
         format: (v) => `${Math.round(v)} m`,
         title: opts.xLabel || "Lap distance (m)",
         grid: false,

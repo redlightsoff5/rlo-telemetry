@@ -248,7 +248,7 @@ assert.match(navBody, /scrollWidth <= nodes\.nav\.clientWidth/, "a strip that fi
 
 const css = await readFile(new URL("../css/telemetry.css", import.meta.url), "utf8");
 assert.match(css, /--trace-pct:\s*65/);
-assert.match(css, /grid-template-areas:\s*"map" "traces"/);
+assert.match(css, /grid-template-areas:\s*"traces" "map"/);
 assert.match(css, /@media \(max-width: 1100px\)/);
 assert.match(css, /@media \(max-width: 760px\)/);
 assert.match(css, /@media \(max-width: 430px\)/);

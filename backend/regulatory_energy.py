@@ -365,8 +365,12 @@ def get_energy_regulation(year: int, event: str | None = None,
             year=int(year), event=event, session=code, session_kind=kind,
             version="unsupported",
             limits={},
-            notes=[f"The energy model only covers the 2026 regulations. "
-                   f"{year} uses a different power unit and is not estimated."],
+            notes=[(f"The energy model only covers the 2026 regulations. "
+                    f"{year} uses a different power unit and is not estimated.")
+                   if int(year) < 2026 else
+                   (f"The energy model only covers the 2026 regulations. {year} changes the "
+                    "power limits and leaves the speed curves to a document that is not "
+                    "public, so its laps are not estimated.")],
         )
 
     limits: dict[str, Limit] = {}
@@ -451,6 +455,53 @@ def get_energy_regulation(year: int, event: str | None = None,
         year=int(year), event=event, session=code, session_kind=kind,
         limits=limits, envelope_modes=modes, notes=notes,
         event_overrides=sorted(overrides))
+
+
+DOCUMENT_2027 = {
+    "title": "FIA 2027 Formula 1 Regulations — Section C [Technical]",
+    "issue": "05",
+    "published": "2026-12-10",
+    "url": ("https://www.fia.com/system/files/documents/"
+            "fia_2027_f1_regulations_-_section_c_technical_-_iss_05_-_2026-12-10.pdf"),
+}
+
+
+def rules_2027() -> dict:
+    """The 2027 energy limits beside the 2026 ones, for reading only.
+
+    Nothing computes with these. C5.2.8 replaces the speed curves with flat caps
+    and sends the curves themselves to FIA-F1-DOC-111, which is not public, so a
+    2027 lap cannot be modelled from what is published.
+    """
+    rows = [
+        ("Electric motor power", "C5.2.7", f"{MAX_ERSK_DC_KW:g} kW", "375 kW"),
+        ("Usable battery window", "C5.2.9", f"{ES_WINDOW_MJ:g} MJ", "4.5 MJ"),
+        ("Fuel energy flow", "C5.2.3", f"{FUEL_ENERGY_FLOW_MAX_MJ_H:g} MJ/h", "3150 MJ/h"),
+        ("Deployment, race with Overtake", "C5.2.8(i)",
+         f"up to {MAX_ERSK_DC_KW:g} kW, falling above {taper_onset_kmh('overtake'):g} km/h", "350 kW"),
+        ("Deployment, race without Overtake", "C5.2.8(ii)",
+         f"up to {MAX_ERSK_DC_KW:g} kW, falling above {taper_onset_kmh('normal'):g} km/h", "300 kW"),
+        ("Deployment, qualifying, in power limited periods", "C5.2.8(ii)",
+         f"up to {MAX_ERSK_DC_KW:g} kW, falling above {taper_onset_kmh('normal'):g} km/h", "300 kW"),
+        ("Deployment, race, on sectors the FIA names", "C5.2.8(iii)", "250 kW", "250 kW"),
+        ("Recharge per lap", "C5.2.10", f"{RECHARGE_DEFAULT_MJ:g} MJ", "8.5 MJ"),
+        ("Recharge, safety car, formation and out laps", "C5.2.10(b)", "no separate limit", "10 MJ"),
+        ("Electric motor torque", "C5.2.11", f"{MAX_MGUK_TORQUE_NM:g} Nm", "500 Nm"),
+    ]
+    return {
+        "year": 2027,
+        "headline": "A stronger electric motor, a larger battery window and more fuel flow, "
+                    "with flat caps on how much power may be used.",
+        "rows": [{"label": a, "article": b, "before": c, "after": d, "changed": c != d}
+                 for a, b, c, d in rows],
+        "notes": [
+            "More limits that depend on speed apply in 2027. They are in FIA-F1-DOC-111, which is "
+            "not public, so this site will not estimate 2027 energy with the 2026 model.",
+            "As in 2026, the FIA can lower the recharge limit at some circuits and in qualifying.",
+        ],
+        "source": f"FIA · Section C [Technical] · Issue {DOCUMENT_2027['issue']} · {DOCUMENT_2027['published']}",
+        "url": DOCUMENT_2027["url"],
+    }
 
 
 def regulation_card(reg: EnergyRegulation) -> dict:

@@ -205,20 +205,23 @@ export class ChartCard {
         type: "button",
         title: "How it is calculated",
         onclick: () => openMethodology(this.opts.title, this.opts.methodology),
-      }, "ⓘ Method"));
+        "aria-label": "How it is calculated",
+      }, "ⓘ", el("span.tool-label", {}, "Method")));
     }
     if (this.specFactory || this.tableFactory) {
       tools.push(el("button.tool-btn", {
         type: "button",
-        title: "Ver a pantalla completa",
+        title: "Full screen",
+        "aria-label": "Full screen",
         onclick: () => this._expand(),
-      }, "⤢ Expand"));
+      }, "⤢", el("span.tool-label", {}, "Expand")));
     }
     tools.push(el("button.tool-btn", {
       type: "button",
       title: "Export",
+      "aria-label": "Export",
       onclick: (event) => this._openExport(event.currentTarget),
-    }, "↓ Export"));
+    }, "↓", el("span.tool-label", {}, "Export")));
     mount(this.toolsNode, tools);
   }
 

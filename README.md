@@ -42,8 +42,13 @@ A practice session never shows race-only tools, and a race never offers the
 practice long-run projection — the tab simply isn't there, so nothing ever says
 "load a race to use this".
 
-**TEMPORADA** — championship standings, the title calculator, the development
+**TEMPORADA** — the calendar, and once a season has started the championship standings, the title calculator, the development
 race, driver head-to-heads, the form ranking and the season summary.
+
+A season that has not started (2027 today) shows its calendar: every session with
+its time in the reader's own zone, a countdown to the next one, and a way into the
+last race run at the same circuit. The calendar comes from FastF1, then OpenF1,
+then `backend/data/calendar_2027.json`, so it is there even when both are not.
 
 ## What each section holds
 
@@ -65,6 +70,13 @@ and an optional (clearly labelled) fuel correction. A race additionally gets the
 fuel-corrected pace ranking, which is what makes two cars comparable once the
 fuel effect is removed.
 
+In practice the section opens on **Race pace**: the race runs of the session ranked
+by driver or by team, for one tyre at a time. A run is the longest stretch of a
+stint, of five laps or more, that stays within 1.75 % of its own median. Laps
+deleted for track limits or run under a distant yellow count when their time fits;
+a lap lost to traffic is left out; a cool-down lap ends the run. Every run opens to
+show each lap and why it counts or not, and a press on a lap changes the answer.
+
 **Sectores y velocidad** — an interactive sector matrix with the theoretical
 ideal lap, per-sector consistency in the same three-mark form, a timing table in
 two deliberately separate modes (one lap per row, or session bests flagged as
@@ -73,7 +85,11 @@ point, full-throttle share, and a speed profile plotting real km/h against real
 km/h — average lap speed against speed-trap speed — that is explicit about *not*
 measuring downforce.
 
-**Telemetría** — from one car to the whole grid, resampled onto a shared
+**Telemetría** — opens on the two quickest laps, with a plain reading of where one
+beats the other: the gap, the sectors, the corners that decide it. A press on a
+corner zooms the charts to it. The charts show the essential channels first;
+Detailed and Custom add the rest. Drag across them to zoom, or pinch on a phone.
+It takes from one car to the whole grid, resampled onto a shared
 fraction-of-lap grid so the delta at the line equals the real lap-time
 difference. Selection is explicit: a searchable reference, a searchable
 multi-select for the field, and a lap rule per car (fastest, best representative,
@@ -98,7 +114,12 @@ and when the constraints do not pin its absolute level the chart shows the
 relative trace, dashed, and says so. A lap the model cannot defend produces no
 numbers at all — a card that names the check that failed, and stops.
 
-The section holds the regulation card, a summary per car, the SoC and MGU-K
+The section is split into tabs: Summary, On track, Balance, Lap by lap (races), All
+drivers, Model and Rules. Two cars are only said to differ when the gap is larger
+than the model's own margin. Rules also lists what the 2027 regulations change; 2027
+laps are not estimated, because the speed curves that apply are not public.
+
+Between them they hold the regulation card, a summary per car, the SoC and MGU-K
 traces with the envelope behind them, the energy waterfall, the recovery
 breakdown by source, the circuit coloured by energy state and by clipping, the
 per-sector table, the session rankings, the management fingerprint, and — in a
@@ -226,7 +247,9 @@ backend/
   app.py        Flask app, static serving, season + race endpoints
   core.py       session loading & in-process cache, JSON conversion, colours
   metrics.py    every metric definition, in one place
-  regulatory_energy.py  the 2026 energy envelope, resolved per session
+  season_calendar.py    every season's calendar, from three sources in turn
+  data/                 the bundled 2027 calendar
+  regulatory_energy.py  the 2026 energy envelope per session, and the 2027 changes
   energy.py     the estimated energy model: dynamics, ICE, MGU-K, ES, states
   api_v2.py     the session-analysis API the UI runs on
   validate.py   cross-checks the API against FastF1

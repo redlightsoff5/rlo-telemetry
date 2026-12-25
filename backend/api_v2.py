@@ -47,6 +47,7 @@ from dominance import DOMINANCE, dominance_payload
 
 from core import (
     COMPOUND_SHORT,
+    SessionNotStarted,
     api_error,
     clean,
     compound_color,
@@ -68,6 +69,8 @@ from metrics import (
     derived_accelerations,
     MIN_LAPS_DISTRIBUTION,
     MIN_LONG_RUN_LAPS,
+    RUN_BAND,
+    stint_catalogue,
     PACE_THRESHOLD,
     clean_laps,
     detect_stints,
@@ -104,7 +107,7 @@ from energy import (
     methodology as energy_methodology,
     prepare_session,
 )
-from regulatory_energy import REGULATION_VERSION, get_energy_regulation, regulation_card
+from regulatory_energy import REGULATION_VERSION, get_energy_regulation, regulation_card, rules_2027
 
 bp = Blueprint("v2", __name__, url_prefix="/api/v2")
 
@@ -222,6 +225,8 @@ def _prepare(code_default=None, *, telemetry=False, weather=False):
     session = None
     try:
         session = load_session(year, rnd, code, laps=True, telemetry=telemetry, weather=weather)
+    except SessionNotStarted as exc:
+        return None, api_error(str(exc), 404)
     except fastf1.exceptions.DataNotLoadedError:
         return None, laps_unavailable_error(session)
     except Exception as exc:  # noqa: BLE001
@@ -1260,7 +1265,12 @@ def longruns():
         min_laps = request.args.get("minLaps", type=int) or MIN_LONG_RUN_LAPS
         min_laps = max(3, min(min_laps, 20))
         stints = detect_stints(df, kind, min_laps=min_laps, session=session)
-        if not stints:
+        catalogue = [] if kind == "race" else stint_catalogue(df, min_laps=min_laps, session=session)
+        for s in catalogue:
+            info = ctx["colors"].get(s["driver"], {})
+            s["color"] = info.get("color")
+            s["styleIndex"] = info.get("styleIndex", 0)
+        if not stints and not catalogue:
             return None, api_error(
                 f"There are no stints of at least {min_laps} clean laps in this session.", 404)
 
@@ -1280,11 +1290,16 @@ def longruns():
         payload = {
             **ctx["meta"],
             "stints": stints,
+            # Every practice stint lap by lap, chosen or not, for the picker.
+            "catalogue": catalogue,
             "minLaps": min_laps,
             "fuel": {"coefficient": coeff, "source": coeff_source, "modelled": True},
             "methodology": {
                 "source": "Lap times, compound and tyre life from official timing via FastF1.",
-                "filtering": f"A stint counts as a long run with {min_laps} or more usable laps: pit in/out laps, deleted laps, SC/VSC/red and anything more than 5 % above the stint's own median (traffic, a cool-down lap) are removed.",
+                "filtering": (
+                    f"A stint counts as a long run with {min_laps} or more usable laps: pit in/out laps, deleted laps, SC/VSC/red and yellow-flag laps are removed, and the rest must stay within 6 % of the quickest."
+                    if kind == "race" else
+                    f"The race run is the longest stretch of a stint, of {min_laps} laps or more, that stays within {RUN_BAND * 100:.2f} % of its own median. Laps lost to traffic are left out of it; a cool-down lap ends it. Laps deleted for track limits or run under a distant yellow count when their time fits the run."),
                 "calculation": "Per stint: median, mean, central spread (75th minus 25th percentile) and a least-squares degradation slope over (tyre life, lap time). The slope is only fitted with 4 samples or more.",
                 "assumptions": f"The fuel correction is a MODEL: a fuel effect of {coeff:.3f} s per lap is assumed ({coeff_source}) and every lap is carried to the fuel level of the stint's first lap.",
                 "limitations": "In practice the starting fuel load is unknown, so stints from different teams are not directly comparable. Degradation and fuel are confounded within a stint; separating them needs an outside assumption.",
@@ -2487,6 +2502,12 @@ def _resolve_energy_lap(session, df, kind, abbr, lap_no, rule):
             f"There is no usable quickest lap for {abbr}.",
             code="fastest_lap_not_found", status=422, details={"driver": abbr})
     return lap, "fastest"
+
+
+@bp.route("/energyrules")
+def energy_rules():
+    """Next season's energy limits beside this one's. Needs no session."""
+    return jsonify(rules_2027())
 
 
 @bp.route("/energy/prepare")
